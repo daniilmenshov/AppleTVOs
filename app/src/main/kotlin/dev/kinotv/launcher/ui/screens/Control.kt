@@ -52,13 +52,13 @@ internal class Control(
 
     // R1 floating controls
     private val btnAllApps = makeTile(ControlGlassTileView.Style.LARGE_SQUARE, 38f, R.drawable.ic_tile_launcher)
-    private val btnReceiver = makeTile(ControlGlassTileView.Style.WIDE_PILL, 47f, R.drawable.ic_tile_airplay).apply {
+    private val btnReceiver = makeTile(ControlGlassTileView.Style.WIDE_PILL, 47f, R.drawable.ic_panel_airplay).apply {
         accentIconColor = 0xFF4CA5F5.toInt()
     }
     private val btnSettings = makeTile(ControlGlassTileView.Style.WIDE_PILL, 47f, R.drawable.ic_panel_settings)
     private val btnManageTiles = makeTile(ControlGlassTileView.Style.CAPSULE, 46f, R.drawable.ic_tile_edit)
     private val btnSaver = makeTile(ControlGlassTileView.Style.CAPSULE, 46f, R.drawable.ic_panel_saver)
-    private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_tile_search)
+    private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_search)
     private val btnAccess = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_tile_access)
     private val btnRecovery = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_recovery)
     private val btnProfiles = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_tile_profiles)

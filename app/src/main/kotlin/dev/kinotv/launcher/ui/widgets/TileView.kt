@@ -425,6 +425,9 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         }
     }
 
+    private fun isFullBleedDrawable(icon: Drawable?): Boolean =
+        icon != null && icon.intrinsicWidth > icon.intrinsicHeight * 1.25f
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -436,31 +439,28 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         val effectiveBg = resolveEffectiveBaseBg()
         ensureCardShader(h, effectiveBg)
 
+        val bmp = iconBitmap?.takeIf { !it.isRecycled }
+        val icon = iconDrawable
+        val fullBleed = !isButton && bmp == null && isFullBleedDrawable(icon)
+        val preview = folderPreview
+        val isFolderGlass = preview != null && !isUnavailableTile && !isButton && !showTitleWithIcon
+
         val save = canvas.save()
         clipPath.reset()
         clipPath.addRoundRect(rectF, r, r, Path.Direction.CW)
         canvas.clipPath(clipPath)
-        canvas.drawRect(rectF, bgPaint)
 
-        // Subtle glass sheen on non-empty, non-light, non-seamless-bitmap cards for tvOS depth
-        if (!isEmptySlot && !isButton && !hasSeamlessBitmapColor() && Color.alpha(effectiveBg) >= 200) {
-            canvas.drawRect(rectF, sheenPaint)
-        }
-        if (!isEmptySlot && !isButton && !isUnavailableTile && !hasSeamlessBitmapColor()) {
-            updateIconLighting(w, h)
-            iconLightPaint.shader?.let {
-                lightMatrix.setTranslate(-lightDirection * stageScale * 2f, 0f)
-                it.setLocalMatrix(lightMatrix)
-                canvas.drawRect(rectF, iconLightPaint)
+        if (!fullBleed || isUnavailableTile || isFolderGlass) {
+            canvas.drawRect(rectF, bgPaint)
+            // Subtle glass sheen on non-empty, non-light, non-seamless-bitmap cards for tvOS depth
+            if (!isEmptySlot && !isButton && !hasSeamlessBitmapColor() && !isFolderGlass && Color.alpha(effectiveBg) >= 200) {
+                canvas.drawRect(rectF, sheenPaint)
             }
         }
 
         val fg = customTextColor ?: Theme.textColorForBackground(effectiveBg)
-        val bmp = iconBitmap?.takeIf { !it.isRecycled }
-        val icon = iconDrawable
 
-        val preview = folderPreview
-        if (preview != null && !isUnavailableTile && !isButton && !showTitleWithIcon) {
+        if (preview != null && isFolderGlass) {
             preview.draw(canvas, w, h)
         } else if (!isButton && bmp != null) {
             drawBitmapIcon(canvas, bmp, w, h)
@@ -468,6 +468,18 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             drawDrawableIcon(canvas, icon, fg, w, h)
         } else if (title.isNotEmpty()) {
             drawTextOnly(canvas, fg, w, h)
+        }
+
+        // Dynamic focus specular light sweep (skip on pure white full-bleed cards so whites stay pure #FFFFFF)
+        if (!isEmptySlot && !isButton && !isUnavailableTile && !hasSeamlessBitmapColor() &&
+            (!fullBleed || (tileFocused && !Theme.isLightColor(effectiveBg)))
+        ) {
+            updateIconLighting(w, h)
+            iconLightPaint.shader?.let {
+                lightMatrix.setTranslate(-lightDirection * stageScale * 2f, 0f)
+                it.setLocalMatrix(lightMatrix)
+                canvas.drawRect(rectF, iconLightPaint)
+            }
         }
 
         // Optional right-side badge (e.g., checkmark / toggle value)
@@ -500,10 +512,11 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
                 )
             }
             drawStrokeWhenUnfocused -> {
-                val sw = stageScale.coerceAtLeast(1f)
+                val sw = (if (isFolderGlass) 1.5f else 1f) * stageScale.coerceAtLeast(1f)
                 val half = sw / 2f
                 borderPaint.strokeWidth = sw
                 borderPaint.color = when {
+                    isFolderGlass -> 0x66FFFFFF
                     isEmptySlot -> 0x48FFFFFF
                     isButton -> if (highContrast) 0x80FFFFFF.toInt() else 0x36FFFFFF
                     else -> if (highContrast) 0x66FFFFFF else 0x22FFFFFF
@@ -536,6 +549,53 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
     }
 
     private fun drawDrawableIcon(canvas: Canvas, icon: Drawable, fg: Int, w: Float, h: Float) {
+        val fullBleed = isFullBleedDrawable(icon)
+        val hasLabel = showTitleWithIcon && title.isNotEmpty()
+        val hasSub = hasLabel && !subtitle.isNullOrBlank()
+
+        if (fullBleed) {
+            icon.clearColorFilter()
+            icon.alpha = if (isUnavailableTile) 128 else 255
+            val iw = icon.intrinsicWidth.coerceAtLeast(1).toFloat()
+            val ih = icon.intrinsicHeight.coerceAtLeast(1).toFloat()
+            val scale = maxOf(w / iw, h / ih)
+            val dw = iw * scale
+            val dh = ih * scale
+            val il = ((w - dw) / 2f).roundToInt()
+            val it = ((h - dh) / 2f).roundToInt()
+            icon.setBounds(il, it, (il + dw).roundToInt(), (it + dh).roundToInt())
+            icon.draw(canvas)
+
+            if (hasLabel) {
+                // Readable bottom scrim pill when large-text captions or unavailable/updating subtitles are requested
+                val scrimTop = if (hasSub) h * 0.42f else h * 0.58f
+                symbolBounds.set(0f, scrimTop, w, h)
+                symbolShadow.color = 0xC80C121D.toInt()
+                canvas.drawRect(symbolBounds, symbolShadow)
+                symbolShadow.color = 0x18000000
+
+                val padH = 14f * stageScale
+                val availW = (w - padH * 2f).coerceAtLeast(1f)
+                textPaint.color = Theme.TEXT_PRIMARY
+                textPaint.typeface = Theme.typeface(600)
+                textPaint.textSize = (textSizeVirtual * (if (hasSub) 0.70f else 0.74f) * stageScale).coerceAtLeast(10f)
+                textPaint.textAlign = Paint.Align.CENTER
+                val titleDisplay = Theme.ellipsizeText(title, textPaint, availW)
+                if (hasSub) {
+                    canvas.drawText(titleDisplay, w / 2f, Theme.centeredBaseline(h * 0.46f, h * 0.25f, textPaint), textPaint)
+                    subPaint.color = 0xE6D4DCEF.toInt()
+                    subPaint.typeface = Theme.typeface(400)
+                    subPaint.textSize = (textSizeVirtual * 0.54f * stageScale).coerceAtLeast(9f)
+                    subPaint.textAlign = Paint.Align.CENTER
+                    val subDisplay = Theme.ellipsizeText(subtitle.orEmpty(), subPaint, availW)
+                    canvas.drawText(subDisplay, w / 2f, Theme.centeredBaseline(h * 0.72f, h * 0.22f, subPaint), subPaint)
+                } else {
+                    canvas.drawText(titleDisplay, w / 2f, Theme.centeredBaseline(h * 0.60f, h * 0.36f, textPaint), textPaint)
+                }
+            }
+            return
+        }
+
         if (isBannerDrawable) {
             val iw = icon.intrinsicWidth.coerceAtLeast(1).toFloat()
             val ih = icon.intrinsicHeight.coerceAtLeast(1).toFloat()
@@ -552,8 +612,6 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         val useArtwork = artworkColor != null && !isUnavailableTile
         if (artworkColor == null) icon.setTint(if (isUnavailableTile) 0xB8D4DCEF.toInt() else fg)
         if (artworkColor != null) icon.alpha = if (isUnavailableTile) 140 else 255
-        val hasLabel = showTitleWithIcon && title.isNotEmpty()
-        val hasSub = hasLabel && !subtitle.isNullOrBlank()
 
         if (!hasLabel) {
             // Larger centered emblems keep their optical weight at TV viewing distance.

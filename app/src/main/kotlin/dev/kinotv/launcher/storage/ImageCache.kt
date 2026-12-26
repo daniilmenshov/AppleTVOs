@@ -297,10 +297,13 @@ class AppIconLoader(
         "store", "local:store", "com.amazon.venezia" -> R.drawable.ic_tile_store
         "netflix", "com.netflix.ninja" -> R.drawable.ic_tile_video
         "youtube", "com.amazon.firetv.youtube" -> R.drawable.ic_tile_stream
+        "primevideo", "com.amazon.avod", "com.amazon.firebat", "com.amazon.avod.thirdpartyclient" -> R.drawable.ic_tile_primevideo
+        "spotify", "com.spotify.tv.android" -> R.drawable.ic_tile_spotify
+        "vlc", "org.videolan.vlc" -> R.drawable.ic_tile_vlc
         "photos" -> R.drawable.ic_tile_photos
         "lang" -> R.drawable.ic_tile_language
         "files" -> R.drawable.ic_tile_files
-        "music" -> R.drawable.ic_tile_music
+        "music", "com.google.android.apps.youtube.music", "com.amazon.firetv.youtube.music" -> R.drawable.ic_tile_music
         "net" -> R.drawable.ic_tile_network
         "games" -> R.drawable.ic_tile_games
         "dl" -> R.drawable.ic_tile_downloads
@@ -322,8 +325,11 @@ class AppIconLoader(
     }
 
     private val brandedAliases = setOf(
-        "netflix", "youtube", "silk", "store", "com.netflix.ninja",
-        "com.amazon.firetv.youtube", "com.amazon.cloud9", "com.amazon.venezia",
+        "netflix", "youtube", "silk", "store", "primevideo", "spotify", "vlc",
+        "com.netflix.ninja", "com.amazon.firetv.youtube", "com.amazon.cloud9", "com.amazon.venezia",
+        "com.amazon.avod", "com.amazon.firebat", "com.amazon.avod.thirdpartyclient",
+        "com.spotify.tv.android", "org.videolan.vlc",
+        "com.google.android.apps.youtube.music", "com.amazon.firetv.youtube.music",
         "app.airshow.tv", "local:store", "local:browser", "local:receiver"
     )
 
