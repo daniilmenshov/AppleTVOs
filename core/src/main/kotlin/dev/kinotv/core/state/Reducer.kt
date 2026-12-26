@@ -1,0 +1,4043 @@
+package dev.kinotv.core.state
+
+import dev.kinotv.core.model.Appearance
+import dev.kinotv.core.model.ConfirmKind
+import dev.kinotv.core.model.ConfirmRequest
+import dev.kinotv.core.model.ControlTab
+import dev.kinotv.core.model.Failure
+import dev.kinotv.core.model.FocusId
+import dev.kinotv.core.model.Folder
+import dev.kinotv.core.model.Frame
+import dev.kinotv.core.model.Item
+import dev.kinotv.core.model.ItemCategory
+import dev.kinotv.core.model.ItemId
+import dev.kinotv.core.model.KeyboardLayout
+import dev.kinotv.core.model.Layout
+import dev.kinotv.core.model.LayoutValidationResult
+import dev.kinotv.core.model.LayoutValidator
+import dev.kinotv.core.model.Profile
+import dev.kinotv.core.model.ReceiverConnectionState
+import dev.kinotv.core.model.ReceiverErrorCode
+import dev.kinotv.core.model.ReceiverMediaType
+import dev.kinotv.core.model.ReceiverMode
+import dev.kinotv.core.model.ReceiverSnapshot
+import dev.kinotv.core.model.RouteId
+import dev.kinotv.core.model.SearchMode
+import dev.kinotv.core.model.ToastMessage
+import dev.kinotv.core.model.UiState
+import dev.kinotv.core.search.Normalizer
+import dev.kinotv.core.search.SearchIndex
+
+fun interface Reducer {
+    fun reduce(s: UiState, a: Action): Transition
+}
+
+object KeyboardMaps {
+    val RU_KEYS: List<String> = listOf(
+        "А", "Б", "В", "Г", "Д", "Е", "Ё", "Ж", "З",
+        "И", "Й", "К", "Л", "М", "Н", "О", "П", "Р",
+        "С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ",
+        "Ъ", "Ы", "Ь", "Э", "Ю", "Я", "1", "2", "3",
+        "4", "5", "6", "7", "8", "9", "0", ".", "-"
+    )
+
+    val DE_KEYS: List<String> = listOf(
+        "A", "B", "C", "D", "E", "F", "G", "H", "I",
+        "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z", "Ä",
+        "Ö", "Ü", "ß", "1", "2", "3", "4", "5", "6",
+        "7", "8", "9", "0", ".", "-", "_", "/", ":"
+    )
+
+    fun keysFor(layout: KeyboardLayout): List<String> =
+        if (layout == KeyboardLayout.DE) DE_KEYS else RU_KEYS
+}
+
+class KinoReducer(
+    private val searchIndex: SearchIndex = SearchIndex()
+) : Reducer {
+
+    override fun reduce(s: UiState, a: Action): Transition {
+        val raw = reduceInternal(s, a)
+        return finalizeIdleTimer(s, a, raw)
+    }
+
+    private fun reduceInternal(s: UiState, a: Action): Transition {
+        return when (a) {
+            is Action.Boot -> onBoot(s, a)
+            is Action.Resume -> onResume(s, a)
+            is Action.Pause -> onPause(s, a)
+            is Action.NewIntentHome -> onNewIntentHome(s, a)
+            is Action.PackageChanged -> {
+                val effects = mutableListOf<Effect>(
+                    Effect.QueryApps(s.activeLayout.locale, coalesceMs = PACKAGE_COALESCE_MS)
+                )
+                if (s.capabilities.receiverIpcAvailable &&
+                    (a.packages.isEmpty() || "dev.kinotv.receiver.lab" in a.packages)
+                ) {
+                    effects.add(Effect.ProbeReceiver)
+                }
+                Transition(
+                    s.copy(replacingPackages = s.replacingPackages - a.packages),
+                    effects
+                )
+            }
+            is Action.PackageReplacing -> Transition(
+                s.copy(
+                    replacingPackages = if (a.replacing) {
+                        s.replacingPackages + a.packageName
+                    } else {
+                        s.replacingPackages - a.packageName
+                    }
+                )
+            )
+            is Action.StateReady -> onStateReady(s, a)
+            is Action.StateCorrupt -> onStateCorrupt(s, a)
+            is Action.CatalogReady -> onCatalogReady(s, a)
+            is Action.CatalogFailed -> onCatalogFailed(s, a)
+            is Action.Move -> onMove(s, a.dir, a.isRepeat)
+            is Action.Select -> onSelect(s)
+            is Action.LongSelect -> onLongSelect(s)
+            is Action.Back -> onBack(s)
+            is Action.Menu -> onMenu(s)
+            is Action.LaunchStarted -> onLaunchStarted(s, a.requestId)
+            is Action.LaunchFailed -> onLaunchFailed(s, a.requestId, a.failure)
+            is Action.LaunchTimeout -> onLaunchTimeout(s, a.requestId)
+            is Action.CommitDraft -> onCommitDraft(s)
+            is Action.Saved -> onSaved(s, a.requestId, a.committed)
+            is Action.SaveFailed -> onSaveFailed(s, a.requestId, a.failure)
+            is Action.HeroReady -> onHeroReady(s, a.revision, a.key)
+            is Action.IdleTick -> onIdleTick(s, a.elapsedMs)
+            is Action.IdleTimeout -> onIdleTimeout(s)
+            is Action.Wake -> onWake(s)
+            is Action.WallpaperCycle -> onWallpaperCycle(s)
+            is Action.Visibility -> onVisibility(s, a.visible)
+            is Action.ReceiverChanged -> onReceiverChanged(s, a.snapshot)
+            is Action.ReceiverRetry -> onReceiverRetry(s)
+            is Action.SessionEnded -> onSessionEnded(s, a.sessionId)
+            is Action.IncomingSession -> onIncomingSession(s, a)
+            is Action.SessionAccepted -> onSessionAccepted(s, a.sessionId)
+            is Action.SessionRejected -> onSessionRejected(s, a.sessionId)
+            is Action.FirstFrameRendered -> onFirstFrameRendered(s, a.sessionId, a.mediaType)
+            is Action.SetReceiverMode -> applyReceiverMode(s, a.mode)
+            is Action.ReceiverDisconnected -> onReceiverDisconnected(s, a.instanceId)
+            is Action.ReceiverError -> onReceiverError(s, a.errorCode, a.errorStage, a.sessionId)
+            is Action.PairingTimeout -> onPairingTimeout(s, a.sessionId)
+            is Action.ConnectTimeout -> onConnectTimeout(s, a.sessionId)
+            is Action.StartTimeout -> onStartTimeout(s, null)
+            is Action.ReceiverOperationTimeout -> onStartTimeout(s, a.requestId)
+            is Action.SessionReturnGraceTimeout -> onSessionReturnGraceTimeout(s, a.requestId)
+            is Action.HideStreamBar -> if (s.top.id == RouteId.S16) Transition(s.copy(s16ControlsVisible = false)) else Transition(s)
+            is Action.ShowStreamBar -> if (s.top.id == RouteId.S16) Transition(s.copy(s16ControlsVisible = true), listOf(Effect.ScheduleStreamBarHide(STREAM_BAR_HIDE_MS))) else Transition(s)
+            is Action.ConfirmAction -> onConfirmAction(s)
+            is Action.CancelConfirm -> onCancelConfirm(s)
+            is Action.DismissToast -> Transition(s.copy(toast = null))
+            is Action.SettingsOpenFailed -> {
+                val reqId = s.nextRequestId
+                Transition(
+                    s.copy(
+                        toast = ToastMessage("settings_manual_path", id = reqId),
+                        nextRequestId = reqId + 1
+                    ),
+                    listOf(Effect.ShowToast("settings_manual_path", 4000L))
+                )
+            }
+            is Action.StartupFailure -> onStartupFailure(s, a.elapsedMs, a.reason)
+            is Action.DebugOpenScenario -> onDebugOpenScenario(s, a.screenId)
+        }
+    }
+
+    /**
+     * Single centralized source of idle-timer arming (fixes A5 & A8):
+     * arms exactly one StartIdleTimer whenever entering active S02/S04 or after user/lifecycle activity.
+     */
+    private fun finalizeIdleTimer(prev: UiState, action: Action, transition: Transition): Transition {
+        if (action is Action.Pause) return transition
+        if (transition.effects.any { it is Effect.FinishActivity }) return transition
+        val next = transition.next
+        val eligibleNow = isIdleEligible(next)
+        if (!eligibleNow) return transition
+
+        val becameEligible = !isIdleEligible(prev)
+        val userOrLifecycleTrigger = when (action) {
+            is Action.Move,
+            is Action.Select,
+            is Action.LongSelect,
+            is Action.Back,
+            is Action.Menu,
+            is Action.Wake,
+            is Action.Resume,
+            is Action.Visibility,
+            is Action.NewIntentHome,
+            is Action.Saved,
+            is Action.StateReady,
+            is Action.SessionEnded,
+            is Action.SessionRejected,
+            is Action.PairingTimeout,
+            is Action.ConnectTimeout,
+            is Action.CancelConfirm,
+            is Action.ConfirmAction -> true
+            else -> false
+        }
+        if (!becameEligible && !userOrLifecycleTrigger) return transition
+
+        val idleEffect = Effect.StartIdleTimer(next.activeLayout.appearance.idleSeconds * 1000L)
+        val deduped = transition.effects.filterNot { it is Effect.StartIdleTimer } + idleEffect
+        return transition.copy(effects = deduped)
+    }
+
+    private fun onBoot(s: UiState, a: Action.Boot): Transition {
+        val effects = listOf(
+            Effect.LoadState,
+            Effect.QueryApps(s.activeLayout.locale),
+            Effect.ProbeReceiver
+        )
+        return Transition(
+            s.copy(
+                lastElapsedMs = a.elapsedMs,
+                stateLoaded = false,
+                catalogLoaded = false,
+                catalogQueryFailed = false
+            ),
+            effects
+        )
+    }
+
+    private fun onResume(s: UiState, a: Action.Resume): Transition {
+        val base = s.copy(
+            isResumed = true,
+            isVisible = true,
+            pending = if (s.awaitingResumeAfterLaunch) null else s.pending,
+            awaitingResumeAfterLaunch = false,
+            lastElapsedMs = a.elapsedMs,
+            receiverAwaitingVisibleReturn = false,
+            receiverReturnGraceRequestId = null
+        )
+        val effects = mutableListOf<Effect>(
+            Effect.QueryApps(base.activeLayout.locale)
+        )
+        val next = if (!base.stateLoaded ||
+            base.desiredReceiverMode == ReceiverMode.OFF ||
+            base.receiverStatus.state == ReceiverConnectionState.MISSING ||
+            (base.receiverStatus.state == ReceiverConnectionState.ERROR &&
+                base.receiverStatus.lastErrorCode == ReceiverErrorCode.UNAUTHORIZED_SIGNATURE)
+        ) {
+            effects.add(Effect.ProbeReceiver)
+            base
+        } else {
+            reconcileReceiver(base, effects)
+        }
+        return Transition(next, effects)
+    }
+
+    private fun onPause(s: UiState, a: Action.Pause): Transition {
+        val cleared = s.copy(
+            isResumed = false,
+            pending = null,
+            pendingOrigin = null,
+            awaitingResumeAfterLaunch = s.pending != null,
+            lastElapsedMs = a.elapsedMs
+        )
+        return Transition(cleared, listOf(Effect.CancelWork))
+    }
+
+    private fun onNewIntentHome(s: UiState, a: Action.NewIntentHome): Transition {
+        // Return to S02 preserving unsaved draft in memory only (SPEC §2.1)
+        val profile = s.activeLayout.currentProfile()
+        val homeFocus = FocusGraph.recoverDockFocus(
+            pins = profile.pins,
+            lastFocus = profile.lastFocus,
+            availableIds = availableItemIdsOrNull(s)
+        )
+        val next = s.copy(
+            stack = listOf(Frame(RouteId.S02, homeFocus)),
+            pending = null,
+            pinAssignSlot = null,
+            folderAssignId = null,
+            lastElapsedMs = a.elapsedMs
+        )
+        return Transition(next)
+    }
+
+    private fun onStateReady(s: UiState, a: Action.StateReady): Transition {
+        val safeMode = a.safeModeReason != null || s.safeMode
+        val effectiveReason = a.safeModeReason ?: s.safeModeReason
+        val startRoute = when {
+            safeMode -> RouteId.S25
+            !a.layout.onboarded -> RouteId.S01
+            else -> RouteId.S02
+        }
+        val profile = a.layout.currentProfile()
+        val focus = when (startRoute) {
+            RouteId.S25 -> FocusId(RouteId.S25, "row0")
+            RouteId.S01 -> FocusId(RouteId.S01, "row0")
+            else -> FocusGraph.recoverDockFocus(
+                pins = profile.pins,
+                lastFocus = profile.lastFocus,
+                availableIds = availableItemIdsOrNull(s)
+            )
+        }
+        val nextStack = if (safeMode) {
+            listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin5", ItemId.LOCAL_SETTINGS)), Frame(RouteId.S25, focus))
+        } else {
+            listOf(Frame(startRoute, focus))
+        }
+        val nextRev = if (startRoute == RouteId.S02) s.heroRevision + 1 else s.heroRevision
+        val pendingScenario = if (safeMode) null else s.pendingDebugScenario
+        val baseNext = s.copy(
+            layout = a.layout,
+            draftLayout = null,
+            stack = nextStack,
+            setupSelectedLocale = a.layout.locale,
+            setupSaveFailed = false,
+            searchKeyboard = if (a.layout.locale == "de") KeyboardLayout.DE else KeyboardLayout.RU,
+            safeMode = safeMode,
+            safeModeReason = effectiveReason,
+            desiredReceiverMode = parseReceiverMode(a.layout.features),
+            stateLoaded = true,
+            pendingDebugScenario = null,
+            heroRevision = nextRev,
+            error = if (safeMode) Failure.BadLayout(effectiveReason ?: "safe_mode") else null,
+            receiverPausedForHiddenVisible = false,
+            receiverStopRequestedByUser = false,
+            receiverAwaitingVisibleReturn = false,
+            receiverReturnGraceRequestId = null
+        )
+        val effects = mutableListOf<Effect>(
+            Effect.ApplyLocale(a.layout.locale),
+            Effect.QueryApps(a.layout.locale)
+        )
+        if (baseNext.capabilities.receiverIpcAvailable) {
+            effects.add(Effect.SyncReceiverLocale(a.layout.locale))
+        }
+        val reconciled = reconcileReceiver(baseNext, effects)
+        if (pendingScenario != null && reconciled.capabilities.isDebugBuild) {
+            val scenarioTransition = applyDebugScenario(reconciled, pendingScenario)
+            return Transition(scenarioTransition.next, effects + scenarioTransition.effects)
+        }
+        if (startRoute == RouteId.S02) {
+            effects.add(Effect.ScheduleHero(focus.item, nextRev))
+        }
+        return Transition(reconciled, effects)
+    }
+
+    private fun onStateCorrupt(s: UiState, a: Action.StateCorrupt): Transition {
+        val isFuture = (a.failure as? Failure.BadLayout)?.isFutureSchema == true
+        val reason = if (isFuture) "future_schema" else "corrupt_layout"
+        val safeStack = listOf(
+            Frame(RouteId.S02, FocusId(RouteId.S02, "pin5", ItemId.LOCAL_SETTINGS)),
+            Frame(RouteId.S25, FocusId(RouteId.S25, "row0"))
+        )
+        val next = s.copy(
+            layout = a.fallback,
+            draftLayout = null,
+            stack = safeStack,
+            safeMode = true,
+            safeModeReason = reason,
+            stateLoaded = true,
+            pendingDebugScenario = null,
+            error = a.failure,
+            toast = ToastMessage(a.failure.userMessageKey, id = s.nextRequestId),
+            nextRequestId = s.nextRequestId + 1
+        )
+        return Transition(next, listOf(Effect.ShowToast(a.failure.userMessageKey)))
+    }
+
+    private fun onCatalogReady(s: UiState, a: Action.CatalogReady): Transition {
+        val availablePkgs = a.items.mapNotNull { if (it.available) it.packageName else null }.toSet()
+        val next = s.copy(
+            items = a.items,
+            catalogLoaded = true,
+            catalogQueryFailed = false,
+            replacingPackages = s.replacingPackages - availablePkgs
+        )
+        val top = next.top
+        if (top.id == RouteId.S04) {
+            val libItems = next.libraryGridItems(libraryItems(next))
+            val idx = FocusGraph.cellIndex(top.focus.node) ?: 0
+            val recovered = FocusGraph.recoverLibraryFocus(libItems, top.focus.item, idx)
+            val cols = next.libraryColumns()
+            val newIdx = FocusGraph.cellIndex(recovered.node) ?: 0
+            val firstRow = GridMath.firstRowForFocus(newIdx, cols, top.firstRow, 3)
+            return Transition(replaceTop(next, top.copy(focus = recovered, firstRow = firstRow)))
+        }
+        if (top.id == RouteId.S06a && next.reorderOrigin == RouteId.S04) {
+            val libItems = libraryItems(next)
+            val targetId = next.reorderItemId ?: top.focus.item
+            val idx = targetId?.let { id -> libItems.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+                ?: (next.reorderSlotIndex ?: 0).coerceIn(0, (libItems.size - 1).coerceAtLeast(0))
+            val cols = next.libraryColumns()
+            val item = libItems.getOrNull(idx)
+            val firstRow = GridMath.firstRowForFocus(idx, cols, top.firstRow, 3)
+            return Transition(
+                replaceTop(
+                    next.copy(reorderSlotIndex = idx, reorderItemId = item?.id),
+                    top.copy(focus = FocusId(RouteId.S06a, FocusGraph.cellNode(idx), item?.id), firstRow = firstRow, preferredCol = idx % cols)
+                )
+            )
+        }
+        if (top.id == RouteId.S05b) {
+            val targetId = top.argument?.takeIf { it.isNotEmpty() }?.let(::ItemId)
+            val targetStillExists = targetId != null && (
+                targetId.isLocal ||
+                    next.items.any { it.id == targetId } ||
+                    next.activeLayout.currentProfile().pins.contains(targetId)
+                )
+            if (!targetStillExists) {
+                val popped = next.stack.dropLast(1)
+                return Transition(next.copy(stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped))
+            }
+            val totalRows = 1 + next.activeLayout.currentProfile().folders.size
+            val curRow = (FocusGraph.rowIndex(top.focus.node) ?: 0).coerceIn(0, (totalRows - 1).coerceAtLeast(0))
+            val firstRow = curRow.coerceAtMost((totalRows - S05B_VISIBLE_ROWS).coerceAtLeast(0)).let {
+                top.firstRow.coerceIn(0, it.coerceAtLeast(0))
+            }
+            return Transition(replaceTop(next, top.copy(focus = FocusId(RouteId.S05b, FocusGraph.rowNode(curRow)), firstRow = firstRow)))
+        }
+        if (top.id == RouteId.S02 && !next.userMovedHomeFocus && next.activeLayout.currentProfile().lastFocus == null) {
+            val profile = next.activeLayout.currentProfile()
+            val recovered = FocusGraph.recoverDockFocus(
+                pins = profile.pins,
+                lastFocus = null,
+                preferredIndex = 0,
+                availableIds = availableItemIdsOrNull(next)
+            )
+            if (recovered != top.focus) {
+                val slot = FocusGraph.dockIndex(recovered.node) ?: 0
+                val nextRev = next.heroRevision + 1
+                val updated = replaceTop(
+                    next,
+                    top.copy(focus = recovered, preferredCol = slot)
+                ).copy(heroRevision = nextRev)
+                return Transition(updated, listOf(Effect.ScheduleHero(recovered.item, nextRev, HERO_SETTLE_MS)))
+            }
+        }
+        return Transition(next)
+    }
+
+    private fun onCatalogFailed(s: UiState, a: Action.CatalogFailed): Transition {
+        // Keep existing pins and items intact on catalog query failure (REVIEW.md)
+        return Transition(
+            s.copy(
+                catalogLoaded = true,
+                catalogQueryFailed = true,
+                error = a.failure
+            )
+        )
+    }
+
+    private fun onMove(s: UiState, dir: Direction, isRepeat: Boolean = false): Transition {
+        val top = s.top
+        return when (top.id) {
+            RouteId.S01 -> moveS01(s, dir)
+            RouteId.S02 -> moveS02(s, dir, isRepeat)
+            RouteId.S03 -> moveS03(s, dir)
+            RouteId.S04 -> moveS04(s, dir)
+            RouteId.S05 -> moveVerticalMenu(s, menuOptionsForS05(s).size, dir)
+            RouteId.S05b -> moveS05b(s, dir)
+            RouteId.S05c -> moveVerticalMenu(s, S05C_ROW_COUNT, dir)
+            RouteId.S06a -> moveS06a(s, dir)
+            RouteId.S06b -> moveS06b(s, dir)
+            RouteId.S08 -> moveS08(s, dir)
+            RouteId.S09 -> moveS09(s, dir)
+            RouteId.S10 -> moveS10(s, dir)
+            RouteId.S11 -> moveS11(s, dir)
+            RouteId.S12 -> moveVerticalMenu(s, S12_ROW_COUNT, dir)
+            RouteId.S13 -> moveTwoButtons(s, "open", "cancel", dir)
+            RouteId.S14 -> moveVerticalMenu(s, if (s.s14ModePickerOpen) 3 else S14_ROW_COUNT, dir)
+            RouteId.S15 -> Transition(s)
+            RouteId.S16 -> Transition(s)
+            RouteId.S17 -> moveTwoButtons(s, "retry", "close", dir)
+            RouteId.S19 -> onWake(s)
+            RouteId.S25 -> moveVerticalMenu(s, S25_ROW_COUNT, dir)
+            RouteId.S25b -> moveTwoButtons(s, "cancel", "apply", dir)
+            else -> Transition(s)
+        }
+    }
+
+    private fun moveS01(s: UiState, dir: Direction): Transition {
+        if (s.setupStep != 0 && !s.setupSaveFailed) return Transition(s)
+        val idx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val nextIdx = FocusGraph.moveVerticalList(idx, 2, dir)
+        return Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S01, FocusGraph.rowNode(nextIdx)))))
+    }
+
+    private fun moveS02(s: UiState, dir: Direction, isRepeat: Boolean = false): Transition {
+        val pins = s.activeLayout.currentProfile().pins
+        if (s.top.focus.node == "clock") {
+            return when (dir) {
+                Direction.DOWN, Direction.RIGHT -> {
+                    val targetItem = pins.getOrNull(0)
+                    val nextRev = s.heroRevision + 1
+                    val updated = replaceTop(
+                        s,
+                        s.top.copy(
+                            focus = FocusId(RouteId.S02, FocusGraph.dockNode(0), targetItem),
+                            preferredCol = 0
+                        )
+                    ).copy(heroRevision = nextRev, userMovedHomeFocus = true)
+                    Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
+                }
+                else -> Transition(s)
+            }
+        }
+        val currentIdx = FocusGraph.dockIndex(s.top.focus.node) ?: 0
+        return when (dir) {
+            Direction.LEFT, Direction.RIGHT -> {
+                if (dir == Direction.LEFT && currentIdx == 0) {
+                    // Auto-repeat never jumps past pin0 onto clock; only a fresh press enters clock (M4.0 #2 / B3)
+                    if (isRepeat) return Transition(s)
+                    val updated = replaceTop(
+                        s,
+                        s.top.copy(
+                            focus = FocusId(RouteId.S02, "clock"),
+                            preferredCol = 0
+                        )
+                    ).copy(userMovedHomeFocus = true)
+                    return Transition(updated)
+                }
+                val res = GridMath.move(currentIdx, currentIdx, Profile.PIN_COUNT, Profile.PIN_COUNT, dir)
+                if (res.index == currentIdx) return Transition(s)
+                val targetItem = pins.getOrNull(res.index)
+                val nextRev = s.heroRevision + 1
+                val updated = replaceTop(
+                    s,
+                    s.top.copy(
+                        focus = FocusId(RouteId.S02, FocusGraph.dockNode(res.index), targetItem),
+                        preferredCol = res.preferredCol
+                    )
+                ).copy(heroRevision = nextRev, userMovedHomeFocus = true)
+                Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
+            }
+            Direction.UP -> {
+                val shelfFrame = Frame(RouteId.S03, FocusId(RouteId.S03, "open"), preferredCol = currentIdx)
+                Transition(s.copy(stack = s.stack + shelfFrame))
+            }
+            Direction.DOWN -> {
+                val libItems = s.libraryGridItems(libraryItems(s))
+                val cols = s.libraryColumns()
+                // Clamp entry column into the six shared dock/grid axes.
+                val entryCol = currentIdx.coerceIn(0, cols - 1)
+                val targetIdx = entryCol.coerceAtMost((libItems.size - 1).coerceAtLeast(0))
+                val targetFocus = if (libItems.isEmpty()) {
+                    FocusId(RouteId.S04, "settings", ItemId.LOCAL_SETTINGS)
+                } else {
+                    FocusId(RouteId.S04, FocusGraph.cellNode(targetIdx), libItems[targetIdx].id)
+                }
+                val frame = Frame(
+                    id = RouteId.S04,
+                    focus = targetFocus,
+                    firstRow = GridMath.firstRowForFocus(targetIdx, cols, 0, 3),
+                    preferredCol = currentIdx
+                )
+                Transition(s.copy(stack = s.stack + frame))
+            }
+        }
+    }
+
+    private fun moveS03(s: UiState, dir: Direction): Transition {
+        val node = s.top.focus.node
+        return when (dir) {
+            Direction.DOWN -> onBack(s)
+            Direction.LEFT -> {
+                if (node == "down") {
+                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S03, "open"))))
+                } else {
+                    val count = Layout.BUILTIN_WALLPAPERS.size
+                    val nextIdx = (s.shelfIndex - 1 + count) % count
+                    val nextRev = s.heroRevision + 1
+                    Transition(
+                        s.copy(shelfIndex = nextIdx, heroRevision = nextRev),
+                        listOf(Effect.ScheduleHero(null, nextRev, HERO_SETTLE_MS))
+                    )
+                }
+            }
+            Direction.RIGHT -> {
+                if (node == "open") {
+                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S03, "down"))))
+                } else {
+                    val count = Layout.BUILTIN_WALLPAPERS.size
+                    val nextIdx = (s.shelfIndex + 1) % count
+                    val nextRev = s.heroRevision + 1
+                    Transition(
+                        s.copy(shelfIndex = nextIdx, heroRevision = nextRev),
+                        listOf(Effect.ScheduleHero(null, nextRev, HERO_SETTLE_MS))
+                    )
+                }
+            }
+            Direction.UP -> Transition(s)
+        }
+    }
+
+    private fun moveS04(s: UiState, dir: Direction): Transition {
+        val libItems = s.libraryGridItems(libraryItems(s))
+        if (libItems.isEmpty()) return Transition(s)
+        val cols = s.libraryColumns()
+        val currentIdx = FocusGraph.cellIndex(s.top.focus.node) ?: 0
+        val currentRow = currentIdx / cols
+        if (dir == Direction.UP && currentRow == 0) {
+            val isPicker = s.pinAssignSlot != null || s.folderAssignId != null
+            return if (!isPicker && s.stack.size > 1 && s.stack[s.stack.lastIndex - 1].id == RouteId.S02) {
+                // Return to S02 in same column (SPEC S04)
+                val parent = s.stack[s.stack.lastIndex - 1]
+                val targetSlot = s.top.preferredCol.coerceIn(0, Profile.PIN_COUNT - 1)
+                val pinItem = s.activeLayout.currentProfile().pins.getOrNull(targetSlot)
+                val newParent = parent.copy(
+                    focus = FocusId(RouteId.S02, FocusGraph.dockNode(targetSlot), pinItem),
+                    preferredCol = targetSlot
+                )
+                val popped = s.stack.dropLast(2) + newParent
+                val nextRev = s.heroRevision + 1
+                Transition(
+                    s.copy(stack = popped, pinAssignSlot = null, folderAssignId = null, heroRevision = nextRev),
+                    listOf(Effect.ScheduleHero(pinItem, nextRev, HERO_SETTLE_MS))
+                )
+            } else {
+                Transition(s)
+            }
+        }
+        val moved = GridMath.move(currentIdx, s.top.preferredCol, libItems.size, cols, dir)
+        val firstRow = GridMath.firstRowForFocus(moved.index, cols, s.top.firstRow, 3)
+        val nextItem = libItems[moved.index]
+        val nextFrame = s.top.copy(
+            focus = FocusId(RouteId.S04, FocusGraph.cellNode(moved.index), nextItem.id),
+            firstRow = firstRow,
+            preferredCol = moved.preferredCol
+        )
+        return Transition(replaceTop(s, nextFrame))
+    }
+
+    private fun moveS06a(s: UiState, dir: Direction): Transition {
+        val draftBase = s.draftLayout ?: s.layout
+        if (s.reorderOrigin == RouteId.S04) {
+            val cols = s.libraryColumns()
+            val libOrder = libraryItems(s).map { it.id }
+            val currentIdx = s.reorderSlotIndex ?: FocusGraph.cellIndex(s.top.focus.node) ?: 0
+            val movedId = s.reorderItemId ?: s.top.focus.item ?: libOrder.getOrNull(currentIdx) ?: return Transition(s)
+            val (updated, newIdx) = Reorder.moveLibraryItem(draftBase, libOrder, movedId, cols, dir)
+            val firstRow = GridMath.firstRowForFocus(newIdx, cols, s.top.firstRow, 3)
+            val next = s.copy(
+                draftLayout = updated,
+                reorderSlotIndex = newIdx,
+                reorderItemId = movedId
+            )
+            return Transition(
+                replaceTop(
+                    next,
+                    next.top.copy(
+                        focus = FocusId(RouteId.S06a, FocusGraph.cellNode(newIdx), movedId),
+                        firstRow = firstRow,
+                        preferredCol = newIdx % cols
+                    )
+                )
+            )
+        }
+        if (dir != Direction.LEFT && dir != Direction.RIGHT) return Transition(s)
+        val currentIdx = s.reorderSlotIndex ?: FocusGraph.dockIndex(s.top.focus.node) ?: 0
+        val (swapped, newIdx) = Reorder.movePin(draftBase, currentIdx, dir)
+        val movedItem = swapped.currentProfile().pins.getOrNull(newIdx)
+        val next = s.copy(
+            draftLayout = swapped,
+            reorderSlotIndex = newIdx,
+            reorderItemId = movedItem
+        )
+        return Transition(replaceTop(next, next.top.copy(focus = FocusId(RouteId.S06a, FocusGraph.dockNode(newIdx), movedItem))))
+    }
+
+    private fun moveS06b(s: UiState, dir: Direction): Transition {
+        val folderId = s.top.argument ?: return Transition(s)
+        val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == folderId } ?: return Transition(s)
+        val total = if (folder.items.size < Profile.MAX_FOLDER_ITEMS) {
+            folder.items.size + 1
+        } else {
+            Profile.MAX_FOLDER_ITEMS
+        }
+        if (s.top.focus.node == "actions") {
+            return if (dir == Direction.DOWN) {
+                val targetIdx = s.top.preferredCol.coerceIn(0, (total - 1).coerceAtLeast(0))
+                val firstRow = GridMath.firstRowForFocus(targetIdx, 3, s.top.firstRow, 2)
+                val item = folder.items.getOrNull(targetIdx)
+                Transition(
+                    replaceTop(
+                        s,
+                        s.top.copy(
+                            focus = FocusId(RouteId.S06b, FocusGraph.tileNode(targetIdx), item),
+                            firstRow = firstRow,
+                            preferredCol = targetIdx % 3
+                        )
+                    )
+                )
+            } else {
+                Transition(s)
+            }
+        }
+        val currentIdx = FocusGraph.tileIndex(s.top.focus.node) ?: 0
+        if (dir == Direction.UP && currentIdx < 3) {
+            return Transition(
+                replaceTop(
+                    s,
+                    s.top.copy(
+                        focus = FocusId(RouteId.S06b, "actions"),
+                        preferredCol = currentIdx % 3
+                    )
+                )
+            )
+        }
+        val moved = GridMath.move(currentIdx, s.top.preferredCol, total, 3, dir)
+        val firstRow = GridMath.firstRowForFocus(moved.index, 3, s.top.firstRow, 2)
+        val item = folder.items.getOrNull(moved.index)
+        return Transition(
+            replaceTop(
+                s,
+                s.top.copy(
+                    focus = FocusId(RouteId.S06b, FocusGraph.tileNode(moved.index), item),
+                    firstRow = firstRow,
+                    preferredCol = moved.preferredCol
+                )
+            )
+        )
+    }
+
+    private fun moveS08(s: UiState, dir: Direction): Transition {
+        val node = s.top.focus.node
+        val resultsCount = searchResultsCount(s)
+        return when {
+            node == "query" -> when (dir) {
+                Direction.DOWN -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, "key0"))))
+                else -> Transition(s)
+            }
+            node.startsWith("key") -> {
+                val idx = FocusGraph.keyIndex(node) ?: 0
+                val row = idx / 9
+                val col = idx % 9
+                when (dir) {
+                    Direction.UP -> if (row == 0) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, "query"))))
+                    } else {
+                        val target = (row - 1) * 9 + col
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
+                    }
+                    Direction.DOWN -> if (row == 4) {
+                        val funcIdx = (col / 2).coerceIn(0, 3)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(funcIdx)))))
+                    } else {
+                        val target = (row + 1) * 9 + col
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
+                    }
+                    Direction.RIGHT -> if (col == 8 && resultsCount > 0) {
+                        val resIdx = row.coerceIn(0, resultsCount - 1)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.resultNode(resIdx)))))
+                    } else if (col < 8) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(idx + 1)))))
+                    } else Transition(s)
+                    Direction.LEFT -> if (col > 0) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(idx - 1)))))
+                    } else Transition(s)
+                }
+            }
+            node.startsWith("func") -> {
+                val idx = FocusGraph.funcIndex(node) ?: 0
+                when (dir) {
+                    Direction.LEFT -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode((idx - 1).coerceAtLeast(0))))))
+                    Direction.RIGHT -> if (idx < 3) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(idx + 1)))))
+                    } else if (resultsCount > 0) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.resultNode((resultsCount - 1).coerceAtMost(6))))))
+                    } else Transition(s)
+                    Direction.UP -> {
+                        val targetCol = (idx * 2).coerceIn(0, 8)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(36 + targetCol)))))
+                    }
+                    Direction.DOWN -> Transition(s)
+                }
+            }
+            node.startsWith("result") -> {
+                val idx = FocusGraph.resultIndex(node) ?: 0
+                when (dir) {
+                    Direction.UP -> if (idx > 0) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.resultNode(idx - 1)))))
+                    } else {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, "query"))))
+                    }
+                    Direction.DOWN -> if (idx < resultsCount - 1) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.resultNode(idx + 1)))))
+                    } else Transition(s)
+                    Direction.LEFT -> {
+                        val row = idx.coerceIn(0, 4)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(row * 9 + 8)))))
+                    }
+                    Direction.RIGHT -> Transition(s)
+                }
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun moveS11(s: UiState, dir: Direction): Transition {
+        val node = s.top.focus.node
+        val valuesCount = s11ValuesCount(s)
+        return when {
+            node.startsWith("row") -> {
+                val idx = FocusGraph.rowIndex(node) ?: 0
+                when (dir) {
+                    Direction.UP, Direction.DOWN -> {
+                        val nextIdx = FocusGraph.moveVerticalList(idx, S11_ROW_COUNT, dir)
+                        val updated = s.copy(settingsDetailRow = nextIdx)
+                        Transition(replaceTop(updated, updated.top.copy(focus = FocusId(RouteId.S11, FocusGraph.rowNode(nextIdx)))))
+                    }
+                    Direction.RIGHT -> if (valuesCount > 0) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S11, FocusGraph.valueNode(0)))))
+                    } else Transition(s)
+                    Direction.LEFT -> Transition(s)
+                }
+            }
+            node.startsWith("value") -> {
+                val idx = FocusGraph.valueIndex(node) ?: 0
+                when (dir) {
+                    Direction.UP, Direction.DOWN -> {
+                        val nextIdx = FocusGraph.moveVerticalList(idx, valuesCount, dir)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S11, FocusGraph.valueNode(nextIdx)))))
+                    }
+                    Direction.LEFT -> {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S11, FocusGraph.rowNode(s.settingsDetailRow)))))
+                    }
+                    Direction.RIGHT -> Transition(s)
+                }
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun moveVerticalMenu(s: UiState, count: Int, dir: Direction): Transition {
+        if (dir != Direction.UP && dir != Direction.DOWN) return Transition(s)
+        val idx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val nextIdx = FocusGraph.moveVerticalList(idx, count, dir)
+        return Transition(replaceTop(s, s.top.copy(focus = FocusId(s.top.id, FocusGraph.rowNode(nextIdx)))))
+    }
+
+    private fun moveS05b(s: UiState, dir: Direction): Transition {
+        if (dir != Direction.UP && dir != Direction.DOWN) return Transition(s)
+        val total = 1 + s.activeLayout.currentProfile().folders.size
+        val idx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val nextIdx = FocusGraph.moveVerticalList(idx, total, dir)
+        val maxFirst = (total - S05B_VISIBLE_ROWS).coerceAtLeast(0)
+        val curFirst = s.top.firstRow.coerceIn(0, maxFirst)
+        val firstRow = when {
+            nextIdx < curFirst -> nextIdx
+            nextIdx >= curFirst + S05B_VISIBLE_ROWS -> nextIdx - S05B_VISIBLE_ROWS + 1
+            else -> curFirst
+        }
+        return Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S05b, FocusGraph.rowNode(nextIdx)), firstRow = firstRow)))
+    }
+
+    private fun moveS09(s: UiState, dir: Direction): Transition {
+        val node = s.top.focus.node
+        val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
+        if (s.s09Tab == ControlTab.PROFILES) {
+            val profilesCount = s.activeLayout.profiles.size
+            val hasAdd = profilesCount < Layout.MAX_PROFILES
+            val totalCells = profilesCount + if (hasAdd) 1 else 0
+            fun cellNodeAt(idx: Int): String =
+                if (idx < profilesCount) FocusGraph.profileNode(idx) else FocusGraph.PROFILE_ADD
+            fun cellIndexOf(n: String): Int =
+                if (n == FocusGraph.PROFILE_ADD) profilesCount else (FocusGraph.profileIndex(n) ?: 0).coerceIn(0, (profilesCount - 1).coerceAtLeast(0))
+
+            if (node == FocusGraph.S09_TAB_CONTROLS) {
+                return when (dir) {
+                    Direction.RIGHT -> Transition(replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_PROFILES))))
+                    Direction.DOWN -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_ALL_APPS))))
+                    else -> Transition(s)
+                }
+            }
+            if (node == FocusGraph.S09_TAB_PROFILES) {
+                return when (dir) {
+                    Direction.LEFT -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_CONTROLS))))
+                    Direction.DOWN -> if (totalCells > 0) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S09, cellNodeAt(0)))))
+                    } else Transition(s)
+                    else -> Transition(s)
+                }
+            }
+            if (totalCells <= 0) return Transition(s)
+            val cur = cellIndexOf(node).coerceIn(0, totalCells - 1)
+            val col = cur % 2
+            val row = cur / 2
+            val next = when (dir) {
+                Direction.LEFT -> if (col == 1) cur - 1 else cur
+                Direction.RIGHT -> if (col == 0 && cur + 1 < totalCells) cur + 1 else cur
+                Direction.UP -> if (row == 0) {
+                    return Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_PROFILES))))
+                } else {
+                    (cur - 2).coerceAtLeast(0)
+                }
+                Direction.DOWN -> {
+                    val target = cur + 2
+                    if (target < totalCells) target
+                    else if (row * 2 + 2 < totalCells) totalCells - 1
+                    else cur
+                }
+            }
+            return Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S09, cellNodeAt(next)))))
+        }
+
+        val nextTarget: Pair<ControlTab, String> = when (node) {
+            FocusGraph.S09_TAB_CONTROLS -> when (dir) {
+                Direction.RIGHT -> ControlTab.PROFILES to FocusGraph.S09_TAB_PROFILES
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_TAB_PROFILES -> when (dir) {
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_TAB_CONTROLS
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_ALL_APPS -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_TAB_CONTROLS
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_RECEIVER -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_TAB_PROFILES
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_SETTINGS -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_MANAGE_TILES -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SEARCH
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_SAVER -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_SEARCH -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_ACCESS
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_ACCESS -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SEARCH
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_RECOVERY -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ACCESS
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_PROFILES
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_PROFILES -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
+                else -> return Transition(s)
+            }
+            else -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS.also { _ -> activeIdx }
+        }
+        return Transition(replaceTop(s.copy(s09Tab = nextTarget.first), s.top.copy(focus = FocusId(RouteId.S09, nextTarget.second))))
+    }
+
+    private fun moveTwoButtons(s: UiState, leftId: String, rightId: String, dir: Direction): Transition {
+        return when (dir) {
+            Direction.LEFT -> Transition(replaceTop(s, s.top.copy(focus = FocusId(s.top.id, leftId))))
+            Direction.RIGHT -> Transition(replaceTop(s, s.top.copy(focus = FocusId(s.top.id, rightId))))
+            else -> Transition(s)
+        }
+    }
+
+    private fun onSelect(s: UiState): Transition {
+        return when (s.top.id) {
+            RouteId.S01 -> selectS01(s)
+            RouteId.S02 -> selectS02(s)
+            RouteId.S03 -> selectS03(s)
+            RouteId.S04 -> selectS04(s)
+            RouteId.S05 -> selectS05(s)
+            RouteId.S05b -> selectS05b(s)
+            RouteId.S05c -> selectS05c(s)
+            RouteId.S06a -> onCommitDraft(s)
+            RouteId.S06b -> selectS06b(s)
+            RouteId.S08 -> selectS08(s)
+            RouteId.S09 -> selectS09(s)
+            RouteId.S10 -> selectS10(s)
+            RouteId.S11 -> selectS11(s)
+            RouteId.S12 -> selectS12(s)
+            RouteId.S13 -> selectS13(s)
+            RouteId.S14 -> selectS14(s)
+            RouteId.S15 -> cancelPairingSession(s, s.receiverStatus.sessionId ?: s.top.argument)
+            RouteId.S16 -> if (!s.s16ControlsVisible) {
+                Transition(s.copy(s16ControlsVisible = true), listOf(Effect.ScheduleStreamBarHide(STREAM_BAR_HIDE_MS)))
+            } else {
+                stopCurrentSession(s)
+            }
+            RouteId.S17 -> selectS17(s)
+            RouteId.S19 -> onWake(s)
+            RouteId.S25 -> selectS25(s)
+            RouteId.S25b -> selectS25b(s)
+            else -> Transition(s)
+        }
+    }
+
+    private fun selectS01(s: UiState): Transition {
+        if (s.setupSaveFailed) {
+            val draft = s.draftLayout ?: buildCompletedSetupLayout(s)
+            return if (s.top.focus.node == "row1") {
+                // "Continue without saving" -> open S02 keeping draft in memory, committed layout unchanged (SPEC S01)
+                val profile = draft.currentProfile()
+                val homeFocus = FocusGraph.recoverDockFocus(
+                    pins = profile.pins,
+                    lastFocus = profile.lastFocus,
+                    availableIds = availableItemIdsOrNull(s)
+                )
+                val nextRev = s.heroRevision + 1
+                Transition(
+                    s.copy(
+                        stack = listOf(Frame(RouteId.S02, homeFocus)),
+                        draftLayout = draft,
+                        setupStep = 0,
+                        setupSaveFailed = false,
+                        error = null,
+                        heroRevision = nextRev
+                    ),
+                    listOf(
+                        Effect.ApplyLocale(draft.locale),
+                        Effect.ScheduleHero(homeFocus.item, nextRev)
+                    )
+                )
+            } else {
+                // "Retry" -> re-attempt atomic persist without mutating committed layout
+                val (nextState, reqId) = beginPersist(s.copy(setupSaveFailed = false, error = null), draft)
+                Transition(
+                    nextState,
+                    listOf(Effect.Persist(draft, reqId), Effect.ApplyLocale(draft.locale))
+                )
+            }
+        }
+        return when (s.setupStep) {
+            0 -> {
+                val chosenLocale = if (s.top.focus.node == "row1") "de" else "ru"
+                val next = s.copy(
+                    setupSelectedLocale = chosenLocale,
+                    setupStep = 1,
+                    searchKeyboard = if (chosenLocale == "de") KeyboardLayout.DE else KeyboardLayout.RU
+                )
+                val effects = mutableListOf<Effect>(Effect.ApplyLocale(chosenLocale))
+                if (next.capabilities.receiverIpcAvailable) effects.add(Effect.SyncReceiverLocale(chosenLocale))
+                Transition(
+                    replaceTop(next, next.top.copy(focus = FocusId(RouteId.S01, "row1"))),
+                    effects
+                )
+            }
+            1 -> {
+                val next = s.copy(setupStep = 2, setupSaveFailed = false)
+                Transition(replaceTop(next, next.top.copy(focus = FocusId(RouteId.S01, "row1"))))
+            }
+            else -> {
+                // Save only on Done (SPEC S01); keep committed layout untouched until Saved arrives
+                val completed = buildCompletedSetupLayout(s)
+                val (nextState, reqId) = beginPersist(s.copy(setupSaveFailed = false), completed)
+                val effects = mutableListOf<Effect>(Effect.Persist(completed, reqId), Effect.ApplyLocale(completed.locale))
+                if (nextState.capabilities.receiverIpcAvailable) effects.add(Effect.SyncReceiverLocale(completed.locale))
+                Transition(nextState, effects)
+            }
+        }
+    }
+
+    private fun buildCompletedSetupLayout(s: UiState): Layout {
+        val locale = s.setupSelectedLocale
+        val title = if (locale == "de") "Zuhause" else "Дом"
+        return s.layout.copy(
+            onboarded = true,
+            locale = locale
+        ).updateCurrentProfile { p ->
+            if (p.id == Layout.DEFAULT_PROFILE_ID && (p.title == "Дом" || p.title == "Zuhause")) {
+                p.copy(title = title)
+            } else p
+        }
+    }
+
+    private fun selectS02(s: UiState): Transition {
+        if (s.top.focus.node == "clock") {
+            return openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_ALL_APPS)
+        }
+        if (s.tileEditMode) {
+            return onLongSelect(s)
+        }
+        val slot = FocusGraph.dockIndex(s.top.focus.node) ?: 0
+        val itemId = s.activeLayout.currentProfile().pins.getOrNull(slot)
+        if (itemId == null) {
+            // Empty slot -> S04 in assignment mode
+            val libItems = libraryItems(s)
+            val focus = FocusGraph.recoverLibraryFocus(libItems, null, 0)
+            return Transition(
+                s.copy(
+                    stack = s.stack + Frame(RouteId.S04, focus, 0, 0, argument = "assign:$slot"),
+                    pinAssignSlot = slot,
+                    folderAssignId = null
+                )
+            )
+        }
+        return activateItem(s, itemId)
+    }
+
+    private fun selectS03(s: UiState): Transition {
+        if (s.top.focus.node == "down") return onBack(s)
+        val wallpaper = Layout.BUILTIN_WALLPAPERS[s.shelfIndex % Layout.BUILTIN_WALLPAPERS.size]
+        val updated = s.activeLayout.updateCurrentProfile { it.copy(wallpaper = wallpaper) }
+        val (persisting, reqId) = beginPersist(s, updated)
+        val next = persisting.copy(
+            heroKey = null,
+            toast = ToastMessage("wallpaper_saved", id = reqId)
+        )
+        return Transition(
+            next,
+            listOf(Effect.Persist(updated, reqId), Effect.ShowToast("wallpaper_saved"))
+        )
+    }
+
+    private fun selectS04(s: UiState): Transition {
+        if (s.top.focus.node == "settings") {
+            return openRoute(s, RouteId.S11, "row0")
+        }
+        val libItems = s.libraryGridItems(libraryItems(s))
+        val idx = FocusGraph.cellIndex(s.top.focus.node) ?: return Transition(s)
+        val item = libItems.getOrNull(idx) ?: return Transition(s)
+
+        // Explicit folder add mode (fixes A2: never launches, validates nesting/duplicates/max 12)
+        val targetFolderId = s.folderAssignId
+        if (targetFolderId != null) {
+            if (item.id.isFolder) {
+                return Transition(
+                    s.copy(
+                        toast = ToastMessage("folder_nested_forbidden", id = s.nextRequestId),
+                        nextRequestId = s.nextRequestId + 1
+                    ),
+                    listOf(Effect.ShowToast("folder_nested_forbidden"))
+                )
+            }
+            val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == targetFolderId }
+            if (folder == null) {
+                val popped = if (s.stack.size > 1) s.stack.dropLast(1) else listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0")))
+                return Transition(s.copy(stack = popped, folderAssignId = null))
+            }
+            if (folder.items.size >= Profile.MAX_FOLDER_ITEMS) {
+                return Transition(
+                    s.copy(
+                        toast = ToastMessage("folder_full", id = s.nextRequestId),
+                        nextRequestId = s.nextRequestId + 1
+                    ),
+                    listOf(Effect.ShowToast("folder_full"))
+                )
+            }
+            if (item.id in folder.items) {
+                return Transition(
+                    s.copy(
+                        toast = ToastMessage("folder_duplicate_item", id = s.nextRequestId),
+                        nextRequestId = s.nextRequestId + 1
+                    ),
+                    listOf(Effect.ShowToast("folder_duplicate_item"))
+                )
+            }
+            val newMemberIdx = folder.items.size
+            val updated = s.activeLayout.updateCurrentProfile { p ->
+                p.copy(folders = p.folders.map { f ->
+                    if (f.id == targetFolderId) f.copy(items = f.items + item.id) else f
+                })
+            }
+            val baseStack = if (s.stack.size > 1) s.stack.dropLast(1) else listOf(
+                Frame(RouteId.S02, FocusId(RouteId.S02, "pin0")),
+                Frame(RouteId.S06b, FocusId(RouteId.S06b, "tile0"), argument = targetFolderId)
+            )
+            val updatedStack = baseStack.mapIndexed { i, frame ->
+                if (i == baseStack.lastIndex && frame.id == RouteId.S06b && frame.argument == targetFolderId) {
+                    frame.copy(
+                        focus = FocusId(RouteId.S06b, FocusGraph.tileNode(newMemberIdx), item.id),
+                        firstRow = GridMath.firstRowForFocus(newMemberIdx, 3, frame.firstRow, 2),
+                        preferredCol = newMemberIdx % 3
+                    )
+                } else frame
+            }
+            val (persisting, reqId) = beginPersist(
+                s.copy(stack = updatedStack, folderAssignId = null),
+                updated
+            )
+            return Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+        }
+
+        val assignSlot = s.pinAssignSlot
+        if (assignSlot != null) {
+            // Assign without launching; avoid duplicate pins (SPEC S04)
+            val alreadyPinned = s.activeLayout.currentProfile().pins.indexOf(item.id)
+            if (alreadyPinned >= 0 && alreadyPinned != assignSlot) {
+                return Transition(
+                    s.copy(toast = ToastMessage("toast_already_pinned", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                    listOf(Effect.ShowToast("toast_already_pinned"))
+                )
+            }
+            val updated = Reorder.assignPin(s.activeLayout, assignSlot, item.id)
+            val popped = if (s.stack.size > 1) s.stack.dropLast(1) else listOf(Frame(RouteId.S02, FocusId(RouteId.S02, FocusGraph.dockNode(assignSlot), item.id)))
+            val (persisting, reqId) = beginPersist(
+                s.copy(stack = popped, pinAssignSlot = null),
+                updated
+            )
+            return Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+        }
+        if (s.tileEditMode) {
+            return onLongSelect(s)
+        }
+        return activateItem(s, item.id)
+    }
+
+    private fun selectS05(s: UiState): Transition {
+        val options = menuOptionsForS05(s)
+        val rowIdx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val choice = options.getOrNull(rowIdx) ?: return Transition(s)
+        val arg = s.top.argument.orEmpty()
+        val targetItemId = arg.substringBefore('|').takeIf { it.isNotEmpty() }?.let(::ItemId)
+        val slotOrIndex = arg.substringAfter('|', "0").toIntOrNull() ?: 0
+        val parentFrame = if (s.stack.size >= 2) s.stack[s.stack.lastIndex - 1] else null
+        val parentRoute = parentFrame?.id ?: RouteId.S02
+
+        return when (choice) {
+            S05Option.ADD -> {
+                val baseStack = s.stack.dropLast(1)
+                val libItems = libraryItems(s)
+                val focus = FocusGraph.recoverLibraryFocus(libItems, null, 0)
+                Transition(
+                    s.copy(
+                        stack = baseStack + Frame(RouteId.S04, focus, 0, 0, argument = "assign:$slotOrIndex"),
+                        pinAssignSlot = slotOrIndex,
+                        folderAssignId = null
+                    )
+                )
+            }
+            S05Option.MOVE -> {
+                val baseStack = s.stack.dropLast(1)
+                // A normal S04 scene omits pinned entries from its displayed grid. Reorder uses
+                // the full library list, so recover the source slot by the selected item ID.
+                val sourceIndex = if (parentRoute == RouteId.S04 && targetItemId != null) {
+                    libraryItems(s).indexOfFirst { it.id == targetItemId }.takeIf { it >= 0 } ?: slotOrIndex
+                } else slotOrIndex
+                val node = if (parentRoute == RouteId.S02) FocusGraph.dockNode(sourceIndex) else FocusGraph.cellNode(sourceIndex)
+                val cols = s.libraryColumns()
+                val firstRow = if (parentRoute == RouteId.S04) {
+                    GridMath.firstRowForFocus(sourceIndex, cols, parentFrame?.firstRow ?: 0, 3)
+                } else 0
+                val preferredCol = if (parentRoute == RouteId.S04) sourceIndex % cols else sourceIndex
+                val frame = Frame(
+                    id = RouteId.S06a,
+                    focus = FocusId(RouteId.S06a, node, targetItemId),
+                    firstRow = firstRow,
+                    preferredCol = preferredCol,
+                    argument = "$parentRoute|$sourceIndex"
+                )
+                Transition(
+                    s.copy(
+                        stack = baseStack + frame,
+                        draftLayout = s.activeLayout,
+                        reorderSlotIndex = sourceIndex,
+                        reorderOrigin = parentRoute,
+                        reorderItemId = targetItemId
+                    )
+                )
+            }
+            S05Option.TO_FOLDER -> {
+                if (targetItemId == null) return onBack(s)
+                if (targetItemId.isFolder) {
+                    return Transition(
+                        s.copy(
+                            toast = ToastMessage("folder_nested_forbidden", id = s.nextRequestId),
+                            nextRequestId = s.nextRequestId + 1
+                        ),
+                        listOf(Effect.ShowToast("folder_nested_forbidden"))
+                    )
+                }
+                val existingFolders = s.activeLayout.currentProfile().folders
+                if (existingFolders.isNotEmpty()) {
+                    // Explicit destination picker (fixes B1): never auto-pick or persist before user confirms
+                    return Transition(
+                        s.copy(
+                            stack = s.stack.dropLast(1) + Frame(
+                                RouteId.S05b,
+                                FocusId(RouteId.S05b, "row0"),
+                                firstRow = 0,
+                                argument = targetItemId.raw
+                            )
+                        )
+                    )
+                }
+                // Open S08 in NEW_FOLDER mode when no folders exist yet
+                Transition(
+                    s.copy(
+                        stack = s.stack.dropLast(1) + Frame(RouteId.S08, FocusId(RouteId.S08, "key0"), argument = "new_folder"),
+                        searchQuery = "",
+                        searchMode = SearchMode.NEW_FOLDER,
+                        searchTargetItemId = targetItemId
+                    )
+                )
+            }
+            S05Option.HIDE -> {
+                if (targetItemId == null || targetItemId == ItemId.LOCAL_SETTINGS) return Transition(s)
+                val confirm = ConfirmRequest(
+                    kind = ConfirmKind.HIDE_ITEM,
+                    targetId = targetItemId.raw,
+                    titleKey = "confirm_hide_title",
+                    hintKey = "confirm_hide_hint",
+                    applyKey = "action_hide"
+                )
+                openConfirm(s, confirm)
+            }
+            S05Option.REPLACE -> {
+                val baseStack = s.stack.dropLast(1)
+                val libItems = libraryItems(s)
+                val focus = FocusGraph.recoverLibraryFocus(libItems, null, 0)
+                Transition(
+                    s.copy(
+                        stack = baseStack + Frame(RouteId.S04, focus, 0, 0, argument = "assign:$slotOrIndex"),
+                        pinAssignSlot = slotOrIndex,
+                        folderAssignId = null
+                    )
+                )
+            }
+            S05Option.APP_INFO -> {
+                val pkg = targetItemId?.packageNameOrNull
+                val effects = if (pkg != null) listOf(Effect.OpenAppInfo(pkg)) else listOf(Effect.ShowToast("toast_local_item"))
+                Transition(s.copy(stack = s.stack.dropLast(1)), effects)
+            }
+        }
+    }
+
+    private fun selectS05b(s: UiState): Transition {
+        val targetItemId = s.top.argument?.takeIf { it.isNotEmpty() }?.let(::ItemId) ?: return onBack(s)
+        val row = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        if (row == 0) {
+            return Transition(
+                s.copy(
+                    stack = s.stack.dropLast(1) + Frame(RouteId.S08, FocusId(RouteId.S08, "key0"), argument = "new_folder"),
+                    searchQuery = "",
+                    searchMode = SearchMode.NEW_FOLDER,
+                    searchTargetItemId = targetItemId
+                )
+            )
+        }
+        val folder = s.activeLayout.currentProfile().folders.getOrNull(row - 1) ?: return Transition(s)
+        if (targetItemId in folder.items) {
+            return Transition(
+                s.copy(toast = ToastMessage("folder_duplicate_item", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                listOf(Effect.ShowToast("folder_duplicate_item"))
+            )
+        }
+        if (folder.items.size >= Profile.MAX_FOLDER_ITEMS) {
+            return Transition(
+                s.copy(toast = ToastMessage("folder_full", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                listOf(Effect.ShowToast("folder_full"))
+            )
+        }
+        val updated = s.activeLayout.updateCurrentProfile { p ->
+            p.copy(folders = p.folders.map { f ->
+                if (f.id == folder.id) f.copy(items = f.items + targetItemId) else f
+            })
+        }
+        val newIdx = folder.items.size
+        val (persisting, reqId) = beginPersist(
+            s.copy(
+                stack = s.stack.dropLast(1) + Frame(
+                    RouteId.S06b,
+                    FocusId(RouteId.S06b, FocusGraph.tileNode(newIdx), targetItemId),
+                    firstRow = GridMath.firstRowForFocus(newIdx, 3, 0, 2),
+                    preferredCol = newIdx % 3,
+                    argument = folder.id
+                )
+            ),
+            updated
+        )
+        return Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+    }
+
+    private fun selectS05c(s: UiState): Transition {
+        val folderId = s.top.argument ?: return onBack(s)
+        val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == folderId } ?: return onBack(s)
+        val row = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val baseStack = s.stack.dropLast(1)
+        return if (row == 0) {
+            Transition(
+                s.copy(
+                    stack = baseStack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
+                    searchMode = SearchMode.RENAME_FOLDER,
+                    searchQuery = folder.title,
+                    searchTargetFolderId = folder.id,
+                    folderRemoveMode = false
+                )
+            )
+        } else {
+            val nextStack = baseStack.mapIndexed { i, f ->
+                if (i == baseStack.lastIndex && f.id == RouteId.S06b && f.argument == folderId) {
+                    f.copy(focus = FocusId(RouteId.S06b, FocusGraph.tileNode(0), folder.items.firstOrNull()), firstRow = 0, preferredCol = 0)
+                } else f
+            }
+            val reqId = s.nextRequestId
+            Transition(
+                s.copy(
+                    stack = nextStack,
+                    folderRemoveMode = true,
+                    toast = ToastMessage("folder_remove_hint", id = reqId),
+                    nextRequestId = reqId + 1
+                ),
+                listOf(Effect.ShowToast("folder_remove_hint"))
+            )
+        }
+    }
+
+    private fun selectS06b(s: UiState): Transition {
+        val folderId = s.top.argument ?: return onBack(s)
+        val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == folderId } ?: return onBack(s)
+        if (s.top.focus.node == "actions") {
+            return Transition(
+                s.copy(
+                    stack = s.stack + Frame(RouteId.S05c, FocusId(RouteId.S05c, "row0"), argument = folderId),
+                    folderRemoveMode = false
+                )
+            )
+        }
+        val idx = FocusGraph.tileIndex(s.top.focus.node) ?: 0
+        val member = folder.items.getOrNull(idx)
+        return if (member != null) {
+            if (s.folderRemoveMode) {
+                openConfirm(
+                    s,
+                    ConfirmRequest(
+                        kind = ConfirmKind.REMOVE_FROM_FOLDER,
+                        targetId = "$folderId|${member.raw}",
+                        titleKey = "confirm_hide_title",
+                        hintKey = "confirm_hide_hint",
+                        applyKey = "action_continue"
+                    )
+                )
+            } else {
+                activateItem(s, member)
+            }
+        } else {
+            if (folder.items.size >= Profile.MAX_FOLDER_ITEMS) {
+                return Transition(
+                    s.copy(
+                        toast = ToastMessage("folder_full", id = s.nextRequestId),
+                        nextRequestId = s.nextRequestId + 1
+                    ),
+                    listOf(Effect.ShowToast("folder_full"))
+                )
+            }
+            // "+" slot -> enter explicit folder picker mode on S04 carrying folderId (fixes A2)
+            val libItems = libraryItems(s)
+            val focus = FocusGraph.recoverLibraryFocus(libItems, null, 0)
+            Transition(
+                s.copy(
+                    stack = s.stack + Frame(RouteId.S04, focus, 0, 0, argument = "folder:$folderId"),
+                    folderAssignId = folderId,
+                    pinAssignSlot = null
+                )
+            )
+        }
+    }
+
+    private fun selectS08(s: UiState): Transition {
+        val node = s.top.focus.node
+        val keys = KeyboardMaps.keysFor(s.searchKeyboard)
+        return when {
+            node.startsWith("key") -> {
+                val idx = FocusGraph.keyIndex(node) ?: 0
+                val ch = keys.getOrNull(idx) ?: return Transition(s)
+                val nextQuery = if (s.searchMode == SearchMode.SEARCH) {
+                    Normalizer.appendCodePoints(s.searchQuery, ch, Normalizer.MAX_QUERY_CODEPOINTS)
+                } else {
+                    Normalizer.truncateGraphemes(s.searchQuery + ch, Normalizer.MAX_FOLDER_NAME_GRAPHEMES)
+                }
+                Transition(s.copy(searchQuery = nextQuery))
+            }
+            node == "func0" -> {
+                val nextLayout = if (s.searchKeyboard == KeyboardLayout.RU) KeyboardLayout.DE else KeyboardLayout.RU
+                Transition(s.copy(searchKeyboard = nextLayout))
+            }
+            node == "func1" -> {
+                val nextQuery = if (s.searchMode == SearchMode.SEARCH) {
+                    Normalizer.appendCodePoints(s.searchQuery, " ", Normalizer.MAX_QUERY_CODEPOINTS)
+                } else {
+                    Normalizer.truncateGraphemes(s.searchQuery + " ", Normalizer.MAX_FOLDER_NAME_GRAPHEMES)
+                }
+                Transition(s.copy(searchQuery = nextQuery))
+            }
+            node == "func2" -> {
+                val nextQuery = if (s.searchMode == SearchMode.SEARCH) {
+                    Normalizer.deleteLastCodePoint(s.searchQuery)
+                } else {
+                    Normalizer.deleteLastGrapheme(s.searchQuery)
+                }
+                Transition(s.copy(searchQuery = nextQuery))
+            }
+            node == "func3" -> {
+                if (s.searchMode == SearchMode.SEARCH) {
+                    val results = searchResults(s)
+                    if (results.isNotEmpty()) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, "result0", results.first().id))))
+                    } else {
+                        Transition(s)
+                    }
+                } else {
+                    saveFolderName(s)
+                }
+            }
+            node.startsWith("result") -> {
+                val idx = FocusGraph.resultIndex(node) ?: 0
+                if (s.searchMode != SearchMode.SEARCH) {
+                    return saveFolderName(s)
+                }
+                val results = searchResults(s)
+                val target = results.getOrNull(idx)
+                if (target != null) {
+                    activateItem(s, target.id)
+                } else {
+                    // Last row is "В браузере..." — requires explicit confirmation (SPEC S08)
+                    val confirm = ConfirmRequest(
+                        kind = ConfirmKind.OPEN_BROWSER_SEARCH,
+                        targetId = s.searchQuery,
+                        titleKey = "confirm_browser_title",
+                        hintKey = "confirm_browser_hint",
+                        applyKey = "action_open"
+                    )
+                    openConfirm(s, confirm)
+                }
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun saveFolderName(s: UiState): Transition {
+        val cleanName = Normalizer.truncateGraphemes(s.searchQuery.trim(), Normalizer.MAX_FOLDER_NAME_GRAPHEMES)
+        if (s.searchMode == SearchMode.NEW_PROFILE) {
+            if (cleanName.isEmpty()) {
+                return Transition(
+                    s.copy(toast = ToastMessage("profile_name_empty", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                    listOf(Effect.ShowToast("profile_name_empty"))
+                )
+            }
+            val exists = s.activeLayout.profiles.any { Normalizer.normalize(it.title) == Normalizer.normalize(cleanName) }
+            if (exists) {
+                return Transition(
+                    s.copy(toast = ToastMessage("profile_name_conflict", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                    listOf(Effect.ShowToast("profile_name_conflict"))
+                )
+            }
+            if (s.activeLayout.profiles.size >= Layout.MAX_PROFILES) {
+                return onBack(s)
+            }
+            val req = s.nextRequestId
+            val newId = "p_$req"
+            val wp = Layout.BUILTIN_WALLPAPERS[s.activeLayout.profiles.size % Layout.BUILTIN_WALLPAPERS.size]
+            val newProfile = Profile(id = newId, title = cleanName, pins = Layout.defaultPins(), wallpaper = wp)
+            val updatedLayout = s.activeLayout.copy(
+                profiles = s.activeLayout.profiles + newProfile,
+                activeProfile = newId
+            )
+            val baseFrames = s.stack.dropLast(1).filterNot { it.id == RouteId.S09 || it.id == RouteId.S10 }
+            val nextStack = if (baseFrames.isEmpty()) {
+                listOf(Frame(RouteId.S02, FocusGraph.recoverDockFocus(newProfile.pins, null)))
+            } else {
+                baseFrames.map { f ->
+                    if (f.id == RouteId.S02) f.copy(focus = FocusGraph.recoverDockFocus(newProfile.pins, null), preferredCol = 0)
+                    else f
+                }
+            }
+            val (persisting, reqId) = beginPersist(
+                s.copy(
+                    stack = nextStack,
+                    heroKey = null,
+                    searchMode = SearchMode.SEARCH,
+                    searchQuery = "",
+                    searchTargetFolderId = null,
+                    searchTargetItemId = null,
+                    s09Tab = ControlTab.CONTROLS,
+                    toast = ToastMessage("profile_switched", arg = cleanName, id = req),
+                    nextRequestId = req + 1
+                ),
+                updatedLayout
+            )
+            return Transition(persisting, listOf(Effect.Persist(updatedLayout, reqId), Effect.ShowToast("profile_switched")))
+        }
+        if (cleanName.isEmpty()) {
+            return Transition(
+                s.copy(toast = ToastMessage("folder_name_empty", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                listOf(Effect.ShowToast("folder_name_empty"))
+            )
+        }
+        val profile = s.activeLayout.currentProfile()
+        val conflict = profile.folders.any {
+            Normalizer.normalize(it.title) == Normalizer.normalize(cleanName) && it.id != s.searchTargetFolderId
+        }
+        if (conflict) {
+            return Transition(
+                s.copy(toast = ToastMessage("folder_name_conflict", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                listOf(Effect.ShowToast("folder_name_conflict"))
+            )
+        }
+        val newFolderReqId = s.nextRequestId
+        val updated = when (s.searchMode) {
+            SearchMode.RENAME_FOLDER -> {
+                val fid = s.searchTargetFolderId ?: return onBack(s)
+                s.activeLayout.updateCurrentProfile { p ->
+                    p.copy(folders = p.folders.map { if (it.id == fid) it.copy(title = cleanName) else it })
+                }
+            }
+            SearchMode.NEW_FOLDER -> {
+                val newId = "f_${newFolderReqId}"
+                val sourceItemId = s.searchTargetItemId
+                val members = listOfNotNull(sourceItemId)
+                val folder = Folder(id = newId, title = cleanName, items = members)
+                s.activeLayout.updateCurrentProfile { p ->
+                    val updatedPins = if (sourceItemId != null) {
+                        p.pins.map { pin -> if (pin == sourceItemId) folder.itemId else pin }
+                    } else p.pins
+                    p.copy(folders = p.folders + folder, pins = updatedPins)
+                }
+            }
+            SearchMode.SEARCH, SearchMode.NEW_PROFILE -> return Transition(s)
+        }
+        val nextStack = s.stack.dropLast(1)
+        val (persisting, reqId) = beginPersist(
+            s.copy(
+                stack = if (nextStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else nextStack,
+                searchMode = SearchMode.SEARCH,
+                searchQuery = "",
+                searchTargetFolderId = null,
+                searchTargetItemId = null
+            ),
+            updated
+        )
+        return Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+    }
+
+    private fun selectS09(s: UiState): Transition {
+        val node = s.top.focus.node
+        val base = s.stack.dropLast(1)
+        val withoutPanel = s.copy(
+            stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base,
+            s09Tab = ControlTab.CONTROLS
+        )
+        return when (node) {
+            FocusGraph.S09_TAB_CONTROLS -> Transition(
+                replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_ALL_APPS)))
+            )
+            FocusGraph.S09_TAB_PROFILES -> {
+                val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
+                Transition(
+                    replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx))))
+                )
+            }
+            FocusGraph.S09_ALL_APPS -> openRoute(withoutPanel, RouteId.S04, "cell0")
+            FocusGraph.S09_SEARCH -> Transition(
+                withoutPanel.copy(
+                    stack = withoutPanel.stack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
+                    searchMode = SearchMode.SEARCH,
+                    searchQuery = ""
+                )
+            )
+            FocusGraph.S09_RECEIVER -> openRoute(withoutPanel, RouteId.S14, "row0")
+            FocusGraph.S09_SETTINGS -> openRoute(withoutPanel.copy(settingsDetailRow = 0), RouteId.S11, "row0")
+            FocusGraph.S09_ACCESS -> openRoute(withoutPanel, RouteId.S12, "row0")
+            FocusGraph.S09_SAVER -> openRoute(withoutPanel, RouteId.S19, "wake")
+            FocusGraph.S09_RECOVERY -> openRoute(withoutPanel, RouteId.S25, "row0")
+            FocusGraph.S09_PROFILES -> {
+                val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
+                openRoute(withoutPanel, RouteId.S10, FocusGraph.profileNode(activeIdx))
+            }
+            FocusGraph.S09_MANAGE_TILES -> {
+                val enabled = !withoutPanel.tileEditMode
+                val fixedStack = if (enabled && withoutPanel.top.id == RouteId.S02 && withoutPanel.top.focus.node == "clock") {
+                    val pin0 = withoutPanel.activeLayout.currentProfile().pins.getOrNull(0)
+                    withoutPanel.stack.dropLast(1) + withoutPanel.top.copy(focus = FocusId(RouteId.S02, "pin0", pin0), preferredCol = 0)
+                } else withoutPanel.stack
+                val reqId = withoutPanel.nextRequestId
+                val toastKey = if (enabled) "tile_edit_mode_on" else "tile_edit_mode_off"
+                Transition(
+                    withoutPanel.copy(
+                        stack = fixedStack,
+                        tileEditMode = enabled,
+                        toast = ToastMessage(toastKey, id = reqId),
+                        nextRequestId = reqId + 1
+                    ),
+                    listOf(Effect.ShowToast(toastKey))
+                )
+            }
+            FocusGraph.PROFILE_ADD -> {
+                if (s.activeLayout.profiles.size >= Layout.MAX_PROFILES) {
+                    Transition(s)
+                } else {
+                    Transition(
+                        s.copy(
+                            stack = s.stack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
+                            searchMode = SearchMode.NEW_PROFILE,
+                            searchQuery = ""
+                        )
+                    )
+                }
+            }
+            else -> {
+                val idx = FocusGraph.profileIndex(node)
+                val target = idx?.let { s.activeLayout.profiles.getOrNull(it) }
+                if (target != null) {
+                    applySelectedProfile(s, target.id)
+                } else {
+                    Transition(withoutPanel)
+                }
+            }
+        }
+    }
+
+    private fun applySelectedProfile(s: UiState, targetProfileId: String): Transition {
+        val target = s.activeLayout.profiles.firstOrNull { it.id == targetProfileId } ?: return onBack(s)
+        val base = s.stack.dropLast(1)
+        val nextStack = if (base.isEmpty()) {
+            listOf(Frame(RouteId.S02, FocusGraph.recoverDockFocus(target.pins, target.lastFocus)))
+        } else {
+            base.map { frame ->
+                if (frame.id == RouteId.S02) {
+                    val recovered = FocusGraph.recoverDockFocus(target.pins, target.lastFocus)
+                    val col = FocusGraph.dockIndex(recovered.node) ?: 0
+                    frame.copy(focus = recovered, preferredCol = col)
+                } else frame
+            }
+        }
+        val reqToastId = s.nextRequestId
+        val updated = s.activeLayout.copy(activeProfile = target.id)
+        val (persisting, reqId) = beginPersist(
+            s.copy(
+                stack = nextStack,
+                heroKey = null,
+                s09Tab = ControlTab.CONTROLS,
+                toast = ToastMessage("profile_switched", arg = target.title, id = reqToastId),
+                nextRequestId = reqToastId + 1
+            ),
+            updated
+        )
+        return Transition(persisting, listOf(Effect.Persist(updated, reqId), Effect.ShowToast("profile_switched")))
+    }
+
+    private fun moveS10(s: UiState, dir: Direction): Transition {
+        if (dir != Direction.LEFT && dir != Direction.RIGHT) return Transition(s)
+        val profilesCount = s.activeLayout.profiles.size
+        val hasAdd = profilesCount < Layout.MAX_PROFILES
+        val total = profilesCount + if (hasAdd) 1 else 0
+        if (total <= 0) return Transition(s)
+        val node = s.top.focus.node
+        val cur = if (node == FocusGraph.PROFILE_ADD && hasAdd) {
+            profilesCount
+        } else {
+            (FocusGraph.profileIndex(node) ?: 0).coerceIn(0, (profilesCount - 1).coerceAtLeast(0))
+        }
+        val next = when (dir) {
+            Direction.LEFT -> (cur - 1).coerceAtLeast(0)
+            Direction.RIGHT -> (cur + 1).coerceAtMost(total - 1)
+            else -> cur
+        }
+        val nextNode = if (hasAdd && next == profilesCount) FocusGraph.PROFILE_ADD else FocusGraph.profileNode(next)
+        // Moving focus in S10 NEVER changes activeProfile
+        return Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S10, nextNode))))
+    }
+
+    private fun selectS10(s: UiState): Transition {
+        val node = s.top.focus.node
+        if (node == FocusGraph.PROFILE_ADD) {
+            return if (s.activeLayout.profiles.size >= Layout.MAX_PROFILES) {
+                Transition(s)
+            } else {
+                Transition(
+                    s.copy(
+                        stack = s.stack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
+                        searchMode = SearchMode.NEW_PROFILE,
+                        searchQuery = ""
+                    )
+                )
+            }
+        }
+        val idx = FocusGraph.profileIndex(node)
+        val target = idx?.let { s.activeLayout.profiles.getOrNull(it) }
+        return if (target != null) applySelectedProfile(s, target.id) else onBack(s)
+    }
+
+    private fun selectS11(s: UiState): Transition {
+        val node = s.top.focus.node
+        if (node.startsWith("row")) {
+            val row = FocusGraph.rowIndex(node) ?: 0
+            return when (row) {
+                3 -> openRoute(s, RouteId.S12, "row0")
+                4 -> {
+                    if (s.capabilities.canOpenSystemSettings) {
+                        Transition(s, listOf(Effect.OpenSystemSettings))
+                    } else {
+                        Transition(
+                            s.copy(toast = ToastMessage("settings_manual_path", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                            listOf(Effect.ShowToast("settings_manual_path"))
+                        )
+                    }
+                }
+                5 -> openRoute(s, RouteId.S25, "row0")
+                6 -> Transition(
+                    s.copy(settingsDetailRow = 6),
+                    listOf(Effect.OpenBootLaunchSettings(s.activeLayout.locale))
+                )
+                else -> {
+                    val valuesCount = s11ValuesCount(s.copy(settingsDetailRow = row))
+                    val targetFocus = if (valuesCount > 0) FocusId(RouteId.S11, "value0") else FocusId(RouteId.S11, FocusGraph.rowNode(row))
+                    val next = s.copy(settingsDetailRow = row)
+                    Transition(replaceTop(next, next.top.copy(focus = targetFocus)))
+                }
+            }
+        }
+        val valIdx = FocusGraph.valueIndex(node) ?: return Transition(s)
+        return when (s.settingsDetailRow) {
+            0 -> { // Language RU / DE
+                val targetLocale = if (valIdx == 1) "de" else "ru"
+                val updated = s.activeLayout.copy(locale = targetLocale)
+                val (persisting, reqId) = beginPersist(
+                    s.copy(searchKeyboard = if (targetLocale == "de") KeyboardLayout.DE else KeyboardLayout.RU),
+                    updated
+                )
+                val effects = mutableListOf<Effect>(
+                    Effect.Persist(updated, reqId),
+                    Effect.ApplyLocale(targetLocale),
+                    Effect.QueryApps(targetLocale)
+                )
+                if (s.capabilities.receiverIpcAvailable) {
+                    effects.add(Effect.SyncReceiverLocale(targetLocale))
+                }
+                Transition(persisting, effects)
+            }
+            1 -> { // Wallpaper
+                val wp = Layout.BUILTIN_WALLPAPERS.getOrNull(valIdx) ?: return Transition(s)
+                val updated = s.activeLayout.updateCurrentProfile { it.copy(wallpaper = wp) }
+                val (persisting, reqId) = beginPersist(
+                    s.copy(activeWallpaperIndex = valIdx, heroKey = null),
+                    updated
+                )
+                Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+            }
+            2 -> { // Hidden apps restore
+                val hiddenId = s.activeLayout.currentProfile().hidden.getOrNull(valIdx) ?: return Transition(s)
+                val updated = s.activeLayout.updateCurrentProfile { p -> p.copy(hidden = p.hidden - hiddenId) }
+                val remaining = updated.currentProfile().hidden.size
+                val nextFocus = if (remaining == 0) {
+                    FocusId(RouteId.S11, "row2")
+                } else {
+                    FocusId(RouteId.S11, FocusGraph.valueNode(valIdx.coerceAtMost(remaining - 1)))
+                }
+                val (persisting, reqId) = beginPersist(s, updated)
+                val next = persisting.copy(toast = ToastMessage("toast_restored", id = reqId))
+                Transition(
+                    replaceTop(next, next.top.copy(focus = nextFocus)),
+                    listOf(Effect.Persist(updated, reqId), Effect.ShowToast("toast_restored"))
+                )
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun selectS12(s: UiState): Transition {
+        val row = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val app = s.activeLayout.appearance
+        if (row == 5) {
+            return openConfirm(
+                s,
+                ConfirmRequest(
+                    kind = ConfirmKind.RESET_ACCESSIBILITY,
+                    titleKey = "confirm_reset_title",
+                    hintKey = "confirm_reset_hint",
+                    applyKey = "action_reset"
+                )
+            )
+        }
+        val nextApp = when (row) {
+            0 -> app.copy(fontScale = if (app.fontScale >= 1.25f) 1.0f else 1.25f)
+            1 -> app.copy(highContrast = !app.highContrast)
+            2 -> app.copy(reduceMotion = !app.reduceMotion)
+            3 -> app.copy(reduceTransparency = !app.reduceTransparency)
+            4 -> app.copy(overscan = when (app.overscan) { 0 -> 3; 3 -> 5; else -> 0 })
+            else -> app
+        }
+        val updated = s.activeLayout.copy(appearance = nextApp)
+        val (persisting, reqId) = beginPersist(s, updated)
+        return Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+    }
+
+    private fun selectS13(s: UiState): Transition {
+        if (s.top.focus.node == "cancel") return onBack(s)
+        val target = s.sheetTargetId ?: return onBack(s)
+        val popped = s.copy(stack = s.stack.dropLast(1))
+        return activateItem(popped, target, allowFallbackSheet = false)
+    }
+
+    private fun selectS14(s: UiState): Transition {
+        val row = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        if (s.s14ModePickerOpen) {
+            return when (row) {
+                0 -> applyReceiverMode(s.copy(s14ModePickerOpen = false), ReceiverMode.OFF)
+                1 -> {
+                    if (!s.capabilities.receiverIpcAvailable) {
+                        val reqId = s.nextRequestId
+                        Transition(
+                            replaceTop(
+                                s.copy(s14ModePickerOpen = false, toast = ToastMessage("receiver_ipc_unavailable", id = reqId), nextRequestId = reqId + 1),
+                                s.top.copy(focus = FocusId(RouteId.S14, "row0"))
+                            ),
+                            listOf(Effect.ShowToast("receiver_ipc_unavailable", 4000L))
+                        )
+                    } else {
+                        applyReceiverMode(s.copy(s14ModePickerOpen = false), ReceiverMode.VISIBLE)
+                    }
+                }
+                2 -> {
+                    val alwaysSupported = s.capabilities.receiverIpcAvailable &&
+                        s.receiverStatus.state != ReceiverConnectionState.MISSING &&
+                        s.receiverStatus.lastErrorCode != ReceiverErrorCode.UNAUTHORIZED_SIGNATURE &&
+                        (!s.receiverCapabilitiesFetched || ReceiverMode.ALWAYS in s.receiverStatus.supportedModes)
+                    if (!alwaysSupported) {
+                        val reqId = s.nextRequestId
+                        Transition(
+                            replaceTop(
+                                s.copy(s14ModePickerOpen = false, toast = ToastMessage("receiver_always_unavailable", id = reqId), nextRequestId = reqId + 1),
+                                s.top.copy(focus = FocusId(RouteId.S14, "row0"))
+                            ),
+                            listOf(Effect.ShowToast("receiver_always_unavailable", 4000L))
+                        )
+                    } else {
+                        openConfirm(
+                            s.copy(s14ModePickerOpen = false),
+                            ConfirmRequest(
+                                kind = ConfirmKind.ENABLE_ALWAYS_RECEIVER,
+                                titleKey = "receiver_confirm_always_title",
+                                hintKey = "receiver_confirm_always_hint",
+                                applyKey = "action_continue"
+                            )
+                        )
+                    }
+                }
+                else -> Transition(s)
+            }
+        }
+        return when (row) {
+            0 -> {
+                val curIdx = when (s.desiredReceiverMode) {
+                    ReceiverMode.OFF -> 0
+                    ReceiverMode.VISIBLE -> 1
+                    ReceiverMode.ALWAYS -> 2
+                }
+                Transition(
+                    replaceTop(
+                        s.copy(s14ModePickerOpen = true),
+                        s.top.copy(focus = FocusId(RouteId.S14, FocusGraph.rowNode(curIdx)))
+                    )
+                )
+            }
+            1 -> Transition(
+                s.copy(toast = ToastMessage("receiver_howto_hint", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                listOf(Effect.ShowToast("receiver_howto_hint", 4000L))
+            )
+            2 -> {
+                val checkEffect = if (s.desiredReceiverMode == ReceiverMode.OFF) {
+                    Effect.ProbeReceiver
+                } else {
+                    Effect.RefreshReceiver
+                }
+                Transition(s, listOf(checkEffect))
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun selectS17(s: UiState): Transition {
+        return if (s.top.focus.node == "close") {
+            onBack(s)
+        } else {
+            onReceiverRetry(s)
+        }
+    }
+
+    private fun selectS25(s: UiState): Transition {
+        val row = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        return when (row) {
+            0 -> {
+                if (s.retryUsed) {
+                    Transition(
+                        s.copy(toast = ToastMessage("recovery_retry_exhausted", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                        listOf(Effect.ShowToast("recovery_retry_exhausted"))
+                    )
+                } else {
+                    val next = s.copy(retryUsed = true, error = null, safeMode = false, safeModeReason = null)
+                    Transition(next, listOf(Effect.LoadState, Effect.QueryApps(s.activeLayout.locale)))
+                }
+            }
+            1 -> openConfirm(
+                s,
+                ConfirmRequest(
+                    kind = ConfirmKind.OPEN_PROJECTIVY,
+                    titleKey = "confirm_switch_screen_title",
+                    hintKey = "confirm_projectivy_hint",
+                    applyKey = "action_continue"
+                )
+            )
+            2 -> openConfirm(
+                s,
+                ConfirmRequest(
+                    kind = ConfirmKind.AMAZON_ROLLBACK_INFO,
+                    titleKey = "recovery_amazon_title",
+                    hintKey = "recovery_amazon_manual_hint",
+                    applyKey = "action_close"
+                )
+            )
+            else -> Transition(s)
+        }
+    }
+
+    private fun selectS25b(s: UiState): Transition {
+        return if (s.top.focus.node == "apply") onConfirmAction(s) else onCancelConfirm(s)
+    }
+
+    private fun onConfirmAction(s: UiState): Transition {
+        val req = s.confirmRequest ?: return onCancelConfirm(s)
+        if (s.pending != null) return Transition(s)
+        val withoutConfirm = s.copy(stack = s.stack.dropLast(1), confirmRequest = null)
+
+        return when (req.kind) {
+            ConfirmKind.HIDE_ITEM -> {
+                val itemId = req.targetId?.let(::ItemId) ?: return Transition(withoutConfirm)
+                if (itemId == ItemId.LOCAL_SETTINGS) return Transition(withoutConfirm)
+                val updated = withoutConfirm.activeLayout.updateCurrentProfile { p ->
+                    p.copy(
+                        hidden = (p.hidden + itemId).distinct(),
+                        pins = p.pins.map { if (it == itemId) null else it }
+                    )
+                }
+                // Pop S05 if present beneath confirm
+                val cleanStack = if (withoutConfirm.top.id == RouteId.S05) withoutConfirm.stack.dropLast(1) else withoutConfirm.stack
+                val (persisting, reqId) = beginPersist(withoutConfirm.copy(stack = cleanStack), updated)
+                Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+            }
+            ConfirmKind.OPEN_PROJECTIVY -> {
+                val reqId = withoutConfirm.nextRequestId
+                Transition(
+                    withoutConfirm.copy(pending = reqId, nextRequestId = reqId + 1),
+                    listOf(
+                        Effect.LaunchPackage(PROJECTIVY_PACKAGE, reqId),
+                        Effect.ScheduleLaunchTimeout(reqId, LAUNCH_TIMEOUT_MS)
+                    )
+                )
+            }
+            ConfirmKind.RESET_ACCESSIBILITY -> {
+                val updated = withoutConfirm.activeLayout.copy(appearance = Appearance())
+                val (persisting, reqId) = beginPersist(withoutConfirm, updated)
+                Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+            }
+            ConfirmKind.OPEN_BROWSER_SEARCH -> {
+                val q = req.targetId.orEmpty()
+                Transition(withoutConfirm, listOf(Effect.OpenBrowserQuery(q)))
+            }
+            ConfirmKind.REMOVE_FROM_FOLDER -> {
+                val raw = req.targetId ?: return Transition(withoutConfirm)
+                val fid = raw.substringBefore('|')
+                val itemId = ItemId(raw.substringAfter('|'))
+                val updated = Reorder.removeFromFolder(withoutConfirm.activeLayout, fid, itemId)
+                val folderStillExists = updated.currentProfile().folders.any { it.id == fid }
+                val cleanStack = if (!folderStillExists && withoutConfirm.top.id == RouteId.S06b) {
+                    withoutConfirm.stack.dropLast(1)
+                } else withoutConfirm.stack
+                val (persisting, reqId) = beginPersist(withoutConfirm.copy(stack = cleanStack, folderRemoveMode = false), updated)
+                Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+            }
+            ConfirmKind.ENABLE_ALWAYS_RECEIVER -> applyReceiverMode(withoutConfirm, ReceiverMode.ALWAYS)
+            ConfirmKind.AMAZON_ROLLBACK_INFO -> Transition(withoutConfirm)
+        }
+    }
+
+    private fun onCancelConfirm(s: UiState): Transition {
+        if (s.top.id != RouteId.S25b) return Transition(s)
+        val popped = s.stack.dropLast(1)
+        return Transition(
+            s.copy(
+                stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped,
+                confirmRequest = null
+            )
+        )
+    }
+
+    private fun onLongSelect(s: UiState): Transition {
+        return when (s.top.id) {
+            RouteId.S02 -> {
+                val slot = FocusGraph.dockIndex(s.top.focus.node) ?: 0
+                val itemId = s.activeLayout.currentProfile().pins.getOrNull(slot)
+                val frame = Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${itemId?.raw.orEmpty()}|$slot")
+                Transition(s.copy(stack = s.stack + frame))
+            }
+            RouteId.S04 -> {
+                val visibleItems = s.libraryGridItems(libraryItems(s))
+                val idx = FocusGraph.cellIndex(s.top.focus.node) ?: return Transition(s)
+                val item = visibleItems.getOrNull(idx) ?: return Transition(s)
+                val fullIndex = libraryItems(s).indexOfFirst { it.id == item.id }.takeIf { it >= 0 } ?: idx
+                val frame = Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${item.id.raw}|$fullIndex")
+                Transition(s.copy(stack = s.stack + frame))
+            }
+            RouteId.S06b -> {
+                val folderId = s.top.argument ?: return Transition(s)
+                val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == folderId } ?: return Transition(s)
+                val idx = FocusGraph.tileIndex(s.top.focus.node) ?: return Transition(s)
+                val member = folder.items.getOrNull(idx) ?: return Transition(s)
+                openConfirm(
+                    s,
+                    ConfirmRequest(
+                        kind = ConfirmKind.REMOVE_FROM_FOLDER,
+                        targetId = "$folderId|${member.raw}",
+                        titleKey = "confirm_hide_title",
+                        hintKey = "confirm_hide_hint",
+                        applyKey = "action_continue"
+                    )
+                )
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun onMenu(s: UiState): Transition {
+        return when (s.top.id) {
+            RouteId.S02, RouteId.S04 -> openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_ALL_APPS)
+            RouteId.S09 -> onBack(s)
+            RouteId.S06b -> {
+                val folderId = s.top.argument ?: return Transition(s)
+                val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == folderId } ?: return Transition(s)
+                Transition(
+                    s.copy(
+                        stack = s.stack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
+                        searchMode = SearchMode.RENAME_FOLDER,
+                        searchQuery = folder.title,
+                        searchTargetFolderId = folder.id
+                    )
+                )
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun onBack(s: UiState): Transition {
+        return when (s.top.id) {
+            RouteId.S01 -> {
+                if (s.setupSaveFailed) {
+                    val next = s.copy(setupSaveFailed = false, error = null)
+                    return Transition(replaceTop(next, next.top.copy(focus = FocusId(RouteId.S01, "row1"))))
+                }
+                if (s.setupStep > 0) {
+                    val prevStep = s.setupStep - 1
+                    val next = s.copy(setupStep = prevStep, setupSaveFailed = false)
+                    val node = if (prevStep == 0) {
+                        if (s.setupSelectedLocale == "de") "row1" else "row0"
+                    } else "row1"
+                    Transition(replaceTop(next, next.top.copy(focus = FocusId(RouteId.S01, node))))
+                } else {
+                    Transition(s, listOf(Effect.FinishActivity))
+                }
+            }
+            RouteId.S02 -> {
+                if (s.top.focus.node == "clock") {
+                    val pin0 = s.activeLayout.currentProfile().pins.getOrNull(0)
+                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S02, "pin0", pin0), preferredCol = 0)))
+                } else if (s.tileEditMode) {
+                    Transition(s.copy(tileEditMode = false))
+                } else {
+                    // In manual build on root, FinishActivity; Home routing mode would absorb Back
+                    Transition(s, listOf(Effect.FinishActivity))
+                }
+            }
+            RouteId.S06a -> {
+                // Cancel reorder draft without saving
+                val popped = s.stack.dropLast(1)
+                Transition(
+                    s.copy(
+                        stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped,
+                        draftLayout = null,
+                        reorderSlotIndex = null,
+                        reorderOrigin = null,
+                        reorderItemId = null
+                    )
+                )
+            }
+            RouteId.S08 -> {
+                val nextStack = s.stack.dropLast(1)
+                Transition(
+                    s.copy(
+                        stack = if (nextStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else nextStack,
+                        searchQuery = "",
+                        searchMode = SearchMode.SEARCH,
+                        searchTargetFolderId = null,
+                        searchTargetItemId = null
+                    )
+                )
+            }
+            RouteId.S06b -> {
+                if (s.folderRemoveMode) {
+                    Transition(s.copy(folderRemoveMode = false))
+                } else {
+                    val popped = s.stack.dropLast(1)
+                    val targetStack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped
+                    Transition(s.copy(stack = targetStack, folderRemoveMode = false))
+                }
+            }
+            RouteId.S14 -> {
+                if (s.s14ModePickerOpen) {
+                    Transition(replaceTop(s.copy(s14ModePickerOpen = false), s.top.copy(focus = FocusId(RouteId.S14, "row0"))))
+                } else {
+                    val popped = s.stack.dropLast(1)
+                    val targetStack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped
+                    Transition(s.copy(stack = targetStack))
+                }
+            }
+            RouteId.S15 -> cancelPairingSession(s, s.receiverStatus.sessionId ?: s.top.argument)
+            RouteId.S16 -> stopCurrentSession(s)
+            RouteId.S19 -> onWake(s)
+            RouteId.S25b -> onCancelConfirm(s)
+            RouteId.S25 -> {
+                if (s.safeMode && s.stack.size <= 1) {
+                    Transition(s, listOf(Effect.FinishActivity))
+                } else {
+                    val popped = s.stack.dropLast(1)
+                    Transition(s.copy(stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped))
+                }
+            }
+            else -> {
+                val popped = s.stack.dropLast(1)
+                val targetStack = if (popped.isEmpty()) {
+                    listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0")))
+                } else popped
+                Transition(s.copy(stack = targetStack, pinAssignSlot = null, folderAssignId = null))
+            }
+        }
+    }
+
+    private fun onCommitDraft(s: UiState): Transition {
+        val candidate = s.draftLayout ?: return onBack(s)
+        if (s.saveInFlightRequestId != null) return Transition(s)
+        return when (val v = LayoutValidator.validate(candidate)) {
+            is LayoutValidationResult.Valid -> {
+                val (persisting, reqId) = beginPersist(s, v.layout)
+                Transition(persisting, listOf(Effect.Persist(v.layout, reqId)))
+            }
+            is LayoutValidationResult.FutureSchema -> {
+                Transition(
+                    s.copy(error = Failure.BadLayout("future_schema", isFutureSchema = true)),
+                    listOf(Effect.ShowToast("error_future_schema"))
+                )
+            }
+            is LayoutValidationResult.Invalid -> {
+                Transition(
+                    s.copy(error = Failure.BadLayout(v.reason)),
+                    listOf(Effect.ShowToast("error_bad_layout"))
+                )
+            }
+        }
+    }
+
+    private fun onSaved(s: UiState, requestId: Long, committed: Layout): Transition {
+        // Strictly ignore stale save confirmations so older responses never overwrite newer state
+        if (requestId < s.latestPersistRequestId) return Transition(s)
+        if (s.saveInFlightRequestId != null && s.saveInFlightRequestId != requestId) {
+            return Transition(s)
+        }
+        val base = s.copy(
+            layout = committed,
+            draftLayout = null,
+            saveInFlightRequestId = null,
+            setupSaveFailed = false,
+            error = null
+        )
+        return when (base.top.id) {
+            RouteId.S01 -> {
+                val profile = committed.currentProfile()
+                val homeFocus = FocusGraph.recoverDockFocus(
+                    pins = profile.pins,
+                    lastFocus = profile.lastFocus,
+                    availableIds = availableItemIdsOrNull(base)
+                )
+                val nextRev = base.heroRevision + 1
+                Transition(
+                    base.copy(
+                        stack = listOf(Frame(RouteId.S02, homeFocus)),
+                        setupStep = 0,
+                        heroRevision = nextRev
+                    ),
+                    listOf(
+                        Effect.ApplyLocale(committed.locale),
+                        Effect.ScheduleHero(homeFocus.item, nextRev)
+                    )
+                )
+            }
+            RouteId.S06a -> {
+                val origin = base.reorderOrigin ?: RouteId.S02
+                if (origin == RouteId.S04) {
+                    val libItems = libraryItems(base)
+                    val targetId = base.reorderItemId ?: base.top.focus.item
+                    val fullIdx = targetId?.let { id -> libItems.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+                        ?: (base.reorderSlotIndex ?: 0).coerceIn(0, (libItems.size - 1).coerceAtLeast(0))
+                    val item = libItems.getOrNull(fullIdx)
+                    val normalItems = base.copy(
+                        stack = base.stack.dropLast(1) + base.stack.last().copy(id = RouteId.S04),
+                        reorderOrigin = null,
+                        reorderItemId = null
+                    ).libraryGridItems(libraryItems(base))
+                    val idx = item?.id?.let { id -> normalItems.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+                        ?: fullIdx.coerceIn(0, (normalItems.size - 1).coerceAtLeast(0))
+                    val cols = base.libraryColumns()
+                    val selectedId = normalItems.getOrNull(idx)?.id
+                    val node = FocusGraph.cellNode(idx)
+                    val firstRow = GridMath.firstRowForFocus(idx, cols, base.top.firstRow, 3)
+                    val popped = base.stack.dropLast(1).mapIndexed { i, f ->
+                        if (i == base.stack.lastIndex - 1 && f.id == RouteId.S04) {
+                            f.copy(
+                                focus = FocusId(RouteId.S04, node, selectedId),
+                                firstRow = firstRow,
+                                preferredCol = idx % cols
+                            )
+                        } else f
+                    }
+                    Transition(
+                        base.copy(
+                            stack = if (popped.isEmpty()) listOf(Frame(RouteId.S04, FocusId(RouteId.S04, node, selectedId), firstRow, idx % cols)) else popped,
+                            reorderSlotIndex = null,
+                            reorderOrigin = null,
+                            reorderItemId = null
+                        )
+                    )
+                } else {
+                    val slot = (base.reorderSlotIndex ?: 0).coerceIn(0, Profile.PIN_COUNT - 1)
+                    val node = FocusGraph.dockNode(slot)
+                    val item = committed.currentProfile().pins.getOrNull(slot)
+                    val popped = base.stack.dropLast(1).mapIndexed { i, f ->
+                        if (i == base.stack.lastIndex - 1 && f.id == origin) {
+                            f.copy(focus = FocusId(origin, node, item), preferredCol = slot)
+                        } else f
+                    }
+                    Transition(
+                        base.copy(
+                            stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, node, item))) else popped,
+                            reorderSlotIndex = null,
+                            reorderOrigin = null,
+                            reorderItemId = null
+                        )
+                    )
+                }
+            }
+            else -> Transition(base)
+        }
+    }
+
+    private fun onSaveFailed(s: UiState, requestId: Long, failure: Failure): Transition {
+        if (requestId < s.latestPersistRequestId) return Transition(s)
+        if (s.saveInFlightRequestId != null && s.saveInFlightRequestId != requestId) {
+            return Transition(s)
+        }
+        // Keep committed layout untouched and preserve draftLayout for Retry / Continue without saving (SPEC §2 & S01)
+        val isSetup = s.top.id == RouteId.S01
+        val nextBase = s.copy(
+            saveInFlightRequestId = null,
+            setupSaveFailed = if (isSetup) true else s.setupSaveFailed,
+            error = failure,
+            toast = ToastMessage(failure.userMessageKey, id = s.nextRequestId),
+            nextRequestId = s.nextRequestId + 1
+        )
+        val next = if (isSetup) {
+            replaceTop(nextBase, nextBase.top.copy(focus = FocusId(RouteId.S01, "row0")))
+        } else nextBase
+        return Transition(next, listOf(Effect.ShowToast(failure.userMessageKey)))
+    }
+
+    private fun onLaunchStarted(s: UiState, requestId: Long): Transition {
+        if (s.pending != requestId) return Transition(s)
+        return Transition(s.copy(awaitingResumeAfterLaunch = true))
+    }
+
+    private fun onLaunchFailed(s: UiState, requestId: Long, failure: Failure): Transition {
+        if (s.pending != null && s.pending != requestId) return Transition(s)
+        val nextId = s.nextRequestId
+        val next = s.copy(
+            pending = null,
+            pendingOrigin = null,
+            awaitingResumeAfterLaunch = false,
+            error = failure,
+            toast = ToastMessage(failure.userMessageKey, id = nextId),
+            nextRequestId = nextId + 1
+        )
+        // Refresh catalog when app missing or disabled (T17, T18)
+        val effects = listOf(
+            Effect.ShowToast(failure.userMessageKey),
+            Effect.QueryApps(s.activeLayout.locale)
+        )
+        return Transition(next, effects)
+    }
+
+    private fun onLaunchTimeout(s: UiState, requestId: Long): Transition {
+        if (s.pending != requestId) return Transition(s)
+        val nextId = s.nextRequestId
+        return Transition(
+            s.copy(
+                pending = null,
+                pendingOrigin = null,
+                awaitingResumeAfterLaunch = false,
+                toast = ToastMessage("error_launch_timeout", id = nextId),
+                nextRequestId = nextId + 1
+            ),
+            listOf(Effect.ShowToast("error_launch_timeout"))
+        )
+    }
+
+    private fun onHeroReady(s: UiState, revision: Long, key: String): Transition {
+        // Stale hero responses are strictly dropped (SPEC §2, T20)
+        if (revision != s.heroRevision) return Transition(s)
+        return Transition(s.copy(heroKey = key))
+    }
+
+    private fun onIdleTick(s: UiState, elapsedMs: Long): Transition {
+        val thresholdMs = s.activeLayout.appearance.idleSeconds * 1000L
+        if (thresholdMs <= 0L) return Transition(s.copy(lastElapsedMs = elapsedMs))
+        val updated = s.copy(lastElapsedMs = elapsedMs)
+        return if (elapsedMs >= thresholdMs) onIdleTimeout(updated) else Transition(updated)
+    }
+
+    private fun onIdleTimeout(s: UiState): Transition {
+        if (!isIdleEligible(s)) return Transition(s)
+        val saverFrame = Frame(RouteId.S19, FocusId(RouteId.S19, "wake"))
+        return Transition(
+            s.copy(stack = s.stack + saverFrame),
+            listOf(Effect.StartWallpaperCycle(WALLPAPER_CYCLE_MS))
+        )
+    }
+
+    private fun onWake(s: UiState): Transition {
+        if (s.top.id != RouteId.S19) return Transition(s)
+        val restoredStack = s.stack.dropLast(1)
+        val next = s.copy(
+            stack = if (restoredStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else restoredStack
+        )
+        return Transition(next, listOf(Effect.CancelWork))
+    }
+
+    private fun onWallpaperCycle(s: UiState): Transition {
+        val count = Layout.BUILTIN_WALLPAPERS.size
+        val next = s.copy(activeWallpaperIndex = (s.activeWallpaperIndex + 1) % count)
+        val effects = if (next.top.id == RouteId.S19) listOf(Effect.StartWallpaperCycle(WALLPAPER_CYCLE_MS)) else emptyList()
+        return Transition(next, effects)
+    }
+
+    private fun onVisibility(s: UiState, visible: Boolean): Transition {
+        val next = s.copy(
+            isVisible = visible,
+            receiverAwaitingVisibleReturn = if (visible) false else s.receiverAwaitingVisibleReturn,
+            receiverReturnGraceRequestId = if (visible) null else s.receiverReturnGraceRequestId
+        )
+        val effects = mutableListOf<Effect>()
+        if (!visible) {
+            effects.add(Effect.CancelWork)
+        } else {
+            effects.add(Effect.QueryApps(s.activeLayout.locale))
+        }
+        val reconciled = reconcileReceiver(next, effects)
+        return Transition(reconciled, effects)
+    }
+
+    private fun onSessionReturnGraceTimeout(s: UiState, requestId: Long): Transition {
+        if (!s.receiverAwaitingVisibleReturn || s.receiverReturnGraceRequestId != requestId) {
+            return Transition(s)
+        }
+        val cleared = s.copy(
+            receiverAwaitingVisibleReturn = false,
+            receiverReturnGraceRequestId = null
+        )
+        val effects = mutableListOf<Effect>()
+        val reconciled = reconcileReceiver(cleared, effects)
+        return Transition(reconciled, effects)
+    }
+
+    private fun reconcileReceiver(s: UiState, effects: MutableList<Effect>): UiState {
+        if (!s.capabilities.receiverIpcAvailable || !s.stateLoaded) return s
+
+        val sessionActive = s.receiverStatus.state in RECEIVER_SESSION_STATES
+        val targetMode = when (s.desiredReceiverMode) {
+            ReceiverMode.OFF -> ReceiverMode.OFF
+            ReceiverMode.VISIBLE -> when {
+                s.isVisible -> ReceiverMode.VISIBLE
+                sessionActive -> ReceiverMode.VISIBLE // Preserve active session while Launcher hides
+                s.receiverAwaitingVisibleReturn -> ReceiverMode.VISIBLE // Avoid teardown on session->launcher bounce
+                else -> ReceiverMode.OFF
+            }
+            ReceiverMode.ALWAYS -> ReceiverMode.ALWAYS
+        }
+
+        if (targetMode != ReceiverMode.OFF) {
+            if (s.receiverStopRequestedByUser) return s
+            if (s.receiverStatus.state == ReceiverConnectionState.MISSING) return s
+            if (s.receiverCapabilitiesFetched && !s.receiverStatus.installed) return s
+            if (s.receiverStatus.state == ReceiverConnectionState.ERROR) return s
+
+            if (s.receiverStatus.state == ReceiverConnectionState.UNKNOWN) {
+                if (effects.none { it is Effect.RefreshReceiver }) {
+                    effects.add(Effect.RefreshReceiver)
+                }
+                return s
+            }
+            if (s.receiverStatus.state == ReceiverConnectionState.OFF) {
+                if (!s.receiverStatus.installed) return s
+                if (!s.receiverCapabilitiesFetched) {
+                    // Only wait for RefreshReceiver when no start command is already in flight
+                    if (s.receiverCommandInFlight == null && effects.none { it is Effect.RefreshReceiver }) {
+                        effects.add(Effect.RefreshReceiver)
+                    }
+                    return s
+                }
+                if (targetMode !in s.receiverStatus.supportedModes) {
+                    val reqId = s.nextRequestId
+                    val offLayout = s.activeLayout.copy(
+                        features = s.activeLayout.features.copy(receiver = false, receiverMode = "off")
+                    )
+                    val (persisting, persistReqId) = beginPersist(
+                        s.copy(
+                            desiredReceiverMode = ReceiverMode.OFF,
+                            receiverCommandInFlight = null,
+                            receiverCommandRequestId = null,
+                            receiverPausedForHiddenVisible = false,
+                            toast = ToastMessage("receiver_always_unavailable", id = reqId),
+                            nextRequestId = reqId + 1
+                        ),
+                        offLayout
+                    )
+                    effects.add(Effect.Persist(offLayout, persistReqId))
+                    effects.add(Effect.ShowToast("receiver_always_unavailable", 4000L))
+                    effects.add(Effect.CancelReceiverTimers)
+                    if (effects.none { it is Effect.DisconnectReceiver }) {
+                        effects.add(Effect.DisconnectReceiver)
+                    }
+                    return persisting
+                }
+                if (s.receiverCommandInFlight != targetMode) {
+                    val reqId = s.nextRequestId
+                    effects.add(Effect.CancelReceiverTimers)
+                    effects.add(Effect.SetReceiverMode(targetMode, reqId))
+                    effects.add(Effect.ScheduleStartTimeout(START_TIMEOUT_MS, reqId))
+                    return s.copy(
+                        nextRequestId = reqId + 1,
+                        receiverCommandInFlight = targetMode,
+                        receiverCommandRequestId = reqId,
+                        receiverPausedForHiddenVisible = false,
+                        receiverStatus = s.receiverStatus.copy(
+                            state = ReceiverConnectionState.STARTING,
+                            mode = targetMode,
+                            registered = false,
+                            lastErrorCode = null,
+                            errorStage = null
+                        )
+                    )
+                }
+            }
+            // STOPPING can originate from the notification. Wait for the final
+            // snapshot to distinguish a user stop from a temporary VISIBLE pause.
+            return s
+        }
+
+        // targetMode == OFF
+        val shouldStopActive = s.receiverStatus.state in setOf(
+            ReceiverConnectionState.STARTING,
+            ReceiverConnectionState.ADVERTISED
+        ) || (s.desiredReceiverMode == ReceiverMode.OFF && sessionActive)
+        if (shouldStopActive) {
+            if (s.receiverCommandInFlight != ReceiverMode.OFF) {
+                val reqId = s.nextRequestId
+                effects.add(Effect.CancelReceiverTimers)
+                effects.add(Effect.SetReceiverMode(ReceiverMode.OFF, reqId))
+                effects.add(Effect.ScheduleStartTimeout(START_TIMEOUT_MS, reqId))
+                return s.copy(
+                    nextRequestId = reqId + 1,
+                    receiverPausedForHiddenVisible = s.desiredReceiverMode == ReceiverMode.VISIBLE && !s.isVisible,
+                    receiverCommandInFlight = ReceiverMode.OFF,
+                    receiverCommandRequestId = reqId,
+                    receiverStatus = s.receiverStatus.copy(
+                        state = ReceiverConnectionState.STOPPING,
+                        registered = false
+                    )
+                )
+            }
+            return s
+        }
+        if (s.receiverStatus.state == ReceiverConnectionState.OFF &&
+            s.receiverCommandInFlight == null &&
+            s.receiverCapabilitiesFetched
+        ) {
+            if (effects.none { it is Effect.CancelReceiverTimers }) {
+                effects.add(Effect.CancelReceiverTimers)
+            }
+            if (effects.none { it is Effect.DisconnectReceiver }) {
+                effects.add(Effect.DisconnectReceiver)
+            }
+        }
+        return s
+    }
+
+    private fun applyReceiverMode(s: UiState, mode: ReceiverMode): Transition {
+        val modeStr = when (mode) {
+            ReceiverMode.OFF -> "off"
+            ReceiverMode.VISIBLE -> "visible"
+            ReceiverMode.ALWAYS -> "always"
+        }
+        val updated = s.activeLayout.copy(
+            features = s.activeLayout.features.copy(
+                receiver = mode != ReceiverMode.OFF,
+                receiverMode = modeStr
+            )
+        )
+        val (persisting, persistReqId) = beginPersist(s, updated)
+        val cmdReqId = persisting.nextRequestId
+        val effects = mutableListOf<Effect>(Effect.Persist(updated, persistReqId))
+        val mayBeActive = s.receiverStatus.state in setOf(
+            ReceiverConnectionState.STARTING,
+            ReceiverConnectionState.ADVERTISED,
+            ReceiverConnectionState.PAIRING,
+            ReceiverConnectionState.CONNECTING,
+            ReceiverConnectionState.STREAMING,
+            ReceiverConnectionState.STOPPING
+        ) || s.receiverCommandInFlight != null ||
+            (s.receiverStatus.state == ReceiverConnectionState.ERROR && s.receiverStatus.errorStage == "stop")
+        val nextSnap: ReceiverSnapshot
+        val cmdInFlight: ReceiverMode?
+        val cmdId: Long?
+
+        if (mode == ReceiverMode.OFF) {
+            effects.add(Effect.CancelReceiverTimers)
+            if (persisting.capabilities.receiverIpcAvailable && mayBeActive) {
+                effects.add(Effect.SetReceiverMode(ReceiverMode.OFF, cmdReqId))
+                effects.add(Effect.ScheduleStartTimeout(START_TIMEOUT_MS, cmdReqId))
+                nextSnap = persisting.receiverStatus.copy(
+                    state = ReceiverConnectionState.STOPPING,
+                    mode = ReceiverMode.OFF,
+                    registered = false,
+                    sessionId = null,
+                    pinDisplay = null,
+                    senderName = null,
+                    mediaType = ReceiverMediaType.NONE,
+                    lastErrorCode = null,
+                    errorStage = null
+                )
+                cmdInFlight = ReceiverMode.OFF
+                cmdId = cmdReqId
+            } else {
+                val keepMissing = persisting.receiverStatus.state == ReceiverConnectionState.MISSING
+                nextSnap = persisting.receiverStatus.copy(
+                    state = if (keepMissing) ReceiverConnectionState.MISSING else ReceiverConnectionState.OFF,
+                    mode = ReceiverMode.OFF,
+                    registered = false,
+                    sessionId = null,
+                    pinDisplay = null,
+                    senderName = null,
+                    mediaType = ReceiverMediaType.NONE,
+                    lastErrorCode = null,
+                    errorStage = null,
+                    retryCount = 0
+                )
+                cmdInFlight = null
+                cmdId = null
+            }
+        } else {
+            if (persisting.capabilities.receiverIpcAvailable) {
+                effects.add(Effect.CancelReceiverTimers)
+                effects.add(Effect.SetReceiverMode(mode, cmdReqId))
+                effects.add(Effect.ScheduleStartTimeout(START_TIMEOUT_MS, cmdReqId))
+                nextSnap = persisting.receiverStatus.copy(
+                    state = ReceiverConnectionState.STARTING,
+                    mode = mode,
+                    registered = false,
+                    lastErrorCode = null,
+                    errorStage = null,
+                    retryCount = 0
+                )
+                cmdInFlight = mode
+                cmdId = cmdReqId
+            } else {
+                nextSnap = persisting.receiverStatus.copy(mode = mode, registered = false)
+                cmdInFlight = null
+                cmdId = null
+            }
+        }
+        val baseStack = if (mode == ReceiverMode.OFF) {
+            persisting.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+        } else persisting.stack
+        val finalStack = if (baseStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else baseStack
+        val fixedStack = finalStack.mapIndexed { i, f ->
+            if (i == finalStack.lastIndex && f.id == RouteId.S14) f.copy(focus = FocusId(RouteId.S14, "row0")) else f
+        }
+        val cancelled = if (mode == ReceiverMode.OFF && persisting.receiverStatus.sessionId != null) {
+            recordCancelled(
+                persisting.cancelledSessionIds,
+                sessionCancelKey(persisting.receiverStatus.instanceId, persisting.receiverStatus.sessionId!!)
+            )
+        } else persisting.cancelledSessionIds
+        return Transition(
+            persisting.copy(
+                stack = fixedStack,
+                desiredReceiverMode = mode,
+                receiverStatus = nextSnap,
+                cancelledSessionIds = cancelled,
+                nextRequestId = cmdReqId + 1,
+                receiverIpcRebindAttempted = false,
+                receiverCommandInFlight = cmdInFlight,
+                receiverCommandRequestId = cmdId,
+                receiverPausedForHiddenVisible = false,
+                receiverStopRequestedByUser = false,
+                receiverAwaitingVisibleReturn = false,
+                receiverReturnGraceRequestId = null
+            ),
+            effects
+        )
+    }
+
+    private fun onReceiverChanged(s: UiState, rawSnapshot: ReceiverSnapshot): Transition {
+        val current = s.receiverStatus
+        val isLocalEnvelope = rawSnapshot.instanceId.isEmpty() && rawSnapshot.sequence == 0L
+
+        // 1. Local MISSING probe handled separately from remote service sequence/epoch (M4.5 / M4.6)
+        if (rawSnapshot.state == ReceiverConnectionState.MISSING && !rawSnapshot.installed) {
+            val allowMissing = current.state == ReceiverConnectionState.UNKNOWN ||
+                current.sequence == 0L ||
+                rawSnapshot.instanceId.isEmpty() ||
+                rawSnapshot.sequence > current.sequence
+            if (!allowMissing) return Transition(s)
+            val retired = if (current.instanceId.isNotEmpty()) {
+                recordRetiredEpoch(s.retiredReceiverEpochs, current.instanceId)
+            } else s.retiredReceiverEpochs
+            val baseStack = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+            val nextStack = if (baseStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else baseStack
+            return Transition(
+                s.copy(
+                    stack = nextStack,
+                    receiverStatus = rawSnapshot.copy(
+                        installed = false,
+                        registered = false,
+                        sessionId = null,
+                        pinDisplay = null,
+                        senderName = null,
+                        mediaType = ReceiverMediaType.NONE,
+                        isInitialSnapshot = false,
+                        localStopConfirmed = false
+                    ),
+                    retiredReceiverEpochs = retired,
+                    receiverCommandInFlight = null,
+                    receiverCommandRequestId = null,
+                    receiverCapabilitiesFetched = false,
+                    receiverAwaitingVisibleReturn = false,
+                    receiverReturnGraceRequestId = null
+                ),
+                listOf(Effect.CancelReceiverTimers, Effect.DisconnectReceiver)
+            )
+        }
+
+        // 2. Local stop confirmation (when no remote service was active/bound)
+        if (rawSnapshot.localStopConfirmed && rawSnapshot.state == ReceiverConnectionState.OFF) {
+            if (current.state == ReceiverConnectionState.STOPPING && s.receiverCommandInFlight == ReceiverMode.OFF) {
+                val baseStack = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+                val safeStack = if (baseStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else baseStack
+                return Transition(
+                    s.copy(
+                        stack = safeStack,
+                        receiverStatus = rawSnapshot.copy(
+                            state = ReceiverConnectionState.OFF,
+                            mode = ReceiverMode.OFF,
+                            registered = false,
+                            sessionId = null,
+                            pinDisplay = null,
+                            senderName = null,
+                            mediaType = ReceiverMediaType.NONE,
+                            lastErrorCode = null,
+                            errorStage = null,
+                            isInitialSnapshot = false,
+                            localStopConfirmed = false
+                        ),
+                        receiverCommandInFlight = null,
+                        receiverCommandRequestId = null,
+                        receiverCapabilitiesFetched = false,
+                        receiverAwaitingVisibleReturn = false,
+                        receiverReturnGraceRequestId = null
+                    ),
+                    listOf(Effect.CancelReceiverTimers, Effect.DisconnectReceiver)
+                )
+            }
+            return Transition(s)
+        }
+
+        // 3. Local UNAUTHORIZED_SIGNATURE probe (never overwrites an active remote session)
+        if (isLocalEnvelope &&
+            rawSnapshot.state == ReceiverConnectionState.ERROR &&
+            rawSnapshot.lastErrorCode == ReceiverErrorCode.UNAUTHORIZED_SIGNATURE
+        ) {
+            val liveRemote = current.state in setOf(
+                ReceiverConnectionState.ADVERTISED,
+                ReceiverConnectionState.PAIRING,
+                ReceiverConnectionState.CONNECTING,
+                ReceiverConnectionState.STREAMING
+            ) || (current.instanceId.isNotEmpty() && current.state in setOf(
+                ReceiverConnectionState.STARTING,
+                ReceiverConnectionState.STOPPING
+            ))
+            if (liveRemote) return Transition(s)
+            return Transition(
+                s.copy(
+                    receiverStatus = rawSnapshot.copy(
+                        registered = false,
+                        sessionId = null,
+                        pinDisplay = null,
+                        senderName = null,
+                        mediaType = ReceiverMediaType.NONE,
+                        isInitialSnapshot = false,
+                        localStopConfirmed = false
+                    ),
+                    receiverCommandInFlight = null,
+                    receiverCommandRequestId = null,
+                    receiverCapabilitiesFetched = false,
+                    receiverAwaitingVisibleReturn = false,
+                    receiverReturnGraceRequestId = null
+                ),
+                listOf(Effect.CancelReceiverTimers)
+            )
+        }
+
+        // 4. Local passive OFF(installed=true) re-detection (never overwrites live remote state or fakes stop confirm)
+        if (isLocalEnvelope && rawSnapshot.state == ReceiverConnectionState.OFF && rawSnapshot.installed) {
+            val allowRedetect = current.state in setOf(ReceiverConnectionState.UNKNOWN, ReceiverConnectionState.MISSING) ||
+                (current.state == ReceiverConnectionState.ERROR &&
+                    current.lastErrorCode in setOf(ReceiverErrorCode.UNAUTHORIZED_SIGNATURE, ReceiverErrorCode.NOT_FOUND))
+            if (!allowRedetect) {
+                return Transition(s)
+            }
+            val effects = mutableListOf<Effect>()
+            val updated = s.copy(
+                receiverStatus = rawSnapshot.copy(
+                    mode = ReceiverMode.OFF,
+                    registered = false,
+                    sessionId = null,
+                    pinDisplay = null,
+                    senderName = null,
+                    mediaType = ReceiverMediaType.NONE,
+                    lastErrorCode = null,
+                    errorStage = null,
+                    isInitialSnapshot = false,
+                    localStopConfirmed = false
+                ),
+                receiverCapabilitiesFetched = false
+            )
+            val reconciled = reconcileReceiver(updated, effects)
+            return Transition(reconciled, effects)
+        }
+
+        // Retired epoch can never be re-accepted even with a higher sequence (M4.5)
+        if (rawSnapshot.instanceId.isNotEmpty() && rawSnapshot.instanceId in s.retiredReceiverEpochs) {
+            return Transition(s)
+        }
+
+        val sameEpoch = rawSnapshot.instanceId == current.instanceId
+
+        // Strict monotonic sequence within the same service instance (preserves R5: zero after positive rejected)
+        if (sameEpoch && rawSnapshot.sequence <= current.sequence) {
+            return Transition(s)
+        }
+        // New epoch accepted only when confirmed (not UNKNOWN); initial seq=0 allowed for new epoch
+        if (!sameEpoch && rawSnapshot.instanceId.isNotEmpty() && rawSnapshot.state == ReceiverConnectionState.UNKNOWN) {
+            return Transition(s)
+        }
+
+        val retiredEpochs = if (!sameEpoch && current.instanceId.isNotEmpty() && rawSnapshot.instanceId.isNotEmpty()) {
+            recordRetiredEpoch(s.retiredReceiverEpochs, current.instanceId)
+        } else s.retiredReceiverEpochs
+
+        // Initial pre-command snapshot of a connecting/old binding must NOT confirm an in-flight STOP
+        if (current.state == ReceiverConnectionState.STOPPING &&
+            s.receiverCommandInFlight == ReceiverMode.OFF &&
+            rawSnapshot.isInitialSnapshot &&
+            rawSnapshot.state == ReceiverConnectionState.OFF
+        ) {
+            return Transition(
+                s.copy(
+                    receiverStatus = current.copy(
+                        instanceId = rawSnapshot.instanceId,
+                        sequence = rawSnapshot.sequence,
+                        supportedModes = rawSnapshot.supportedModes
+                    ),
+                    retiredReceiverEpochs = retiredEpochs,
+                    receiverCapabilitiesFetched = rawSnapshot.instanceId.isNotEmpty(),
+                    receiverLastActiveEpoch = rawSnapshot.instanceId.ifEmpty { s.receiverLastActiveEpoch }
+                )
+            )
+        }
+
+        // Explicit OFF wins over ANY delayed STARTING / ADVERTISED / PAIRING / CONNECTING / STREAMING event (M4.5 / M4.6)
+        if (s.desiredReceiverMode == ReceiverMode.OFF &&
+            !s.activeLayout.features.receiver &&
+            rawSnapshot.state in RECEIVER_ACTIVE_STATES
+        ) {
+            val baseStack = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+            val safeStack = if (baseStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else baseStack
+            if (current.state == ReceiverConnectionState.STOPPING) {
+                // Stay STOPPING and keep watchdog alive until stop is actually confirmed!
+                val nextSeq = if (sameEpoch) maxOf(current.sequence, rawSnapshot.sequence) else rawSnapshot.sequence
+                return Transition(
+                    s.copy(
+                        stack = safeStack,
+                        receiverStatus = current.copy(
+                            instanceId = rawSnapshot.instanceId.ifEmpty { current.instanceId },
+                            sequence = nextSeq,
+                            state = ReceiverConnectionState.STOPPING,
+                            registered = false,
+                            sessionId = null,
+                            pinDisplay = null,
+                            senderName = null,
+                            mediaType = ReceiverMediaType.NONE
+                        ),
+                        retiredReceiverEpochs = retiredEpochs
+                    )
+                )
+            }
+            return Transition(
+                s.copy(
+                    stack = safeStack,
+                    receiverStatus = current.copy(
+                        state = ReceiverConnectionState.OFF,
+                        registered = false,
+                        sessionId = null,
+                        pinDisplay = null,
+                        senderName = null,
+                        mediaType = ReceiverMediaType.NONE
+                    ),
+                    retiredReceiverEpochs = retiredEpochs
+                ),
+                listOf(Effect.CancelReceiverTimers)
+            )
+        }
+
+        // User-initiated stop from the receiver notification persists OFF so returning to KinoTV does not restart it
+        if (rawSnapshot.state == ReceiverConnectionState.OFF &&
+            rawSnapshot.errorStage == ReceiverSnapshot.ERROR_STAGE_USER_STOPPED &&
+            (sameEpoch || s.receiverCommandInFlight == null || s.receiverCommandInFlight == ReceiverMode.OFF)
+        ) {
+            val offLayout = s.activeLayout.copy(
+                features = s.activeLayout.features.copy(receiver = false, receiverMode = "off")
+            )
+            val (persisting, persistReqId) = beginPersist(s, offLayout)
+            val baseStack = persisting.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+            val safeStack = if (baseStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else baseStack
+            return Transition(
+                persisting.copy(
+                    stack = safeStack,
+                    desiredReceiverMode = ReceiverMode.OFF,
+                    receiverStatus = rawSnapshot.copy(
+                        mode = ReceiverMode.OFF,
+                        registered = false,
+                        sessionId = null,
+                        pinDisplay = null,
+                        senderName = null,
+                        mediaType = ReceiverMediaType.NONE,
+                        isInitialSnapshot = false,
+                        localStopConfirmed = false
+                    ),
+                    retiredReceiverEpochs = retiredEpochs,
+                    receiverCommandInFlight = null,
+                    receiverCommandRequestId = null,
+                    receiverCapabilitiesFetched = rawSnapshot.instanceId.isNotEmpty(),
+                    receiverPausedForHiddenVisible = false,
+                    receiverStopRequestedByUser = true,
+                    receiverAwaitingVisibleReturn = false,
+                    receiverReturnGraceRequestId = null,
+                    receiverLastActiveEpoch = rawSnapshot.instanceId.ifEmpty { s.receiverLastActiveEpoch },
+                    receiverIpcRebindAttempted = false
+                ),
+                listOf(
+                    Effect.Persist(offLayout, persistReqId),
+                    Effect.CancelReceiverTimers,
+                    Effect.DisconnectReceiver
+                )
+            )
+        }
+
+        // Never treat ADVERTISED as live unless engine confirms registration
+        var snapshot = if (rawSnapshot.state == ReceiverConnectionState.ADVERTISED && !rawSnapshot.registered) {
+            rawSnapshot.copy(state = ReceiverConnectionState.STARTING)
+        } else rawSnapshot
+        snapshot = snapshot.copy(isInitialSnapshot = false, localStopConfirmed = false)
+
+        // Keep retry count across non-error transitions unless fresh instance or recovered
+        if (snapshot.state == ReceiverConnectionState.ADVERTISED) {
+            snapshot = snapshot.copy(retryCount = 0, lastErrorCode = null, errorStage = null)
+        } else if (sameEpoch && snapshot.retryCount < current.retryCount) {
+            snapshot = snapshot.copy(retryCount = current.retryCount)
+        }
+
+        // Cancelled session (scoped by instanceId:sessionId) can never resurrect PAIRING/CONNECTING/STREAMING
+        if (snapshot.sessionId != null && isSessionCancelled(s.cancelledSessionIds, snapshot.instanceId, snapshot.sessionId!!)) {
+            val safeState = if (snapshot.registered && s.activeLayout.features.receiver) {
+                ReceiverConnectionState.ADVERTISED
+            } else ReceiverConnectionState.STOPPING
+            snapshot = snapshot.copy(
+                state = safeState,
+                sessionId = null,
+                pinDisplay = null,
+                senderName = null,
+                mediaType = ReceiverMediaType.NONE
+            )
+        }
+
+        val effects = mutableListOf<Effect>()
+        var nextStack = s.stack
+        var controlsVisible = s.s16ControlsVisible
+        var nextRequestId = s.nextRequestId
+        var awaitingReturn = s.receiverAwaitingVisibleReturn
+        var returnGraceId = s.receiverReturnGraceRequestId
+
+        when (snapshot.state) {
+            ReceiverConnectionState.PAIRING -> {
+                awaitingReturn = false
+                returnGraceId = null
+                if (!s.activeLayout.features.receiver || (!snapshot.registered && s.capabilities.receiverIpcAvailable && current.state == ReceiverConnectionState.OFF)) {
+                    return Transition(s)
+                }
+                val sid = snapshot.sessionId
+                if (sid != null) {
+                    nextStack = nextStack.filterNot { it.id == RouteId.S19 }
+                    if (nextStack.none { it.id == RouteId.S15 }) {
+                        nextStack = nextStack + Frame(RouteId.S15, FocusId(RouteId.S15, "cancel"), argument = sid)
+                        effects.add(Effect.SchedulePairingTimeout(sid, PAIRING_TIMEOUT_MS))
+                        if (s.capabilities.receiverIpcAvailable && s.isVisible && snapshot.pinDisplay == null) {
+                            effects.add(Effect.OpenReceiverSessionUi)
+                        }
+                    }
+                }
+            }
+            ReceiverConnectionState.CONNECTING -> {
+                awaitingReturn = false
+                returnGraceId = null
+                nextStack = nextStack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S19 }
+                val sid = snapshot.sessionId
+                if (sid != null) {
+                    effects.add(Effect.ScheduleConnectTimeout(sid, connectWatchdogMs(s)))
+                    if (s.capabilities.receiverIpcAvailable && s.isVisible && snapshot.pinDisplay == null &&
+                        current.state !in setOf(ReceiverConnectionState.PAIRING, ReceiverConnectionState.CONNECTING)
+                    ) {
+                        effects.add(Effect.OpenReceiverSessionUi)
+                    }
+                }
+            }
+            ReceiverConnectionState.STREAMING -> {
+                awaitingReturn = false
+                returnGraceId = null
+                val sid = snapshot.sessionId
+                if (sid != null) {
+                    nextStack = nextStack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S19 }
+                    if (nextStack.none { it.id == RouteId.S16 }) {
+                        nextStack = nextStack + Frame(RouteId.S16, FocusId(RouteId.S16, "stop"), argument = sid)
+                        controlsVisible = true
+                        effects.add(Effect.CancelReceiverTimers)
+                        effects.add(Effect.ScheduleStreamBarHide(STREAM_BAR_HIDE_MS))
+                        if (s.capabilities.receiverIpcAvailable && s.isVisible && snapshot.pinDisplay == null &&
+                            current.state !in setOf(ReceiverConnectionState.PAIRING, ReceiverConnectionState.CONNECTING, ReceiverConnectionState.STREAMING)
+                        ) {
+                            effects.add(Effect.OpenReceiverSessionUi)
+                        }
+                    }
+                }
+            }
+            ReceiverConnectionState.ERROR -> {
+                awaitingReturn = false
+                returnGraceId = null
+                effects.add(Effect.CancelReceiverTimers)
+                val hadReceiverUi = current.state == ReceiverConnectionState.CONNECTING ||
+                    nextStack.any { it.id == RouteId.S14 || it.id == RouteId.S15 || it.id == RouteId.S16 }
+                nextStack = nextStack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+                if (hadReceiverUi && nextStack.none { it.id == RouteId.S17 }) {
+                    nextStack = nextStack + Frame(RouteId.S17, FocusId(RouteId.S17, "retry"))
+                }
+            }
+            ReceiverConnectionState.STOPPING -> {
+                awaitingReturn = false
+                returnGraceId = null
+                // Keep stop watchdog timer alive until confirmed OFF or timeout
+                nextStack = nextStack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+            }
+            ReceiverConnectionState.OFF -> {
+                awaitingReturn = false
+                returnGraceId = null
+                effects.add(Effect.CancelReceiverTimers)
+                nextStack = nextStack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+            }
+            ReceiverConnectionState.ADVERTISED -> {
+                effects.add(Effect.CancelReceiverTimers)
+                nextStack = nextStack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+                if (current.state in RECEIVER_SESSION_STATES &&
+                    s.desiredReceiverMode == ReceiverMode.VISIBLE &&
+                    !s.isVisible &&
+                    s.capabilities.receiverIpcAvailable
+                ) {
+                    val graceReqId = nextRequestId++
+                    awaitingReturn = true
+                    returnGraceId = graceReqId
+                    effects.add(Effect.ScheduleSessionReturnGrace(SESSION_RETURN_GRACE_MS, graceReqId))
+                }
+            }
+            else -> Unit
+        }
+        if (nextStack.isEmpty()) nextStack = listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0")))
+
+        val fetchedCapabilities = s.receiverCapabilitiesFetched || snapshot.instanceId.isNotEmpty()
+        val clearInFlight = when {
+            s.receiverCommandInFlight == null -> true
+            snapshot.state == ReceiverConnectionState.ERROR || snapshot.state == ReceiverConnectionState.MISSING -> true
+            snapshot.state == ReceiverConnectionState.ADVERTISED && snapshot.mode == s.receiverCommandInFlight -> true
+            snapshot.state == ReceiverConnectionState.OFF && s.receiverCommandInFlight == ReceiverMode.OFF -> true
+            snapshot.state == ReceiverConnectionState.OFF &&
+                s.receiverCommandInFlight != ReceiverMode.OFF &&
+                s.receiverCommandInFlight !in snapshot.supportedModes &&
+                snapshot.instanceId.isNotEmpty() -> true
+            else -> false
+        }
+        val nextInFlight = if (clearInFlight) null else s.receiverCommandInFlight
+        val nextInFlightId = if (clearInFlight) null else s.receiverCommandRequestId
+
+        val updated = s.copy(
+            stack = nextStack,
+            receiverStatus = snapshot,
+            s16ControlsVisible = controlsVisible,
+            nextRequestId = nextRequestId,
+            receiverLastActiveEpoch = snapshot.instanceId.ifEmpty { s.receiverLastActiveEpoch },
+            retiredReceiverEpochs = retiredEpochs,
+            receiverCapabilitiesFetched = fetchedCapabilities,
+            receiverCommandInFlight = nextInFlight,
+            receiverCommandRequestId = nextInFlightId,
+            receiverIpcRebindAttempted = if (snapshot.state != ReceiverConnectionState.UNKNOWN) false else s.receiverIpcRebindAttempted,
+            receiverAwaitingVisibleReturn = awaitingReturn,
+            receiverReturnGraceRequestId = returnGraceId
+        )
+        val reconciled = reconcileReceiver(updated, effects)
+        return Transition(reconciled, effects)
+    }
+
+    private fun onReceiverRetry(s: UiState): Transition {
+        if (s.receiverStatus.retryCount >= 1) {
+            // Maximum one retry per error (T28 / V07)
+            return Transition(
+                s.copy(toast = ToastMessage("receiver_retry_exhausted", id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                listOf(Effect.ShowToast("receiver_retry_exhausted"))
+            )
+        }
+        val retryStop = s.receiverStatus.errorStage == "stop" ||
+            s.desiredReceiverMode == ReceiverMode.OFF ||
+            s.receiverPausedForHiddenVisible
+        val popped = if (s.top.id == RouteId.S17) s.stack.dropLast(1) else s.stack
+        val reqId = s.nextRequestId
+        if (retryStop && s.capabilities.receiverIpcAvailable) {
+            val nextSnap = s.receiverStatus.copy(
+                state = ReceiverConnectionState.STOPPING,
+                retryCount = s.receiverStatus.retryCount + 1,
+                lastErrorCode = null,
+                errorStage = null
+            )
+            return Transition(
+                s.copy(
+                    stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped,
+                    receiverStatus = nextSnap,
+                    nextRequestId = reqId + 1,
+                    receiverIpcRebindAttempted = false,
+                    receiverCommandInFlight = ReceiverMode.OFF,
+                    receiverCommandRequestId = reqId
+                ),
+                listOf(
+                    Effect.CancelReceiverTimers,
+                    Effect.SetReceiverMode(ReceiverMode.OFF, reqId),
+                    Effect.ScheduleStartTimeout(START_TIMEOUT_MS, reqId)
+                )
+            )
+        }
+        val nextSnap = s.receiverStatus.copy(
+            state = ReceiverConnectionState.STARTING,
+            retryCount = s.receiverStatus.retryCount + 1,
+            lastErrorCode = null,
+            errorStage = null
+        )
+        val effects = if (s.capabilities.receiverIpcAvailable && s.desiredReceiverMode != ReceiverMode.OFF) {
+            listOf(
+                Effect.CancelReceiverTimers,
+                Effect.RefreshReceiver,
+                Effect.SetReceiverMode(s.desiredReceiverMode, reqId),
+                Effect.ScheduleStartTimeout(START_TIMEOUT_MS, reqId)
+            )
+        } else {
+            listOf(Effect.RefreshReceiver)
+        }
+        return Transition(
+            s.copy(
+                stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped,
+                receiverStatus = nextSnap,
+                nextRequestId = reqId + 1,
+                receiverIpcRebindAttempted = false,
+                receiverCommandInFlight = if (s.capabilities.receiverIpcAvailable && s.desiredReceiverMode != ReceiverMode.OFF) s.desiredReceiverMode else null,
+                receiverCommandRequestId = if (s.capabilities.receiverIpcAvailable && s.desiredReceiverMode != ReceiverMode.OFF) reqId else null,
+                receiverStopRequestedByUser = false
+            ),
+            effects
+        )
+    }
+
+    private fun onIncomingSession(s: UiState, a: Action.IncomingSession): Transition {
+        // R1: Ignore incoming events when disabled or not actively advertised/registered
+        if (!s.activeLayout.features.receiver) return Transition(s)
+        val cur = s.receiverStatus
+        if (cur.state in RECEIVER_SESSION_STATES) {
+            // Duplicate event for current session must not add a second S15
+            if (cur.sessionId == a.sessionId) return Transition(s)
+            // R2 / T27: Second sender gets BUSY without replacing current session
+            val reqId = s.nextRequestId
+            return Transition(
+                s.copy(nextRequestId = reqId + 1),
+                listOf(Effect.RejectReceiverSession(a.sessionId, reqId, "busy"))
+            )
+        }
+        if (cur.state != ReceiverConnectionState.ADVERTISED || !cur.registered || cur.sessionId != null) {
+            return Transition(s)
+        }
+        if (isSessionCancelled(s.cancelledSessionIds, cur.instanceId, a.sessionId)) return Transition(s)
+        val nextSnap = cur.copy(
+            state = ReceiverConnectionState.PAIRING,
+            sessionId = a.sessionId,
+            senderName = a.senderName,
+            pinDisplay = a.pinDisplay
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S19 || it.id == RouteId.S15 }
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                stack = base + Frame(RouteId.S15, FocusId(RouteId.S15, "cancel"), argument = a.sessionId)
+            ),
+            listOf(Effect.SchedulePairingTimeout(a.sessionId, PAIRING_TIMEOUT_MS))
+        )
+    }
+
+    private fun onSessionAccepted(s: UiState, sessionId: String): Transition {
+        // R3 / T26: Reject cancelled, stale, or mismatched sessionId
+        if (isSessionCancelled(s.cancelledSessionIds, s.receiverStatus.instanceId, sessionId)) return Transition(s)
+        if (s.receiverStatus.state != ReceiverConnectionState.PAIRING || s.receiverStatus.sessionId != sessionId) {
+            return Transition(s)
+        }
+        // R6: Authorization transitions strictly to CONNECTING until FirstFrameRendered arrives!
+        val nextSnap = s.receiverStatus.copy(
+            state = ReceiverConnectionState.CONNECTING,
+            pinDisplay = null
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S19 }
+        val safeStack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                stack = safeStack
+            ),
+            listOf(Effect.ScheduleConnectTimeout(sessionId, connectWatchdogMs(s)))
+        )
+    }
+
+    private fun onFirstFrameRendered(s: UiState, sessionId: String, mediaType: ReceiverMediaType): Transition {
+        if (isSessionCancelled(s.cancelledSessionIds, s.receiverStatus.instanceId, sessionId)) return Transition(s)
+        if (s.receiverStatus.sessionId != sessionId) return Transition(s)
+        if (s.receiverStatus.state !in setOf(ReceiverConnectionState.CONNECTING, ReceiverConnectionState.STREAMING)) {
+            return Transition(s)
+        }
+        val nextSnap = s.receiverStatus.copy(
+            state = ReceiverConnectionState.STREAMING,
+            mediaType = mediaType,
+            pinDisplay = null
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S19 || it.id == RouteId.S16 }
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                s16ControlsVisible = true,
+                stack = base + Frame(RouteId.S16, FocusId(RouteId.S16, "stop"), argument = sessionId)
+            ),
+            listOf(Effect.CancelReceiverTimers, Effect.ScheduleStreamBarHide(STREAM_BAR_HIDE_MS))
+        )
+    }
+
+    private fun cancelPairingSession(s: UiState, sessionId: String?): Transition {
+        val sid = sessionId?.takeIf { it.isNotEmpty() } ?: s.receiverStatus.sessionId
+        val nextCancelled = if (sid != null) {
+            recordCancelled(s.cancelledSessionIds, sessionCancelKey(s.receiverStatus.instanceId, sid))
+        } else s.cancelledSessionIds
+        val nextState = when {
+            s.capabilities.receiverIpcAvailable -> ReceiverConnectionState.STOPPING
+            s.activeLayout.features.receiver && s.receiverStatus.registered -> ReceiverConnectionState.ADVERTISED
+            else -> ReceiverConnectionState.OFF
+        }
+        val nextSnap = s.receiverStatus.copy(
+            state = nextState,
+            sessionId = null,
+            pinDisplay = null,
+            senderName = null,
+            mediaType = ReceiverMediaType.NONE
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 }
+        val reqId = s.nextRequestId
+        val effects = mutableListOf<Effect>(Effect.CancelReceiverTimers)
+        if (sid != null) {
+            effects.add(Effect.RejectReceiverSession(sid, reqId, "user_rejected"))
+        }
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                cancelledSessionIds = nextCancelled,
+                nextRequestId = reqId + 1,
+                stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base
+            ),
+            effects
+        )
+    }
+
+    private fun stopCurrentSession(s: UiState): Transition {
+        val sid = s.receiverStatus.sessionId ?: s.top.argument
+        val nextCancelled = if (sid != null) {
+            recordCancelled(s.cancelledSessionIds, sessionCancelKey(s.receiverStatus.instanceId, sid))
+        } else s.cancelledSessionIds
+        val nextState = when {
+            s.capabilities.receiverIpcAvailable -> ReceiverConnectionState.STOPPING
+            s.activeLayout.features.receiver && s.receiverStatus.registered -> ReceiverConnectionState.ADVERTISED
+            else -> ReceiverConnectionState.OFF
+        }
+        val nextSnap = s.receiverStatus.copy(
+            state = nextState,
+            sessionId = null,
+            pinDisplay = null,
+            senderName = null,
+            mediaType = ReceiverMediaType.NONE
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+        val reqId = s.nextRequestId
+        val effects = mutableListOf<Effect>(Effect.CancelReceiverTimers)
+        if (sid != null) {
+            effects.add(Effect.StopReceiverSession(sid, reqId))
+        }
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                cancelledSessionIds = nextCancelled,
+                s16ControlsVisible = true,
+                nextRequestId = reqId + 1,
+                stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base
+            ),
+            effects
+        )
+    }
+
+    private fun onSessionRejected(s: UiState, sessionId: String): Transition {
+        if (s.receiverStatus.sessionId != sessionId) return Transition(s)
+        val nextState = if (s.activeLayout.features.receiver && s.receiverStatus.registered) {
+            ReceiverConnectionState.ADVERTISED
+        } else {
+            ReceiverConnectionState.OFF
+        }
+        val nextSnap = s.receiverStatus.copy(
+            state = nextState,
+            sessionId = null,
+            pinDisplay = null,
+            senderName = null,
+            mediaType = ReceiverMediaType.NONE
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 }
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                cancelledSessionIds = recordCancelled(
+                    s.cancelledSessionIds,
+                    sessionCancelKey(s.receiverStatus.instanceId, sessionId)
+                ),
+                stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base
+            ),
+            listOf(Effect.CancelReceiverTimers)
+        )
+    }
+
+    private fun onSessionEnded(s: UiState, sessionId: String): Transition {
+        // R4: Accept SessionEnded strictly for the active sessionId; never flip ERROR/OFF/UNKNOWN to ADVERTISED
+        val activeSessionId = s.receiverStatus.sessionId
+        if (activeSessionId == null || activeSessionId != sessionId) {
+            return Transition(s)
+        }
+        val nextState = when {
+            s.receiverStatus.state == ReceiverConnectionState.ERROR -> ReceiverConnectionState.ERROR
+            s.capabilities.receiverIpcAvailable -> ReceiverConnectionState.STOPPING
+            s.activeLayout.features.receiver && s.receiverStatus.registered -> ReceiverConnectionState.ADVERTISED
+            else -> ReceiverConnectionState.OFF
+        }
+        val nextSnap = s.receiverStatus.copy(
+            state = nextState,
+            sessionId = null,
+            pinDisplay = null,
+            senderName = null,
+            mediaType = ReceiverMediaType.NONE
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                s16ControlsVisible = true,
+                stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base
+            ),
+            listOf(Effect.CancelReceiverTimers)
+        )
+    }
+
+    private fun onPairingTimeout(s: UiState, sessionId: String): Transition {
+        if (s.receiverStatus.state != ReceiverConnectionState.PAIRING || s.receiverStatus.sessionId != sessionId) {
+            return Transition(s)
+        }
+        return cancelPairingSession(s, sessionId)
+    }
+
+    private fun onConnectTimeout(s: UiState, sessionId: String): Transition {
+        if (s.receiverStatus.state != ReceiverConnectionState.CONNECTING || s.receiverStatus.sessionId != sessionId) {
+            return Transition(s)
+        }
+        val reqId = s.nextRequestId
+        val nextSnap = s.receiverStatus.copy(
+            state = ReceiverConnectionState.ERROR,
+            lastErrorCode = ReceiverErrorCode.VIDEO_UNAVAILABLE,
+            errorStage = "first_frame",
+            sessionId = null,
+            pinDisplay = null,
+            senderName = null,
+            mediaType = ReceiverMediaType.NONE
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+        val nextStack = if (base.none { it.id == RouteId.S17 }) {
+            base + Frame(RouteId.S17, FocusId(RouteId.S17, "retry"))
+        } else base
+        return Transition(
+            s.copy(
+                receiverStatus = nextSnap,
+                cancelledSessionIds = recordCancelled(
+                    s.cancelledSessionIds,
+                    sessionCancelKey(s.receiverStatus.instanceId, sessionId)
+                ),
+                nextRequestId = reqId + 1,
+                stack = nextStack
+            ),
+            listOf(Effect.CancelReceiverTimers, Effect.StopReceiverSession(sessionId, reqId))
+        )
+    }
+
+    private fun onStartTimeout(s: UiState, requestId: Long?): Transition {
+        if (requestId != null && s.receiverCommandRequestId != requestId) {
+            return Transition(s)
+        }
+        if (s.receiverStatus.state == ReceiverConnectionState.STOPPING) {
+            val errSnap = s.receiverStatus.copy(
+                state = ReceiverConnectionState.ERROR,
+                lastErrorCode = ReceiverErrorCode.TIMEOUT,
+                errorStage = "stop",
+                registered = false
+            )
+            val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+            val nextStack = if (base.any { it.id == RouteId.S14 } && base.none { it.id == RouteId.S17 }) {
+                base + Frame(RouteId.S17, FocusId(RouteId.S17, "retry"))
+            } else base
+            return Transition(
+                s.copy(
+                    stack = nextStack,
+                    receiverStatus = errSnap,
+                    receiverCommandInFlight = null,
+                    receiverCommandRequestId = null
+                ),
+                listOf(Effect.CancelReceiverTimers)
+            )
+        }
+        if (s.receiverStatus.state != ReceiverConnectionState.STARTING) return Transition(s)
+        val nextSnap = s.receiverStatus.copy(
+            state = ReceiverConnectionState.ERROR,
+            lastErrorCode = ReceiverErrorCode.REGISTER_FAILED,
+            errorStage = "registration",
+            registered = false
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+        val nextStack = if (base.any { it.id == RouteId.S14 } && base.none { it.id == RouteId.S17 }) {
+            base + Frame(RouteId.S17, FocusId(RouteId.S17, "retry"))
+        } else base
+        return Transition(
+            s.copy(
+                stack = nextStack,
+                receiverStatus = nextSnap,
+                receiverCommandInFlight = null,
+                receiverCommandRequestId = null
+            ),
+            listOf(Effect.CancelReceiverTimers)
+        )
+    }
+
+    private fun onReceiverError(
+        s: UiState,
+        code: ReceiverErrorCode,
+        stage: String?,
+        sessionId: String?
+    ): Transition {
+        if (sessionId != null && s.receiverStatus.sessionId != null && s.receiverStatus.sessionId != sessionId) {
+            return Transition(s)
+        }
+        val activeSid = s.receiverStatus.sessionId
+        val nextSnap = s.receiverStatus.copy(
+            state = ReceiverConnectionState.ERROR,
+            lastErrorCode = code,
+            errorStage = stage,
+            registered = if (code == ReceiverErrorCode.OFFLINE || code == ReceiverErrorCode.REGISTER_FAILED) false else s.receiverStatus.registered,
+            sessionId = null,
+            pinDisplay = null,
+            senderName = null,
+            mediaType = ReceiverMediaType.NONE
+        )
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+        val showSheet = s.receiverStatus.state == ReceiverConnectionState.CONNECTING ||
+            s.stack.any { it.id in setOf(RouteId.S14, RouteId.S15, RouteId.S16) }
+        val nextStack = if (showSheet && base.none { it.id == RouteId.S17 }) {
+            base + Frame(RouteId.S17, FocusId(RouteId.S17, "retry"))
+        } else base
+        return Transition(
+            s.copy(
+                stack = if (nextStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else nextStack,
+                receiverStatus = nextSnap,
+                cancelledSessionIds = if (activeSid != null) {
+                    recordCancelled(
+                        s.cancelledSessionIds,
+                        sessionCancelKey(s.receiverStatus.instanceId, activeSid)
+                    )
+                } else s.cancelledSessionIds,
+                receiverCommandInFlight = null,
+                receiverCommandRequestId = null
+            ),
+            listOf(Effect.CancelReceiverTimers)
+        )
+    }
+
+    private fun onReceiverDisconnected(s: UiState, instanceId: String): Transition {
+        if (instanceId.isNotEmpty() && s.receiverStatus.instanceId.isNotEmpty() && instanceId != s.receiverStatus.instanceId) {
+            return Transition(s)
+        }
+        val base = s.stack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S16 }
+        val activeSid = s.receiverStatus.sessionId
+        val cancelled = if (activeSid != null) {
+            recordCancelled(
+                s.cancelledSessionIds,
+                sessionCancelKey(s.receiverStatus.instanceId, activeSid)
+            )
+        } else s.cancelledSessionIds
+        val retired = if (instanceId.isNotEmpty()) {
+            recordRetiredEpoch(s.retiredReceiverEpochs, instanceId)
+        } else s.retiredReceiverEpochs
+
+        // Clean disconnect when OFF or paused in hidden VISIBLE mode: never rebind or escalate
+        if (s.desiredReceiverMode == ReceiverMode.OFF || s.receiverPausedForHiddenVisible) {
+            return Transition(
+                s.copy(
+                    stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base,
+                    receiverStatus = s.receiverStatus.copy(
+                        state = ReceiverConnectionState.OFF,
+                        registered = false,
+                        sessionId = null,
+                        pinDisplay = null,
+                        senderName = null,
+                        mediaType = ReceiverMediaType.NONE
+                    ),
+                    cancelledSessionIds = cancelled,
+                    retiredReceiverEpochs = retired,
+                    receiverCommandInFlight = null,
+                    receiverCommandRequestId = null,
+                    receiverCapabilitiesFetched = false
+                ),
+                listOf(Effect.CancelReceiverTimers, Effect.DisconnectReceiver)
+            )
+        }
+
+        // One controlled automatic rebind; second disconnect escalates to S17 ERROR(CRASH)
+        return if (!s.receiverIpcRebindAttempted && s.desiredReceiverMode != ReceiverMode.OFF) {
+            Transition(
+                s.copy(
+                    stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base,
+                    receiverStatus = s.receiverStatus.copy(
+                        state = ReceiverConnectionState.UNKNOWN,
+                        registered = false,
+                        sessionId = null,
+                        pinDisplay = null,
+                        senderName = null,
+                        mediaType = ReceiverMediaType.NONE
+                    ),
+                    cancelledSessionIds = cancelled,
+                    retiredReceiverEpochs = retired,
+                    receiverCommandInFlight = null,
+                    receiverCommandRequestId = null,
+                    receiverCapabilitiesFetched = false,
+                    receiverIpcRebindAttempted = true
+                ),
+                listOf(Effect.CancelReceiverTimers, Effect.RefreshReceiver)
+            )
+        } else {
+            val errSnap = s.receiverStatus.copy(
+                state = ReceiverConnectionState.ERROR,
+                lastErrorCode = ReceiverErrorCode.CRASH,
+                errorStage = "ipc_binder",
+                registered = false,
+                sessionId = null,
+                pinDisplay = null,
+                senderName = null,
+                mediaType = ReceiverMediaType.NONE
+            )
+            val nextStack = if (base.any { it.id == RouteId.S14 } && base.none { it.id == RouteId.S17 }) {
+                base + Frame(RouteId.S17, FocusId(RouteId.S17, "retry"))
+            } else base
+            Transition(
+                s.copy(
+                    stack = if (nextStack.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else nextStack,
+                    receiverStatus = errSnap,
+                    cancelledSessionIds = cancelled,
+                    retiredReceiverEpochs = retired,
+                    receiverCommandInFlight = null,
+                    receiverCommandRequestId = null,
+                    receiverCapabilitiesFetched = false
+                ),
+                listOf(Effect.CancelReceiverTimers)
+            )
+        }
+    }
+
+    private fun sessionCancelKey(instanceId: String, sessionId: String): String =
+        if (instanceId.isEmpty()) sessionId else "$instanceId:$sessionId"
+
+    private fun isSessionCancelled(cancelled: Set<String>, instanceId: String, sessionId: String): Boolean =
+        sessionCancelKey(instanceId, sessionId) in cancelled || (instanceId.isEmpty() && sessionId in cancelled)
+
+    private fun recordRetiredEpoch(existing: Set<String>, epoch: String): Set<String> {
+        if (epoch.isEmpty()) return existing
+        val next = LinkedHashSet<String>(existing)
+        next.remove(epoch)
+        next.add(epoch)
+        while (next.size > 16) {
+            val it = next.iterator()
+            if (it.hasNext()) { it.next(); it.remove() }
+        }
+        return next
+    }
+
+    private fun recordCancelled(existing: Set<String>, sessionKey: String): Set<String> {
+        val next = LinkedHashSet<String>(existing)
+        next.remove(sessionKey)
+        next.add(sessionKey)
+        while (next.size > 16) {
+            val it = next.iterator()
+            if (it.hasNext()) { it.next(); it.remove() }
+        }
+        return next
+    }
+
+    private fun parseReceiverMode(features: dev.kinotv.core.model.Features): ReceiverMode = when (features.receiverMode) {
+        "always" -> ReceiverMode.ALWAYS
+        "visible" -> ReceiverMode.VISIBLE
+        "off" -> if (features.receiver) ReceiverMode.VISIBLE else ReceiverMode.OFF
+        else -> if (features.receiver) ReceiverMode.VISIBLE else ReceiverMode.OFF
+    }
+
+    private fun onStartupFailure(s: UiState, elapsedMs: Long, reason: String): Transition {
+        val recentFailures = (s.startupFailuresMs + elapsedMs).filter { elapsedMs - it <= STARTUP_LOOP_WINDOW_MS }
+        val tripped = recentFailures.size >= 2
+        if (!tripped) {
+            return Transition(s.copy(startupFailuresMs = recentFailures))
+        }
+        // 2 failures within 60s -> disable auto-redirect & open S25 (T29); recovery takes priority over debug scenario
+        val safeStack = listOf(
+            Frame(RouteId.S02, FocusId(RouteId.S02, "pin5", ItemId.LOCAL_SETTINGS)),
+            Frame(RouteId.S25, FocusId(RouteId.S25, "row0"))
+        )
+        return Transition(
+            s.copy(
+                startupFailuresMs = recentFailures,
+                safeMode = true,
+                safeModeReason = reason,
+                pendingDebugScenario = null,
+                stack = safeStack,
+                error = Failure.BadLayout(reason)
+            )
+        )
+    }
+
+    private fun onDebugOpenScenario(s: UiState, screenId: String): Transition {
+        if (!s.capabilities.isDebugBuild) return Transition(s)
+        // Recovery / safe mode always takes precedence over debug scenario requests (A7)
+        if (s.safeMode) return Transition(s.copy(pendingDebugScenario = null))
+        if (!s.stateLoaded) {
+            return Transition(s.copy(pendingDebugScenario = screenId))
+        }
+        return applyDebugScenario(s.copy(pendingDebugScenario = null), screenId)
+    }
+
+    private fun applyDebugScenario(s: UiState, screenId: String): Transition {
+        val activePins = s.activeLayout.currentProfile().pins
+        var nextLayoutDraft: Layout? = s.draftLayout
+        var folderArg: String? = null
+        if (screenId == RouteId.S06b) {
+            val existing = s.activeLayout.currentProfile().folders.firstOrNull()
+            if (existing != null) {
+                folderArg = existing.id
+            } else {
+                val previewMembers = listOfNotNull(
+                    activePins.getOrNull(0),
+                    activePins.getOrNull(1),
+                    activePins.getOrNull(2),
+                    activePins.getOrNull(4)
+                ).filterNot { it.isFolder }.take(4)
+                val previewFolder = Folder(
+                    id = "preview_folder",
+                    title = if (s.activeLayout.locale == "de") "Kino & Video" else "Кино и видео",
+                    items = previewMembers
+                )
+                nextLayoutDraft = s.activeLayout.updateCurrentProfile { p ->
+                    p.copy(folders = p.folders + previewFolder)
+                }
+                folderArg = previewFolder.id
+            }
+        }
+        val frame = when (screenId) {
+            RouteId.S01 -> return Transition(s.copy(stack = listOf(Frame(RouteId.S01, FocusId(RouteId.S01, "row0"))), setupStep = 0, setupSaveFailed = false))
+            RouteId.S02 -> return Transition(s.copy(stack = listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0", activePins.firstOrNull())))))
+            RouteId.S03 -> Frame(RouteId.S03, FocusId(RouteId.S03, "open"))
+            RouteId.S04 -> Frame(RouteId.S04, FocusId(RouteId.S04, "cell0", s.libraryGridItems(libraryItems(s)).firstOrNull()?.id))
+            RouteId.S05 -> Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${activePins.firstOrNull()?.raw.orEmpty()}|0")
+            RouteId.S06a -> Frame(RouteId.S06a, FocusId(RouteId.S06a, "pin0", activePins.firstOrNull()), argument = "S02|0")
+            RouteId.S06b -> Frame(RouteId.S06b, FocusId(RouteId.S06b, "tile0"), argument = folderArg)
+            RouteId.S08 -> Frame(RouteId.S08, FocusId(RouteId.S08, "key0"))
+            RouteId.S09 -> Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_ALL_APPS))
+            "S09-Profiles" -> {
+                val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
+                Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx)))
+            }
+            RouteId.S10 -> {
+                val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
+                Frame(RouteId.S10, FocusId(RouteId.S10, FocusGraph.profileNode(activeIdx)))
+            }
+            RouteId.S11 -> Frame(RouteId.S11, FocusId(RouteId.S11, "row0"))
+            RouteId.S12 -> Frame(RouteId.S12, FocusId(RouteId.S12, "row0"))
+            RouteId.S13 -> Frame(RouteId.S13, FocusId(RouteId.S13, "open"))
+            RouteId.S14 -> Frame(RouteId.S14, FocusId(RouteId.S14, "row0"))
+            RouteId.S15 -> Frame(RouteId.S15, FocusId(RouteId.S15, "cancel"), argument = "debug-session")
+            RouteId.S16 -> Frame(RouteId.S16, FocusId(RouteId.S16, "stop"), argument = "debug-session")
+            RouteId.S17 -> Frame(RouteId.S17, FocusId(RouteId.S17, "retry"))
+            RouteId.S19 -> Frame(RouteId.S19, FocusId(RouteId.S19, "wake"))
+            RouteId.S25 -> Frame(RouteId.S25, FocusId(RouteId.S25, "row0"))
+            RouteId.S25b -> Frame(RouteId.S25b, FocusId(RouteId.S25b, "cancel"))
+            else -> return Transition(s)
+        }
+        val nextReceiver = when (screenId) {
+            RouteId.S15 -> s.receiverStatus.copy(
+                state = ReceiverConnectionState.PAIRING,
+                sessionId = "debug-session",
+                senderName = "MacBook Pro",
+                pinDisplay = "• • • •"
+            )
+            RouteId.S16 -> s.receiverStatus.copy(
+                state = ReceiverConnectionState.STREAMING,
+                sessionId = "debug-session",
+                senderName = "MacBook Pro",
+                pinDisplay = null
+            )
+            RouteId.S17 -> s.receiverStatus.copy(
+                state = ReceiverConnectionState.ERROR,
+                lastErrorCode = ReceiverErrorCode.OFFLINE
+            )
+            else -> s.receiverStatus
+        }
+        return Transition(
+            s.copy(
+                stack = listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0", activePins.firstOrNull())), frame),
+                draftLayout = if (screenId == RouteId.S06a) s.activeLayout else nextLayoutDraft,
+                reorderSlotIndex = if (screenId == RouteId.S06a) 0 else null,
+                reorderOrigin = if (screenId == RouteId.S06a) RouteId.S02 else null,
+                reorderItemId = if (screenId == RouteId.S06a) activePins.firstOrNull() else null,
+                receiverStatus = nextReceiver,
+                confirmRequest = if (screenId == RouteId.S25b) {
+                    ConfirmRequest(ConfirmKind.OPEN_PROJECTIVY, null, "confirm_switch_screen_title", "confirm_projectivy_hint", "action_continue")
+                } else s.confirmRequest,
+                sheetTitleKey = if (screenId == RouteId.S13) "tile_internet" else s.sheetTitleKey,
+                sheetProviderKey = if (screenId == RouteId.S13) "sheet_silk_provider" else s.sheetProviderKey,
+                sheetTargetId = if (screenId == RouteId.S13) ItemId.app("com.amazon.cloud9") else s.sheetTargetId,
+                s09Tab = when (screenId) {
+                    "S09-Profiles" -> ControlTab.PROFILES
+                    RouteId.S09 -> ControlTab.CONTROLS
+                    else -> s.s09Tab
+                }
+            )
+        )
+    }
+
+    private fun activateItem(s: UiState, itemId: ItemId, allowFallbackSheet: Boolean = true): Transition {
+        if (s.pending != null) return Transition(s)
+        return when {
+            itemId == ItemId.LOCAL_SETTINGS -> openRoute(s.copy(settingsDetailRow = 0), RouteId.S11, "row0")
+            itemId == ItemId.LOCAL_SEARCH -> Transition(
+                s.copy(
+                    stack = s.stack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
+                    searchMode = SearchMode.SEARCH,
+                    searchQuery = ""
+                )
+            )
+            itemId == ItemId.LOCAL_ALL_APPS -> openRoute(s, RouteId.S04, "cell0")
+            itemId == ItemId.LOCAL_RECOVERY -> openRoute(s, RouteId.S25, "row0")
+            itemId == ItemId.LOCAL_RECEIVER -> openRoute(s, RouteId.S14, "row0")
+            itemId == ItemId.LOCAL_BROWSER || itemId == ItemId.app("com.amazon.cloud9") -> {
+                val silk = ItemId.app("com.amazon.cloud9")
+                if (allowFallbackSheet && !s.capabilities.silkInstalled) {
+                    openSheet(s, "tile_internet", "sheet_silk_provider", silk)
+                } else {
+                    launchItem(s, silk)
+                }
+            }
+            itemId == ItemId.LOCAL_STORE || itemId == ItemId.app("com.amazon.venezia") -> {
+                val store = ItemId.app("com.amazon.venezia")
+                if (allowFallbackSheet && !s.capabilities.appstoreInstalled) {
+                    openSheet(s, "tile_store", "sheet_store_provider", store)
+                } else {
+                    launchItem(s, store)
+                }
+            }
+            itemId.isFolder -> {
+                val fid = itemId.folderIdOrNull ?: return Transition(s)
+                val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == fid }
+                if (folder == null) return Transition(s)
+                Transition(
+                    s.copy(stack = s.stack + Frame(RouteId.S06b, FocusId(RouteId.S06b, "tile0", folder.items.firstOrNull()), argument = fid))
+                )
+            }
+            else -> {
+                val item = s.items.firstOrNull { it.id == itemId }
+                if (item != null && !item.available) {
+                    val reqId = s.nextRequestId
+                    return Transition(
+                        s.copy(
+                            error = Failure.MissingApp(item.packageName),
+                            toast = ToastMessage(Failure.MissingApp(item.packageName).userMessageKey, id = reqId),
+                            nextRequestId = reqId + 1
+                        ),
+                        listOf(Effect.ShowToast(Failure.MissingApp(item.packageName).userMessageKey))
+                    )
+                }
+                launchItem(s, itemId)
+            }
+        }
+    }
+
+    private fun launchItem(s: UiState, itemId: ItemId): Transition {
+        val reqId = s.nextRequestId
+        val updatedLayout = s.activeLayout.updateCurrentProfile { it.copy(lastFocus = itemId) }
+        val next = s.copy(
+            layout = if (s.draftLayout == null) updatedLayout else s.layout,
+            draftLayout = if (s.draftLayout != null) updatedLayout else null,
+            pending = reqId,
+            pendingOrigin = s.top.focus,
+            nextRequestId = reqId + 1
+        )
+        return Transition(
+            next,
+            listOf(
+                Effect.Launch(itemId, reqId),
+                Effect.ScheduleLaunchTimeout(reqId, LAUNCH_TIMEOUT_MS)
+            )
+        )
+    }
+
+    private fun beginPersist(s: UiState, updated: Layout): Pair<UiState, Long> {
+        val reqId = s.nextRequestId
+        return s.copy(
+            draftLayout = updated,
+            saveInFlightRequestId = reqId,
+            latestPersistRequestId = reqId,
+            nextRequestId = reqId + 1
+        ) to reqId
+    }
+
+    private fun availableItemIdsOrNull(s: UiState): Set<ItemId>? {
+        if (!s.catalogLoaded && s.items.isEmpty()) return null
+        val ids = LinkedHashSet<ItemId>()
+        for (item in s.items) {
+            if (item.available) ids.add(item.id)
+        }
+        for (folder in s.activeLayout.currentProfile().folders) {
+            ids.add(folder.itemId)
+        }
+        return ids
+    }
+
+    private fun openRoute(s: UiState, routeId: String, focusNode: String): Transition =
+        Transition(s.copy(stack = s.stack + Frame(routeId, FocusId(routeId, focusNode))))
+
+    private fun openSheet(s: UiState, titleKey: String, providerKey: String, targetId: ItemId): Transition =
+        Transition(
+            s.copy(
+                stack = s.stack + Frame(RouteId.S13, FocusId(RouteId.S13, "open")),
+                sheetTitleKey = titleKey,
+                sheetProviderKey = providerKey,
+                sheetTargetId = targetId
+            )
+        )
+
+    private fun openConfirm(s: UiState, req: ConfirmRequest): Transition =
+        Transition(
+            s.copy(
+                stack = s.stack + Frame(RouteId.S25b, FocusId(RouteId.S25b, "cancel")),
+                confirmRequest = req
+            )
+        )
+
+    private fun replaceTop(s: UiState, frame: Frame): UiState {
+        if (s.stack.isEmpty()) return s.copy(stack = listOf(frame))
+        return s.copy(stack = s.stack.dropLast(1) + frame)
+    }
+
+    private fun isIdleEligible(s: UiState): Boolean {
+        val topId = s.top.id
+        if (topId != RouteId.S02 && topId != RouteId.S04) return false
+        if (!s.isResumed || !s.isVisible) return false
+        if (s.receiverStatus.state == ReceiverConnectionState.STREAMING) return false
+        if (s.receiverStatus.state == ReceiverConnectionState.CONNECTING) return false
+        if (s.receiverStatus.state == ReceiverConnectionState.PAIRING) return false
+        if (s.activeLayout.appearance.idleSeconds <= 0) return false
+        return true
+    }
+
+    private fun s11ValuesCount(s: UiState): Int = when (s.settingsDetailRow) {
+        0 -> 2 // RU, DE
+        1 -> Layout.BUILTIN_WALLPAPERS.size
+        2 -> s.activeLayout.currentProfile().hidden.size
+        else -> 0
+    }
+
+    fun libraryItems(s: UiState): List<Item> {
+        val profile = s.activeLayout.currentProfile()
+        val hidden = profile.hidden.toSet()
+        val folderItems = profile.folders.map { f ->
+            Item(
+                id = f.itemId,
+                name = f.title,
+                packageName = null,
+                available = true,
+                iconKey = "folder",
+                category = ItemCategory.FOLDER,
+                styleKey = "purple"
+            )
+        }
+        val base = s.items.filter { it.id !in hidden }
+        val existingIds = base.map { it.id }.toSet()
+        val combined = base + folderItems.filter { it.id !in hidden && it.id !in existingIds }
+        val order = profile.appOrder
+        if (order.isEmpty()) return combined
+        val byId = combined.associateBy { it.id }
+        val ordered = ArrayList<Item>(combined.size)
+        val placed = HashSet<ItemId>(combined.size)
+        for (id in order) {
+            val item = byId[id]
+            if (item != null && placed.add(id)) {
+                ordered.add(item)
+            }
+        }
+        for (item in combined) {
+            if (placed.add(item.id)) {
+                ordered.add(item)
+            }
+        }
+        return ordered
+    }
+
+    fun searchResults(s: UiState): List<Item> {
+        val hidden = s.activeLayout.currentProfile().hidden.toSet()
+        return searchIndex.search(s.items, hidden, s.searchQuery, s.activeLayout.locale).take(6)
+    }
+
+    private fun searchResultsCount(s: UiState): Int {
+        return if (s.searchMode == SearchMode.SEARCH) {
+            (searchResults(s).size + 1).coerceAtMost(7) // +1 for "В браузере..."
+        } else {
+            1 // Save preview row
+        }
+    }
+
+    fun menuOptionsForS05(s: UiState): List<S05Option> {
+        val arg = s.top.argument.orEmpty()
+        val rawItem = arg.substringBefore('|')
+        if (rawItem.isEmpty()) return listOf(S05Option.ADD)
+        val itemId = ItemId(rawItem)
+        return if (itemId == ItemId.LOCAL_SETTINGS) {
+            listOf(S05Option.MOVE, S05Option.TO_FOLDER, S05Option.REPLACE, S05Option.APP_INFO)
+        } else {
+            listOf(S05Option.MOVE, S05Option.TO_FOLDER, S05Option.HIDE, S05Option.APP_INFO)
+        }
+    }
+
+    enum class S05Option {
+        ADD,
+        MOVE,
+        TO_FOLDER,
+        HIDE,
+        REPLACE,
+        APP_INFO
+    }
+
+    private fun connectWatchdogMs(s: UiState): Long =
+        if (s.capabilities.receiverIpcAvailable) LIVE_IPC_CONNECT_WATCHDOG_MS else CONNECT_TIMEOUT_MS
+
+    companion object {
+        const val HERO_SETTLE_MS = 300L
+        const val LAUNCH_TIMEOUT_MS = 2500L
+        const val PACKAGE_COALESCE_MS = 250L
+        const val WALLPAPER_CYCLE_MS = 60_000L
+        const val STARTUP_LOOP_WINDOW_MS = 60_000L
+        const val PROJECTIVY_PACKAGE = "com.spocky.projengmenu"
+
+        const val START_TIMEOUT_MS = 10_000L
+        const val PAIRING_TIMEOUT_MS = 60_000L
+        const val CONNECT_TIMEOUT_MS = 10_000L
+        const val LIVE_IPC_CONNECT_WATCHDOG_MS = 50_000L
+        const val STREAM_BAR_HIDE_MS = 3_000L
+        const val SESSION_RETURN_GRACE_MS = 1_500L
+
+        private const val S05B_VISIBLE_ROWS = 4
+        private const val S05C_ROW_COUNT = 2
+        private const val S09_ROW_COUNT = 6
+        private const val S09_VISIBLE_ROWS = 5
+        private const val S11_ROW_COUNT = 7
+        private const val S12_ROW_COUNT = 6
+        private const val S14_ROW_COUNT = 3
+        private const val S25_ROW_COUNT = 3
+
+        private val RECEIVER_SESSION_STATES = setOf(
+            ReceiverConnectionState.PAIRING,
+            ReceiverConnectionState.CONNECTING,
+            ReceiverConnectionState.STREAMING
+        )
+        private val RECEIVER_ACTIVE_STATES = setOf(
+            ReceiverConnectionState.STARTING,
+            ReceiverConnectionState.ADVERTISED,
+            ReceiverConnectionState.PAIRING,
+            ReceiverConnectionState.CONNECTING,
+            ReceiverConnectionState.STREAMING
+        )
+    }
+}

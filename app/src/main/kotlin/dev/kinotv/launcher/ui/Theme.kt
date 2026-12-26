@@ -1,0 +1,146 @@
+package dev.kinotv.launcher.ui
+
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import kotlin.math.roundToInt
+
+object Theme {
+    const val WINDOW_BG = 0xFF090F19.toInt()
+    const val NIGHT = 0xFF14151B.toInt()
+    const val WHITE = 0xFFF7F9FD.toInt()
+    const val BLUE = 0xFF1767C9.toInt()
+    const val GRAY = 0xFF484E64.toInt()
+    const val OCEAN = 0xFF096773.toInt()
+    const val PINK = 0xFF8F3267.toInt()
+    const val PURPLE = 0xFF5C3BA6.toInt()
+    const val GOLD = 0xFFDFB040.toInt()
+    const val BUTTON = 0xFF414859.toInt()
+    const val BUTTON_FOCUSED = 0xFFF2F6FC.toInt()
+    const val GLASS_SOLID = 0xD9192233.toInt() // 85% opacity #192233
+    const val GLASS_HIGH_CONTRAST = 0xF2192233.toInt() // 95% opacity
+    const val BACKGROUND = 0xFF132743.toInt()
+    const val TEXT_PRIMARY = 0xFFF8FAFF.toInt()
+    const val TEXT_SECONDARY = 0xFFD4DCEF.toInt()
+    const val TEXT_ON_LIGHT = 0xFF101728.toInt()
+    const val FOCUS_STROKE = 0xFFF6FBFF.toInt()
+    const val GLASS_TOP_HIGHLIGHT = 0x47FFFFFF // 28%
+    const val GLASS_BOTTOM_HIGHLIGHT = 0x17FFFFFF // 9%
+    const val GLASS_BORDER = 0x48FFFFFF
+    const val MODAL_SCRIM = 0x80000000.toInt() // #000000 alpha 0.50
+    const val SHADOW_COLOR = 0x59000000 // #000000 alpha 0.35
+
+    data class AvatarPalette(val top: Int, val bottom: Int)
+
+    private val avatarPalettes = listOf(
+        AvatarPalette(0xFFFFD2DF.toInt(), 0xFFF7AFC5.toInt()), // Soft rose
+        AvatarPalette(0xFFD5EDF7.toInt(), 0xFFA8D6E8.toInt()), // Clear sky
+        AvatarPalette(0xFFDDF2D8.toInt(), 0xFFB5DCA9.toInt()), // Spring green
+        AvatarPalette(0xFFFFE9B8.toInt(), 0xFFF7CC81.toInt()), // Warm apricot
+        AvatarPalette(0xFFE0E4FF.toInt(), 0xFFBBC3F4.toInt()), // Lavender blue
+        AvatarPalette(0xFFF4D9EE.toInt(), 0xFFDEB5D6.toInt())  // Soft lilac
+    )
+
+    fun avatarPalette(index: Int): AvatarPalette {
+        val safe = ((index % avatarPalettes.size) + avatarPalettes.size) % avatarPalettes.size
+        return avatarPalettes[safe]
+    }
+
+    /** Stable artwork and palette assignment that follows a profile across sorting and layouts. */
+    fun avatarVariant(profileId: String, profileIds: Collection<String> = listOf(profileId)): Int {
+        // Keep assignments stable when list order changes and resolve the rare palette collision
+        // across the current profile set so every visible profile gets its own portrait.
+        val ordered = (profileIds + profileId).distinct().sorted()
+        val assigned = HashMap<String, Int>(ordered.size)
+        val used = BooleanArray(avatarPalettes.size)
+        for (id in ordered) {
+            // String.hashCode is specified by the JVM and remains stable between launches.
+            var slot = (id.hashCode() and Int.MAX_VALUE) % avatarPalettes.size
+            if (used.all { it }) return slot // Layout currently caps this set at six profiles.
+            while (used[slot]) slot = (slot + 1) % avatarPalettes.size
+            used[slot] = true
+            assigned[id] = slot
+        }
+        return assigned[profileId] ?: 0
+    }
+
+    fun avatarPalette(profileId: String, profileIds: Collection<String> = listOf(profileId)): AvatarPalette =
+        avatarPalette(avatarVariant(profileId, profileIds))
+
+    private val typefaceRegular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val typefaceMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val typefaceBold: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
+
+    fun typeface(weight: Int): Typeface = when {
+        weight >= 700 -> typefaceBold
+        weight >= 500 -> typefaceMedium
+        else -> typefaceRegular
+    }
+
+    fun styleColor(key: String): Int = when (key) {
+        "night" -> NIGHT
+        "white" -> WHITE
+        "blue" -> BLUE
+        "gray" -> GRAY
+        "ocean" -> OCEAN
+        "pink" -> PINK
+        "purple" -> PURPLE
+        "gold" -> GOLD
+        "button" -> BUTTON
+        "glass" -> GLASS_SOLID
+        "background" -> BACKGROUND
+        else -> GRAY
+    }
+
+    fun isLightColor(color: Int): Boolean {
+        val r = Color.red(color) / 255.0
+        val g = Color.green(color) / 255.0
+        val b = Color.blue(color) / 255.0
+        val luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance > 0.6
+    }
+
+    fun textColorForBackground(bgColor: Int): Int =
+        if (isLightColor(bgColor)) TEXT_ON_LIGHT else TEXT_PRIMARY
+
+    fun lineHeightPx(textPx: Float): Int = (1.18f * textPx).roundToInt()
+
+    /**
+     * Exact baseline formula from SPEC §4: baseline = round(y + h/2 - (ascent + descent)/2)
+     */
+    fun centeredBaseline(y: Float, h: Float, paint: Paint): Float {
+        val fm = paint.fontMetrics
+        return (y + h / 2f - (fm.ascent + fm.descent) / 2f).roundToInt().toFloat()
+    }
+
+    fun glassTintForLuminance(luminance: Float): Int {
+        // #0B1A2B at 19–43% opacity based on background luminance, with extra contrast on bright backdrops
+        val lum = luminance.coerceIn(0f, 1f)
+        var alphaFrac = 0.19f + lum * 0.24f
+        if (lum > 0.65f) {
+            alphaFrac = (alphaFrac + (lum - 0.65f) * 0.48f).coerceAtMost(0.62f)
+        }
+        val alpha = (alphaFrac * 255f).roundToInt().coerceIn(0, 255)
+        return Color.argb(alpha, 0x0B, 0x1A, 0x2B)
+    }
+
+    /**
+     * Deterministic end-ellipsis truncation measured directly via [paint.measureText].
+     * Avoids Android API 28 / Robolectric TextUtils.ellipsize discrepancies with centered text.
+     */
+    fun ellipsizeText(text: String, paint: Paint, maxWidth: Float): String {
+        if (text.isEmpty() || maxWidth <= 0f) return ""
+        if (paint.measureText(text) <= maxWidth) return text
+        val ellipsis = "…"
+        val ellW = paint.measureText(ellipsis)
+        if (ellW >= maxWidth) return ellipsis
+        val avail = maxWidth - ellW
+        var lo = 0
+        var hi = text.length
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (paint.measureText(text, 0, mid) <= avail) lo = mid else hi = mid - 1
+        }
+        return text.substring(0, lo).trimEnd() + ellipsis
+    }
+}

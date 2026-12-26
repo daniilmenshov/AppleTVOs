@@ -1,0 +1,294 @@
+package dev.kinotv.launcher
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import dev.kinotv.core.model.Layout
+import dev.kinotv.core.model.UiState
+import dev.kinotv.core.state.Action
+import dev.kinotv.core.state.KeyInterpreter
+import dev.kinotv.core.state.KinoReducer
+import dev.kinotv.launcher.input.RemoteAdapter
+import dev.kinotv.launcher.storage.StartupGuard
+import dev.kinotv.launcher.system.PackageObserver
+import dev.kinotv.launcher.ui.SceneHost
+import dev.kinotv.launcher.ui.StageLayout
+import dev.kinotv.launcher.ui.Theme
+import dev.kinotv.launcher.ui.UiBinder
+import java.util.Locale
+
+class HomeActivity : Activity() {
+    private lateinit var appGraph: AppGraph
+    private lateinit var stage: StageLayout
+    private lateinit var sceneHost: SceneHost
+    private lateinit var store: Store
+    private lateinit var effectRunner: EffectRunner
+    private lateinit var remoteAdapter: RemoteAdapter
+    private lateinit var packageObserver: PackageObserver
+    private lateinit var startupGuard: StartupGuard
+
+    private val reducer = KinoReducer()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var localizedContext: Context? = null
+    private var activeLocaleTag: String = Layout.DEFAULT_LOCALE
+    private var pendingDebugScenario: String? = null
+    private var healthyFrameRecorded: Boolean = false
+
+    private val minuteTickRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                uiBinder.updateClockOnly()
+                scheduleNextMinuteTick()
+            }
+        }
+    }
+    private lateinit var uiBinder: UiBinder
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Immediately paint window background before PackageManager or disk calls (SPEC §2.1)
+        stage = StageLayout(this).apply {
+            setBackgroundColor(Theme.WINDOW_BG)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            onTransformChanged = {
+                if (!isDestroyed && ::uiBinder.isInitialized && ::store.isInitialized) {
+                    uiBinder.bind(store.state, snapAnimations = true)
+                }
+            }
+        }
+        setContentView(stage)
+
+        startupGuard = StartupGuard(filesDir)
+        val startupCheck = startupGuard.onProcessStart(System.currentTimeMillis())
+
+        val kinoApp = application as KinoApp
+        appGraph = Bindings.createGraph(
+            context = this,
+            imageCache = kinoApp.imageCache,
+            str = ::resolveString,
+            pinnedProvider = {
+                if (::store.isInitialized) store.state.activeLayout.currentProfile().pins else Layout.defaultPins()
+            },
+            localeProvider = { activeLocaleTag }
+        )
+
+        val initialLayout = Layout.safeDefault(locale = activeLocaleTag, onboarded = false)
+        val initialState = UiState.initial(initialLayout, appGraph.capabilities)
+
+        sceneHost = SceneHost(
+            context = this,
+            stage = stage,
+            str = ::resolveString,
+            strFmt = ::resolveStringFormat,
+            resolveDrawable = appGraph.resolveDrawable,
+            imageCache = appGraph.imageCache,
+            iconLoader = appGraph.iconLoader
+        )
+        uiBinder = UiBinder(
+            sceneHost = sceneHost,
+            reducer = reducer,
+            timeProvider = appGraph.timeStringProvider,
+            dateProvider = appGraph.dateStringProvider,
+            blurDisabledProvider = { appGraph.imageCache.blurDisabledDueToMemory }
+        )
+
+        lateinit var localStore: Store
+        effectRunner = EffectRunner(
+            stateStore = appGraph.stateStore,
+            catalog = appGraph.catalog,
+            appOpener = appGraph.appOpener,
+            launchResolver = appGraph.launchResolver,
+            settingsGateway = appGraph.settingsGateway,
+            receiverPort = appGraph.receiverPort,
+            onApplyLocale = ::applyAppLocale,
+            onFinishActivity = {
+                // Normal user Back exit is never counted as a startup crash (REVIEW.md T29)
+                startupGuard.onCleanExit()
+                finish()
+            },
+            dispatch = { action -> localStore.dispatch(action) },
+            mainHandler = mainHandler
+        )
+        localStore = Store(
+            initialState = initialState,
+            reducer = reducer,
+            onStateChanged = { state ->
+                uiBinder.bind(state, snapAnimations = !state.isResumed)
+                maybeMarkHealthyFrame(state)
+                maybeDispatchPendingDebugScenario(state)
+            },
+            onEffects = { effects -> effectRunner.execute(effects) },
+            mainHandler = mainHandler
+        )
+        store = localStore
+
+        remoteAdapter = RemoteAdapter(
+            interpreter = KeyInterpreter(appGraph.clock),
+            stateProvider = { store.state },
+            dispatch = { store.dispatch(it) },
+            handler = mainHandler,
+            onOkPressStateChanged = { pressed ->
+                sceneHost.setActivePressState(store.state, pressed)
+            }
+        )
+        stage.onFirstFrameDrawn = {
+            if (!healthyFrameRecorded && !isDestroyed && ::store.isInitialized && store.state.stateLoaded && !store.state.safeMode) {
+                healthyFrameRecorded = true
+                startupGuard.onFirstHealthyFrame()
+            }
+        }
+        packageObserver = PackageObserver(
+            context = this,
+            handler = mainHandler,
+            onPackagesChanged = { changed ->
+                changed.forEach { appGraph.iconLoader.invalidatePackage(it) }
+                store.dispatch(Action.PackageChanged(changed))
+            },
+            onPackageReplacing = { pkg, replacing ->
+                if (!replacing) appGraph.iconLoader.invalidatePackage(pkg)
+                store.dispatch(Action.PackageReplacing(pkg, replacing))
+            }
+        )
+
+        // Feed persisted unfinished startups across process restarts into Reducer (T29)
+        for (failureTs in startupCheck.failuresWithinWindowMs) {
+            store.dispatch(Action.StartupFailure(failureTs, "startup_crash_loop"))
+        }
+
+        captureDebugIntentScenario(intent)
+        store.dispatch(Action.Boot(appGraph.clock.elapsedMs()))
+        maybeDispatchPendingDebugScenario(store.state)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        packageObserver.register()
+        store.dispatch(Action.Visibility(true))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as KinoApp).imageCache.onReturnToForeground()
+        stage.requestFocus()
+        store.dispatch(Action.Resume(appGraph.clock.elapsedMs()))
+        scheduleNextMinuteTick()
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(minuteTickRunnable)
+        remoteAdapter.cancelAll()
+        store.dispatch(Action.Pause(appGraph.clock.elapsedMs()))
+        // Cancel work after the paused-state bind so a pending decode cannot be restarted by it.
+        sceneHost.cancelAnimations()
+        if (isFinishing) {
+            startupGuard.onCleanExit()
+        }
+        super.onPause()
+    }
+
+    override fun onStop() {
+        packageObserver.unregister()
+        store.dispatch(Action.Visibility(false))
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            remoteAdapter.cancelAll()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        store.dispatch(Action.NewIntentHome(appGraph.clock.elapsedMs()))
+        captureDebugIntentScenario(intent)
+        maybeDispatchPendingDebugScenario(store.state)
+    }
+
+    override fun onDestroy() {
+        stage.onFirstFrameDrawn = null
+        mainHandler.removeCallbacks(minuteTickRunnable)
+        remoteAdapter.cancelAll()
+        sceneHost.cancelAnimations()
+        effectRunner.shutdown()
+        super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (remoteAdapter.handleKeyEvent(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun captureDebugIntentScenario(intent: Intent?) {
+        if (!appGraph.capabilities.isDebugBuild || intent == null) return
+        val scenario = intent.getStringExtra(EXTRA_DEBUG_SCENARIO)
+        if (!scenario.isNullOrBlank()) {
+            // One-shot per Intent: consume extra so configuration/re-entry never replays stale debug scenario (A7)
+            intent.removeExtra(EXTRA_DEBUG_SCENARIO)
+            pendingDebugScenario = scenario
+        }
+    }
+
+    private fun maybeDispatchPendingDebugScenario(state: UiState) {
+        val scenario = pendingDebugScenario ?: return
+        if (!appGraph.capabilities.isDebugBuild) {
+            pendingDebugScenario = null
+            return
+        }
+        if (state.safeMode) {
+            // Recovery / safe mode has strict priority over debug scenario requests (A7)
+            pendingDebugScenario = null
+            return
+        }
+        if (state.stateLoaded && state.catalogLoaded) {
+            pendingDebugScenario = null
+            store.dispatch(Action.DebugOpenScenario(scenario))
+        }
+    }
+
+    private fun maybeMarkHealthyFrame(@Suppress("UNUSED_PARAMETER") state: UiState) {
+        // Healthy frame marker is strictly driven by StageLayout.dispatchDraw -> onFirstFrameDrawn (REVIEW-M31)
+    }
+
+    private fun applyAppLocale(localeTag: String) {
+        if (localeTag == activeLocaleTag && localizedContext != null) return
+        activeLocaleTag = if (localeTag in Layout.ALLOWED_LOCALES) localeTag else Layout.DEFAULT_LOCALE
+        val locale = if (activeLocaleTag == "de") Locale.GERMAN else Locale("ru")
+        val config = Configuration(resources.configuration)
+        config.setLocale(locale)
+        localizedContext = createConfigurationContext(config)
+        uiBinder.bind(store.state, snapAnimations = true)
+    }
+
+    private fun resolveString(key: String): String {
+        val ctx = localizedContext ?: this
+        val resId = ctx.resources.getIdentifier(key, "string", packageName)
+        return if (resId != 0) ctx.getString(resId) else key
+    }
+
+    private fun resolveStringFormat(key: String, args: Array<Any>): String {
+        val ctx = localizedContext ?: this
+        val resId = ctx.resources.getIdentifier(key, "string", packageName)
+        return if (resId != 0) ctx.getString(resId, *args) else key
+    }
+
+    private fun scheduleNextMinuteTick() {
+        mainHandler.removeCallbacks(minuteTickRunnable)
+        val now = System.currentTimeMillis()
+        val delayMs = (60_000L - (now % 60_000L)).coerceAtLeast(1_000L)
+        mainHandler.postDelayed(minuteTickRunnable, delayMs)
+    }
+
+    companion object {
+        const val EXTRA_DEBUG_SCENARIO = "dev.kinotv.DEBUG_SCENARIO"
+    }
+}

@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Кино</string>
+
+    <!-- S01 Setup -->
+    <string name="setup_title">Добро пожаловать</string>
+    <string name="setup_sub_step1">Язык интерфейса  ·  1 из 3</string>
+    <string name="setup_sub_step2">Пульт и навигация  ·  2 из 3</string>
+    <string name="setup_sub_step3">Локальный профиль  ·  3 из 3</string>
+    <string name="setup_lang_ru">Русский</string>
+    <string name="setup_lang_de">Deutsch</string>
+    <string name="setup_remote_info">Стрелки — выбор, OK — открыть, удержание OK — меню, ☰ — управление.</string>
+    <string name="setup_profile_info">Профиль хранится локально. Без облачного входа и подписок.</string>
+    <string name="setup_next">Дальше</string>
+    <string name="setup_done">Готово</string>
+    <string name="setup_hint_step1">OK — выбрать  ·  Назад — выйти</string>
+    <string name="setup_hint_step2">OK — продолжить  ·  Назад — к языку</string>
+    <string name="setup_hint_step3">OK — сохранить  ·  Назад — назад</string>
+
+    <!-- S02 Home -->
+    <string name="hero_mountain">Вечер в горах</string>
+    <string name="hero_ocean">Ночной океан</string>
+    <string name="hero_dusk">Закат</string>
+    <string name="hero_midnight">Полночь</string>
+    <string name="tile_internet">Интернет</string>
+    <string name="tile_airplay">AirPlay</string>
+    <string name="tile_store">Магазин</string>
+    <string name="tile_settings">Настройки</string>
+    <string name="tile_add">Добавить</string>
+    <string name="tile_empty">Пусто</string>
+    <string name="tile_search">Поиск</string>
+    <string name="tile_all_apps">Все приложения</string>
+    <string name="tile_recovery">Восстановление</string>
+    <string name="profile_default_name">Дом</string>
+
+    <!-- S03 Shelf -->
+    <string name="shelf_title_mountain">Горы</string>
+    <string name="shelf_title_ocean">Океан</string>
+    <string name="shelf_title_dusk">Сумерки</string>
+    <string name="shelf_title_midnight">Полночь</string>
+    <string name="shelf_sub">Личная подборка</string>
+    <string name="shelf_open">Открыть</string>
+    <string name="shelf_to_apps">К приложениям</string>
+    <string name="wallpaper_saved">Фон обновлён</string>
+
+    <!-- S04 Library -->
+    <string name="library_title">Приложения</string>
+    <string name="library_title_assign">Выберите приложение</string>
+    <string name="library_empty">Нет доступных приложений</string>
+    <string name="library_all_pinned">Все приложения находятся в доке</string>
+    <string name="toast_already_pinned">Уже на полке</string>
+
+    <!-- S05 Tile Menu -->
+    <string name="menu_move">Переместить</string>
+    <string name="menu_folder">В папку</string>
+    <string name="menu_hide">Скрыть</string>
+    <string name="menu_replace">Заменить плитку</string>
+    <string name="menu_app_info">О приложении</string>
+    <string name="menu_add">Добавить</string>
+    <string name="toast_local_item">Системный элемент оболочки</string>
+
+    <!-- S06a Reorder -->
+    <string name="reorder_title">Переместить</string>
+    <string name="reorder_hint">Стрелки — перемещение  ·  OK — сохранить  ·  Назад — отменить</string>
+
+    <!-- S06b Folder -->
+    <string name="folder_default_title">Папка</string>
+    <string name="folder_add_slot">＋</string>
+    <string name="folder_name_empty">Введите название папки</string>
+    <string name="folder_name_conflict">Такое название уже есть</string>
+
+    <!-- S08 Search -->
+    <string name="search_title">Поиск</string>
+    <string name="search_title_rename">Название папки</string>
+    <string name="search_placeholder">Найти приложение</string>
+    <string name="search_placeholder_folder">Введите название</string>
+    <string name="key_switch_abc">ABC</string>
+    <string name="key_switch_ru">АБВ</string>
+    <string name="key_space">Пробел</string>
+    <string name="key_backspace">⌫</string>
+    <string name="key_find">Найти</string>
+    <string name="key_save">Сохранить</string>
+    <string name="search_in_browser">В браузере…</string>
+    <string name="search_save_preview">Сохранить: %1$s</string>
+
+    <!-- S09 Control -->
+    <string name="control_title">Управление</string>
+    <string name="control_all_apps">Все приложения</string>
+    <string name="control_search">Поиск</string>
+    <string name="control_receiver">Приём экрана</string>
+    <string name="control_settings">Настройки</string>
+    <string name="control_recovery">Восстановление</string>
+    <string name="control_profile_badge">Профиль  ·  %1$s</string>
+
+    <!-- S11 Preferences -->
+    <string name="settings_title">Настройки</string>
+    <string name="settings_row_lang">Язык</string>
+    <string name="settings_row_wallpaper">Фон и заставка</string>
+    <string name="settings_row_hidden">Скрытые приложения</string>
+    <string name="settings_row_access">Универсальный доступ</string>
+    <string name="settings_row_firetv">Параметры Fire TV</string>
+    <string name="settings_row_recovery">Восстановление</string>
+    <string name="settings_row_boot_launch">Запуск после включения</string>
+    <string name="settings_lang_hint">Только для этой оболочки</string>
+    <string name="settings_wallpaper_hint">Встроенные изображения</string>
+    <string name="settings_hidden_hint">OK — вернуть в список</string>
+    <string name="settings_hidden_empty">Скрытых приложений нет</string>
+    <string name="settings_access_hint">Шрифт, контраст, движение и края экрана</string>
+    <string name="settings_firetv_hint">Открывает системные настройки устройства</string>
+    <string name="settings_recovery_hint">Безопасный режим и возврат оболочки</string>
+    <string name="settings_boot_launch_title">Запуск KinoTV после включения</string>
+    <string name="settings_boot_launch_hint">Один запуск после полной загрузки. Fire OS может его блокировать. Не меняет кнопку Home и не включает AirPlay.</string>
+    <string name="settings_boot_launch_unavailable">В этой сборке автозапуск после включения не поддерживается. Открывайте KinoTV из списка приложений.</string>
+    <string name="settings_manual_path">Откройте настройки Fire TV вручную кнопкой ⌂ → Настройки</string>
+    <string name="toast_restored">Приложение восстановлено</string>
+
+    <!-- S12 Accessibility -->
+    <string name="access_title">Универсальный доступ</string>
+    <string name="access_row_font">Размер текста</string>
+    <string name="access_row_contrast">Контрастность</string>
+    <string name="access_row_motion">Меньше движения</string>
+    <string name="access_row_transparency">Меньше прозрачности</string>
+    <string name="access_row_overscan">Края экрана</string>
+    <string name="access_row_reset">Сбросить</string>
+    <string name="access_hint_sample">Проверка чтения с дивана</string>
+    <string name="access_sample_button">Пример выделения</string>
+    <string name="state_on">Вкл.</string>
+    <string name="state_off">Выкл.</string>
+    <string name="font_normal">100%</string>
+    <string name="font_large">125%</string>
+    <string name="overscan_fmt">%1$d%%</string>
+
+    <!-- S13 Sheet -->
+    <string name="sheet_silk_provider">Открыть в Amazon Silk</string>
+    <string name="sheet_store_provider">Открыть в Amazon Appstore</string>
+    <string name="action_open">Открыть</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_continue">Продолжить</string>
+    <string name="action_close">Закрыть</string>
+    <string name="action_retry">Повторить</string>
+    <string name="action_hide">Скрыть</string>
+    <string name="action_reset">Сбросить</string>
+    <string name="action_save">Сохранить</string>
+
+    <!-- S14–S17 Receiver -->
+    <string name="receiver_title">Приём экрана</string>
+    <string name="receiver_screen_label">Mac → ТВ</string>
+    <string name="receiver_device_name">Кино ТВ</string>
+    <string name="receiver_side_title">AirPlay</string>
+    <string name="receiver_open">Открыть приёмник</string>
+    <string name="receiver_howto">Как подключиться</string>
+    <string name="receiver_recheck">Проверить снова</string>
+    <string name="receiver_state_off">Выкл.</string>
+    <string name="receiver_state_missing">Не установлен</string>
+    <string name="receiver_state_unknown">Нужна проверка</string>
+    <string name="receiver_state_starting">Запуск</string>
+    <string name="receiver_state_advertised">Доступен</string>
+    <string name="receiver_state_pairing">Сопряжение</string>
+    <string name="receiver_state_streaming">Идёт трансляция</string>
+    <string name="receiver_state_error">Ошибка</string>
+    <string name="receiver_disabled_hint">Интеграция отключена в P0. Приёмник не запущен.</string>
+    <string name="receiver_howto_hint">На Mac откройте Пункт управления → Повтор экрана и выберите имя ТВ.</string>
+    <string name="receiver_pair_title">Повтор экрана</string>
+    <string name="receiver_pair_hint">Введите этот код на Mac</string>
+    <string name="receiver_pair_cancel">Отклонить</string>
+    <string name="receiver_stream_surface">Экран Mac</string>
+    <string name="receiver_stream_stop">Завершить</string>
+    <string name="receiver_error_title">Связь потеряна</string>
+    <string name="receiver_error_hint">Проверьте подключение обоих устройств к сети.</string>
+    <string name="receiver_retry_exhausted">Повтор уже выполнен. Вернитесь и проверьте сеть.</string>
+    <string name="receiver_err_offline">Нет подключения к сети</string>
+    <string name="receiver_err_not_found">Приёмник не найден</string>
+    <string name="receiver_err_rejected">Подключение отклонено</string>
+    <string name="receiver_err_timeout">Время ожидания истекло</string>
+    <string name="receiver_err_crash">Сбой приёмника</string>
+    <string name="receiver_err_video_unavailable">Контент недоступен</string>
+
+    <!-- S25 / S25b Recovery & Confirm -->
+    <string name="recovery_title">Восстановление</string>
+    <string name="recovery_hint">Данные приложений сохранятся.</string>
+    <string name="recovery_retry">Повторить</string>
+    <string name="recovery_open_projectivy">Открыть Projectivy</string>
+    <string name="recovery_amazon">Вернуть экран Amazon</string>
+    <string name="recovery_amazon_title">Экран Amazon</string>
+    <string name="recovery_amazon_manual_hint">В ручном режиме нажмите Home или отключите сторонний обработчик в настройках Fire TV.</string>
+    <string name="recovery_retry_exhausted">Повтор уже использован.</string>
+    <string name="confirm_switch_screen_title">Сменить экран?</string>
+    <string name="confirm_projectivy_hint">Откроется Projectivy.</string>
+    <string name="confirm_hide_title">Скрыть приложение?</string>
+    <string name="confirm_hide_hint">Пакет не удаляется. Вернуть можно в Настройках.</string>
+    <string name="confirm_reset_title">Сбросить параметры?</string>
+    <string name="confirm_reset_hint">Оформление вернётся к стандартному виду.</string>
+    <string name="confirm_browser_title">Открыть поиск в браузере?</string>
+    <string name="confirm_browser_hint">Запрос откроется в Amazon Silk по HTTPS.</string>
+
+    <!-- Errors -->
+    <string name="error_missing_app">Приложение недоступно</string>
+    <string name="error_not_exported">Нет точки входа для запуска</string>
+    <string name="error_denied">Запуск запрещён системой</string>
+    <string name="error_bad_layout">Файл настроек повреждён. Включён безопасный режим.</string>
+    <string name="error_future_schema">Обнаружена более новая версия настроек. Файл не изменён.</string>
+    <string name="error_out_of_space">Недостаточно памяти для сохранения</string>
+    <string name="error_decode_failed">Не удалось загрузить фон</string>
+    <string name="error_offline">Нет подключения к сети</string>
+    <string name="error_launch_timeout">Приложение не ответило</string>
+
+    <!-- Accessibility -->
+    <string name="a11y_clock_fmt">Время %1$s, профиль %2$s</string>
+    <string name="a11y_tile_fmt">%1$s, позиция %2$d из %3$d</string>
+    <string name="a11y_focused">выбрано</string>
+    <string name="a11y_empty_slot">Пустой слот. Нажмите OK, чтобы добавить приложение.</string>
+
+    <!-- M3.1 Setup SaveFailed, Unavailable Apps, Folder Picker & Hero Titles -->
+    <string name="setup_continue_without_saving">Продолжить без сохранения</string>
+    <string name="setup_save_failed_info">Не удалось сохранить. Выберите действие ниже.</string>
+    <string name="tile_not_installed">Не установлено</string>
+    <string name="tile_updating">Обновляется…</string>
+    <string name="tile_catalog_error">Список недоступен</string>
+    <string name="tile_unavailable_action">Установить или заменить</string>
+    <string name="library_title_add_to_folder">Добавить в папку</string>
+    <string name="library_title_reorder">Перемещение приложений</string>
+    <string name="folder_nested_forbidden">Вложенные папки не поддерживаются</string>
+    <string name="folder_duplicate_item">Уже в этой папке</string>
+    <string name="folder_full">В папке максимум 12 элементов</string>
+    <string name="hero_netflix">Кино и сериалы</string>
+    <string name="hero_youtube">Видео и каналы</string>
+    <string name="hero_internet">Веб-браузер</string>
+    <string name="hero_airplay">Приём экрана Mac</string>
+    <string name="hero_store">Магазин приложений</string>
+    <string name="hero_settings">Настройки оболочки</string>
+
+    <!-- M4 6-key navigation, folder picker/actions, and AirPlay receiver states -->
+    <string name="control_manage_tiles">Управление плитками</string>
+    <string name="control_manage_tiles_done">Завершить правку плиток</string>
+    <string name="tile_edit_mode_on">Режим правки: OK — действия с плиткой</string>
+    <string name="tile_edit_mode_off">Режим правки выключен</string>
+    <string name="tile_edit_mode_hint">Управление плитками · OK — действия · Назад — готово</string>
+    <string name="folder_actions_btn">Действия</string>
+    <string name="folder_action_rename">Переименовать папку</string>
+    <string name="folder_action_remove">Убрать ярлык из папки</string>
+    <string name="folder_remove_hint">Выберите ярлык и нажмите OK, чтобы убрать его</string>
+    <string name="folder_picker_title">В папку</string>
+    <string name="folder_picker_new">Новая папка</string>
+    <string name="folder_badge_duplicate">Уже в папке</string>
+    <string name="folder_badge_full">Заполнена</string>
+
+    <string name="receiver_mode_row">Режим</string>
+    <string name="receiver_mode_off">Выкл.</string>
+    <string name="receiver_mode_visible">Пока открыта оболочка</string>
+    <string name="receiver_mode_always">Всегда доступен</string>
+    <string name="receiver_mode_picker_title">Режим работы</string>
+    <string name="receiver_confirm_always_title">Всегда доступен?</string>
+    <string name="receiver_confirm_always_hint">Приёмник останется в сети в фоне с уведомлением и кнопкой остановки.</string>
+    <string name="receiver_ipc_unavailable">Служба приёмника недоступна в этой сборке</string>
+    <string name="receiver_always_unavailable">Фоновый режим не поддерживается этим приёмником</string>
+    <string name="receiver_state_connecting">Подключение…</string>
+    <string name="receiver_state_stopping">Остановка…</string>
+    <string name="receiver_audio_only_title">Аудио AirPlay</string>
+    <string name="receiver_err_audio_focus">Нет аудиофокуса</string>
+    <string name="receiver_err_busy">Приёмник занят другим устройством</string>
+    <string name="receiver_err_version">Несовместимая версия протокола</string>
+    <string name="receiver_err_signature">Неверная подпись приёмника</string>
+    <string name="receiver_err_register">Ошибка регистрации в сети</string>
+    <string name="receiver_err_decoder">Ошибка видеодекодера</string>
+    <string name="receiver_stage_abi">ABI / движок</string>
+    <string name="receiver_stage_network">Сеть</string>
+    <string name="receiver_stage_registration">Регистрация</string>
+    <string name="receiver_stage_pairing">Сопряжение</string>
+    <string name="receiver_stage_format">Формат</string>
+    <string name="receiver_stage_decoder">Декодер</string>
+    <string name="receiver_stage_surface">Поверхность</string>
+    <string name="receiver_stage_first_frame">Первый кадр</string>
+    <string name="receiver_stage_audio">Звук</string>
+    <string name="receiver_stage_ipc_version">Версия IPC</string>
+    <string name="receiver_stage_ipc_signature">Подпись IPC</string>
+    <string name="receiver_stage_ipc_binder">Связь IPC</string>
+    <string name="receiver_stage_register">Регистрация</string>
+    <string name="receiver_stage_media_start">Запуск видео</string>
+    <string name="receiver_stage_video_player">Видеоплеер</string>
+    <string name="receiver_stage_audio_output">Вывод звука</string>
+    <string name="receiver_stage_audio_focus">Аудиофокус</string>
+    <string name="receiver_stage_url_blocked">Источник заблокирован</string>
+    <string name="receiver_stage_video_swap">Вывод кадра</string>
+    <string name="receiver_stage_httpd">Сетевой сервер</string>
+    <string name="receiver_stage_native_init">Инициализация движка</string>
+    <string name="receiver_stage_permission">Разрешения</string>
+    <string name="receiver_stage_foreground_service">Фоновая служба</string>
+    <string name="receiver_stage_service_start">Запуск службы</string>
+    <string name="receiver_safari_mirror_hint">На iPhone откройте Пункт управления → Повтор экрана → Кино ТВ</string>
+
+    <!-- M6.1 Control Center & Profiles -->
+    <string name="control_saver">Заставка</string>
+    <string name="control_access">Доступ</string>
+    <string name="control_profiles">Профили</string>
+    <string name="control_edit_short">Правка</string>
+    <string name="profile_add">Добавить</string>
+    <string name="profile_switched">Профиль: %1$s</string>
+    <string name="profile_name_empty">Введите имя профиля</string>
+    <string name="profile_name_conflict">Такой профиль уже существует</string>
+    <string name="search_title_new_profile">Новый профиль</string>
+    <string name="search_placeholder_profile">Имя профиля</string>
+    <string name="profile_default_save_preview">Сохранить: %1$s</string>
+</resources>

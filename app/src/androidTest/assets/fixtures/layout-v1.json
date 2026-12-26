@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "onboarded": true,
+  "locale": "ru",
+  "activeProfile": "home",
+  "profiles": [
+    {
+      "id": "home",
+      "title": "Дом",
+      "pins": [
+        "app:com.netflix.ninja",
+        "app:com.amazon.firetv.youtube",
+        "app:com.amazon.cloud9",
+        "local:receiver",
+        "app:com.amazon.venezia",
+        "local:settings"
+      ],
+      "folders": [],
+      "hidden": [],
+      "recent": [],
+      "wallpaper": "builtin:mountain",
+      "lastFocus": "app:com.netflix.ninja"
+    }
+  ],
+  "appearance": {
+    "highContrast": false,
+    "reduceMotion": false,
+    "reduceTransparency": false,
+    "fontScale": 1.0,
+    "overscan": 0,
+    "idleSeconds": 180
+  },
+  "features": {
+    "receiver": false,
+    "photoSync": false,
+    "profiles": false,
+    "recents": false
+  }
+}

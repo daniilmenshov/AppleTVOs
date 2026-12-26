@@ -1,0 +1,162 @@
+package dev.kinotv.launcher.system
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import dev.kinotv.core.model.Failure
+import dev.kinotv.core.model.ItemId
+import dev.kinotv.core.ports.AppOpener
+import dev.kinotv.launcher.integration.AppLinks
+
+class LaunchFailureException(val failure: Failure, cause: Throwable? = null) :
+    RuntimeException(failure.userMessageKey, cause)
+
+enum class LaunchTargetType {
+    LEANBACK,
+    LAUNCHER,
+    EXPLICIT_EXPORTED,
+    NONE
+}
+
+/**
+ * Pure launch policy helper (T17, T18) testable without Android framework.
+ */
+object LaunchPolicy {
+    fun chooseTarget(
+        packageName: String,
+        ownPackageName: String,
+        enabled: Boolean,
+        hasLeanback: Boolean,
+        hasLauncher: Boolean,
+        hasExportedActivity: Boolean
+    ): Result<LaunchTargetType> {
+        if (packageName == ownPackageName) {
+            return Result.failure(LaunchFailureException(Failure.Denied(packageName)))
+        }
+        if (!enabled) {
+            return Result.failure(LaunchFailureException(Failure.MissingApp(packageName)))
+        }
+        return when {
+            hasLeanback -> Result.success(LaunchTargetType.LEANBACK)
+            hasLauncher -> Result.success(LaunchTargetType.LAUNCHER)
+            hasExportedActivity -> Result.success(LaunchTargetType.EXPLICIT_EXPORTED)
+            else -> Result.failure(LaunchFailureException(Failure.NotExported(packageName)))
+        }
+    }
+}
+
+/**
+ * Resolves explicit launch intents matching SPEC §3 order:
+ * leanback -> launcher -> exported activity of the same package.
+ * Never enables disabled packages, never launches own package, catches exceptions cleanly.
+ */
+class LaunchResolver(private val context: Context) : AppOpener {
+
+    override fun open(id: ItemId): Result<Unit> {
+        val pkg = id.packageNameOrNull
+            ?: return Result.failure(LaunchFailureException(Failure.MissingApp(id.raw)))
+        return openPackage(pkg)
+    }
+
+    fun openPackage(packageName: String): Result<Unit> {
+        if (packageName == context.packageName) {
+            return Result.failure(LaunchFailureException(Failure.Denied(packageName)))
+        }
+        val pm = context.packageManager
+        val appInfo = try {
+            pm.getApplicationInfo(packageName, 0)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return Result.failure(LaunchFailureException(Failure.MissingApp(packageName)))
+        } catch (e: SecurityException) {
+            return Result.failure(LaunchFailureException(Failure.Denied(packageName), e))
+        }
+
+        val leanbackIntent = pm.getLeanbackLaunchIntentForPackage(packageName)
+        val launcherIntent = pm.getLaunchIntentForPackage(packageName)
+        val exportedIntent = if (leanbackIntent == null && launcherIntent == null) {
+            findExportedMainIntent(pm, packageName)
+        } else null
+
+        val decision = LaunchPolicy.chooseTarget(
+            packageName = packageName,
+            ownPackageName = context.packageName,
+            enabled = appInfo.enabled,
+            hasLeanback = leanbackIntent != null,
+            hasLauncher = launcherIntent != null,
+            hasExportedActivity = exportedIntent != null
+        )
+
+        val chosen = decision.getOrElse { return Result.failure(it) }
+        val intent = when (chosen) {
+            LaunchTargetType.LEANBACK -> leanbackIntent
+            LaunchTargetType.LAUNCHER -> launcherIntent
+            LaunchTargetType.EXPLICIT_EXPORTED -> exportedIntent
+            LaunchTargetType.NONE -> null
+        } ?: return Result.failure(LaunchFailureException(Failure.NotExported(packageName)))
+
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        return startSafely(intent, packageName)
+    }
+
+    fun openAppInfo(packageName: String): Result<Unit> {
+        if (packageName.isBlank()) {
+            return Result.failure(LaunchFailureException(Failure.MissingApp()))
+        }
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startSafely(intent, packageName)
+    }
+
+    fun openBrowserQuery(rawQuery: String): Result<Unit> {
+        val url = AppLinks.buildHttpsSearchUrl(rawQuery)
+            ?: return Result.failure(LaunchFailureException(Failure.Offline("invalid_query")))
+        if (!AppLinks.isAllowedHttpsUrl(url)) {
+            return Result.failure(LaunchFailureException(Failure.Denied("disallowed_url")))
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            `package` = AppLinks.SILK_PACKAGE
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startSafely(intent, AppLinks.SILK_PACKAGE)
+    }
+
+    fun isPackageAvailable(packageName: String): Boolean = try {
+        val info = context.packageManager.getApplicationInfo(packageName, 0)
+        info.enabled
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun findExportedMainIntent(pm: PackageManager, packageName: String): Intent? {
+        val query = Intent(Intent.ACTION_MAIN).setPackage(packageName)
+        val activities = try {
+            pm.queryIntentActivities(query, 0)
+        } catch (_: Exception) {
+            return null
+        }
+        val exported = activities.firstOrNull { it.activityInfo?.exported == true && it.activityInfo.enabled }
+            ?: return null
+        return Intent(Intent.ACTION_MAIN).setClassName(packageName, exported.activityInfo.name)
+    }
+
+    private fun startSafely(intent: Intent, pkg: String): Result<Unit> {
+        return try {
+            context.startActivity(intent)
+            Result.success(Unit)
+        } catch (e: ActivityNotFoundException) {
+            PrivacyLog.w("LaunchResolver", "Activity not found for $pkg")
+            Result.failure(LaunchFailureException(Failure.MissingApp(pkg), e))
+        } catch (e: SecurityException) {
+            PrivacyLog.w("LaunchResolver", "Launch denied for $pkg")
+            Result.failure(LaunchFailureException(Failure.Denied(pkg), e))
+        } catch (e: Exception) {
+            PrivacyLog.w("LaunchResolver", "Launch failed for $pkg")
+            Result.failure(LaunchFailureException(Failure.NotExported(pkg), e))
+        }
+    }
+}
