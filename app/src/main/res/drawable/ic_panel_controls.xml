@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp" android:height="64dp" android:viewportWidth="64" android:viewportHeight="64">
+    <!-- Top pill toggle (knob left) -->
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="4.2"
+        android:pathData="M21,12 H43 A10,10 0 0,1 43,32 H21 A10,10 0 0,1 21,12 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M21,17 a5,5 0 1,0 0,10 a5,5 0 1,0 0,-10 Z" />
+    <!-- Bottom pill toggle (knob right) -->
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="4.2"
+        android:pathData="M21,36 H43 A10,10 0 0,1 43,56 H21 A10,10 0 0,1 21,36 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M43,41 a5,5 0 1,0 0,10 a5,5 0 1,0 0,-10 Z" />
+</vector>

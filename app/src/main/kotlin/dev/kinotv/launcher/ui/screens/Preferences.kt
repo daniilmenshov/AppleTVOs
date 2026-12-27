@@ -1,0 +1,267 @@
+package dev.kinotv.launcher.ui.screens
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.view.View
+import dev.kinotv.core.model.Appearance
+import dev.kinotv.core.model.Item
+import dev.kinotv.core.model.ItemId
+import dev.kinotv.core.model.Layout
+import dev.kinotv.core.model.RouteId
+import dev.kinotv.core.model.UiState
+import dev.kinotv.core.state.FocusGraph
+import dev.kinotv.launcher.ui.StageLayout
+import dev.kinotv.launcher.ui.Theme
+import dev.kinotv.launcher.ui.widgets.ClockView
+import dev.kinotv.launcher.ui.widgets.GlassPlate
+import dev.kinotv.launcher.ui.widgets.TileView
+import dev.kinotv.launcher.system.BootLaunchPreference
+
+internal object PreferencesGeometry {
+    const val S11_ROW_COUNT = 7
+    const val S12_ROW_COUNT = 6
+    const val PLATE_BOTTOM = 994
+
+    fun s11RowTop(index: Int): Int = 254 + 104 * index
+    fun s11RowHeight(effectiveFontScale: Float): Int = (78 * effectiveFontScale).toInt().coerceIn(78, 92)
+    fun s11RowFits(index: Int, effectiveFontScale: Float): Boolean =
+        s11RowTop(index) + s11RowHeight(effectiveFontScale) <= PLATE_BOTTOM
+}
+
+/**
+ * S11 Preferences & S12 Accessibility matching SPEC §5 exact coordinates:
+ * title [96,76,1650,84,T=60], plate [80,202,708,792,r=50],
+ * row0..6 [124,254+104*i,620,78..92,r=26,T=32],
+ * detail [884,242,878,88,T=48], hint [884,350,884,64,T=30],
+ * S11 value_i [886,452+98*i,774,80,r=26,T=32],
+ * S12 sample [884,492,706,106,r=26,T=40].
+ */
+class Preferences(
+    context: Context,
+    private val stage: StageLayout,
+    private val str: (String) -> String,
+    private val strFmt: (String, Array<Any>) -> String
+) {
+    private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
+    private val plate = GlassPlate(context).apply { cornerRadiusVirtual = 50f }
+    private val rows: List<TileView> = List(PreferencesGeometry.S11_ROW_COUNT) {
+        TileView(context).apply { isButton = true; alignStart = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    }
+    private val detail = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 48f }
+    private val hint = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 30f }
+    private val values: List<TileView> = List(4) {
+        TileView(context).apply { isButton = true; alignStart = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    }
+    private val sample = TileView(context).apply {
+        isButton = true
+        cornerRadiusVirtual = 26f
+        textSizeVirtual = 40f
+        tileFocused = true
+    }
+
+    private var attached = false
+
+    fun attach() {
+        if (attached) return
+        attached = true
+        stage.addNode(title, "title", 96, 76, 1650, 84, zOrder = 2f)
+        stage.addNode(plate, "plate", 80, 202, 708, 792, zOrder = 3f)
+        rows.forEachIndexed { i, r ->
+            stage.addNode(r, "row$i", 124, PreferencesGeometry.s11RowTop(i), 620, 78, zOrder = 4f)
+        }
+        stage.addNode(detail, "detail", 884, 242, 878, 88, zOrder = 3f)
+        stage.addNode(hint, "hint", 884, 350, 884, 64, zOrder = 3f)
+        values.forEachIndexed { i, v ->
+            stage.addNode(v, "value$i", 886, 452 + 98 * i, 774, 80, zOrder = 4f)
+        }
+        stage.addNode(sample, "sample", 884, 492, 706, 106, zOrder = 4f)
+    }
+
+    fun setVisible(visible: Boolean) {
+        val v = if (visible) View.VISIBLE else View.GONE
+        title.visibility = v
+        plate.visibility = v
+        rows.forEach { it.visibility = v }
+        detail.visibility = v
+        hint.visibility = v
+        values.forEach { it.visibility = v }
+        sample.visibility = v
+    }
+
+    fun bind(
+        state: UiState,
+        itemsById: Map<ItemId, Item>,
+        appearance: Appearance,
+        scale: Float,
+        heroBitmap: Bitmap?
+    ) {
+        setVisible(true)
+        plate.stageScale = scale
+        plate.reduceTransparency = appearance.reduceTransparency
+        plate.highContrast = appearance.highContrast
+        plate.updateBackdrop(heroBitmap, 80, 202, 708, 792)
+
+        title.stageScale = scale
+        detail.stageScale = scale
+        hint.stageScale = scale
+        hint.color = Theme.TEXT_SECONDARY
+
+        val focusNode = state.top.focus.node
+        val isAccess = state.top.id == RouteId.S12
+
+        if (isAccess) {
+            bindS12(state, appearance, focusNode, scale)
+        } else {
+            bindS11(state, itemsById, appearance, focusNode, scale)
+        }
+    }
+
+    private fun bindS11(
+        state: UiState,
+        itemsById: Map<ItemId, Item>,
+        appearance: Appearance,
+        focusNode: String,
+        scale: Float
+    ) {
+        title.text = str("settings_title")
+        sample.visibility = View.GONE
+
+        val labels = listOf(
+            str("settings_row_lang"),
+            str("settings_row_wallpaper"),
+            str("settings_row_hidden"),
+            str("settings_row_access"),
+            str("settings_row_firetv"),
+            str("settings_row_recovery"),
+            str("settings_row_boot_launch")
+        )
+        // Seven rows must remain inside the fixed plate at 125% text scale: y(row6)=878,
+        // height is capped at 92, bottom=970, while the plate ends at y=994.
+        val rowHeight = PreferencesGeometry.s11RowHeight(appearance.effectiveFontScale)
+        rows.forEachIndexed { i, r ->
+            r.visibility = View.VISIBLE
+            r.title = labels[i]
+            r.badgeText = if (i == 6) str(if (BootLaunchPreference.isEnabled(r.context)) "state_on" else "state_off") else null
+            r.bgColor = Theme.BUTTON
+            r.tileFocused = focusNode == "row$i"
+            r.highContrast = appearance.highContrast
+            r.reduceMotion = appearance.reduceMotion
+            r.stageScale = scale
+            r.textSizeVirtual = 32f * appearance.effectiveFontScale
+            stage.updateNodeRect(r, 124, PreferencesGeometry.s11RowTop(i), 620, rowHeight, zOrder = if (r.tileFocused) 5f else 4f)
+        }
+
+        val activeRow = state.settingsDetailRow.coerceIn(0, 6)
+        detail.text = labels[activeRow]
+        var valueStartIndex = 0
+        val valueEntries: List<Pair<String, Boolean>> = when (activeRow) {
+            0 -> {
+                hint.text = str("settings_lang_hint")
+                listOf(
+                    str("setup_lang_ru") to (state.activeLayout.locale == "ru"),
+                    str("setup_lang_de") to (state.activeLayout.locale == "de")
+                )
+            }
+            1 -> {
+                hint.text = str("settings_wallpaper_hint")
+                val wp = state.activeLayout.currentProfile().wallpaper
+                listOf(
+                    str("shelf_title_mountain") to (wp == Layout.BUILTIN_WALLPAPERS[0]),
+                    str("shelf_title_ocean") to (wp == Layout.BUILTIN_WALLPAPERS[1]),
+                    str("shelf_title_dusk") to (wp == Layout.BUILTIN_WALLPAPERS[2]),
+                    str("shelf_title_midnight") to (wp == Layout.BUILTIN_WALLPAPERS[3])
+                )
+            }
+            2 -> {
+                val hidden = state.activeLayout.currentProfile().hidden
+                hint.text = if (hidden.isEmpty()) str("settings_hidden_empty") else str("settings_hidden_hint")
+                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
+                valueStartIndex = (focusedValIdx - 3).coerceAtLeast(0)
+                hidden.drop(valueStartIndex).take(4).map { id ->
+                    val name = itemsById[id]?.name ?: id.packageNameOrNull ?: id.raw
+                    name to false
+                }
+            }
+            3 -> {
+                hint.text = str("settings_access_hint")
+                emptyList()
+            }
+            4 -> {
+                hint.text = str("settings_firetv_hint")
+                emptyList()
+            }
+            5 -> {
+                hint.text = str("settings_recovery_hint")
+                emptyList()
+            }
+            else -> {
+                hint.text = str("settings_boot_launch_hint")
+                emptyList()
+            }
+        }
+
+        values.forEachIndexed { i, v ->
+            val entry = valueEntries.getOrNull(i)
+            if (entry == null) {
+                v.visibility = View.GONE
+            } else {
+                val globalIdx = valueStartIndex + i
+                v.visibility = View.VISIBLE
+                v.title = entry.first
+                v.badgeText = if (entry.second) "✓" else null
+                v.bgColor = Theme.BUTTON
+                v.tileFocused = focusNode == "value$globalIdx"
+                v.highContrast = appearance.highContrast
+                v.reduceMotion = appearance.reduceMotion
+                v.stageScale = scale
+                v.textSizeVirtual = 32f * appearance.effectiveFontScale
+            }
+        }
+    }
+
+    private fun bindS12(state: UiState, appearance: Appearance, focusNode: String, scale: Float) {
+        title.text = str("access_title")
+        values.forEach { it.visibility = View.GONE }
+        sample.visibility = View.VISIBLE
+
+        val on = str("state_on")
+        val off = str("state_off")
+        val rowsData = listOf(
+            str("access_row_font") to if (appearance.effectiveFontScale >= 1.25f) str("font_large") else str("font_normal"),
+            str("access_row_contrast") to if (appearance.highContrast) on else off,
+            str("access_row_motion") to if (appearance.reduceMotion) on else off,
+            str("access_row_transparency") to if (appearance.reduceTransparency) on else off,
+            str("access_row_overscan") to strFmt("overscan_fmt", arrayOf(appearance.overscan)),
+            str("access_row_reset") to ""
+        )
+        val focusedIdx = FocusGraph.rowIndex(focusNode) ?: 0
+        val rowHeight = (78 * appearance.effectiveFontScale).toInt().coerceAtLeast(78)
+        rows.forEachIndexed { i, r ->
+            if (i >= rowsData.size) {
+                r.visibility = View.GONE
+                return@forEachIndexed
+            }
+            r.visibility = View.VISIBLE
+            r.title = rowsData[i].first
+            r.badgeText = rowsData[i].second.takeIf { it.isNotEmpty() }
+            r.bgColor = Theme.BUTTON
+            r.tileFocused = i == focusedIdx
+            r.highContrast = appearance.highContrast
+            r.reduceMotion = appearance.reduceMotion
+            r.stageScale = scale
+            r.textSizeVirtual = 32f * appearance.effectiveFontScale
+            val step = maxOf(104, rowHeight + 12)
+            stage.updateNodeRect(r, 124, 254 + step * i, 620, rowHeight, zOrder = if (r.tileFocused) 5f else 4f)
+        }
+
+        detail.text = rowsData[focusedIdx.coerceIn(0, 5)].first
+        hint.text = str("access_hint_sample")
+        sample.title = str("access_sample_button")
+        sample.textSizeVirtual = 40f * appearance.effectiveFontScale
+        sample.stageScale = scale
+        sample.tileFocused = true
+        sample.highContrast = appearance.highContrast
+        sample.reduceMotion = appearance.reduceMotion
+        sample.bgColor = Theme.BUTTON
+    }
+}

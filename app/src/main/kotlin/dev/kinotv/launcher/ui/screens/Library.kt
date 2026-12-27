@@ -1,0 +1,289 @@
+package dev.kinotv.launcher.ui.screens
+
+import android.content.Context
+import android.graphics.drawable.Drawable
+import android.view.View
+import dev.kinotv.core.model.Appearance
+import dev.kinotv.core.model.Item
+import dev.kinotv.core.model.ItemId
+import dev.kinotv.core.model.RouteId
+import dev.kinotv.core.model.UiState
+import dev.kinotv.core.state.FocusGraph
+import dev.kinotv.core.state.StageMath
+import dev.kinotv.launcher.storage.AppIconLoader
+import dev.kinotv.launcher.ui.Motion
+import dev.kinotv.launcher.ui.StageLayout
+import dev.kinotv.launcher.ui.Theme
+import dev.kinotv.launcher.ui.widgets.ClockView
+import dev.kinotv.launcher.ui.widgets.DockView
+import dev.kinotv.launcher.ui.widgets.TileView
+import dev.kinotv.launcher.ui.widgets.bindArtwork
+import java.util.concurrent.atomic.AtomicLong
+
+private class LibraryContentKey(
+    val profileId: String,
+    val libItems: List<Item>,
+    val firstRow: Int,
+    val largeText: Boolean,
+    val scale: Float,
+    val isReorder: Boolean,
+    val folderAssignId: String?,
+    val pinAssignSlot: Int?,
+    val tileEditMode: Boolean
+) {
+    fun sameContent(other: LibraryContentKey): Boolean =
+        profileId == other.profileId && libItems == other.libItems &&
+            firstRow == other.firstRow && largeText == other.largeText &&
+            scale == other.scale && isReorder == other.isReorder &&
+            folderAssignId == other.folderAssignId && pinAssignSlot == other.pinAssignSlot &&
+            tileEditMode == other.tileEditMode
+}
+
+/**
+ * S04 shares Home's six pinned tiles as its top row, with the remaining app grid below.
+ * Normal browsing keeps six columns aligned to the dock; 125% text keeps the larger five-column
+ * accessibility layout. Assignment and reorder retain the complete item list.
+ * Uses GPU scaleX/scaleY focus animation (zero per-frame requestLayout), LibraryContentKey memoization,
+ * icon-only tiles, async AppIconLoader, and suppressVisualFocus when behind modals.
+ */
+class Library(
+    context: Context,
+    private val stage: StageLayout,
+    private val str: (String) -> String,
+    private val iconLoader: AppIconLoader,
+    private val resolveDrawable: (Item) -> Pair<Drawable?, Boolean>,
+    private val dock: DockView
+) {
+    private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
+    private val emptyText = ClockView.LabelView(context).apply { fontWeight = 500; textSizeVirtual = 40f; centered = true }
+    private val emptyBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+
+    private val maxPool = 18
+    private val cells: List<TileView> = List(maxPool) { TileView(context) }
+    private val labels: List<ClockView.LabelView> = List(maxPool) { ClockView.LabelView(context).apply { centered = true } }
+    private val bindSeq = AtomicLong(1L)
+    private var contentKey: LibraryContentKey? = null
+    private var lastFocusedSlot = -1
+    private var attached = false
+
+    fun attach() {
+        if (attached) return
+        attached = true
+        stage.addNode(title, "title", 96, 226, 1650, 48, zOrder = 2f)
+        stage.addNode(emptyText, "emptyText", 360, 440, 1200, 72, zOrder = 3f)
+        stage.addNode(emptyBtn, "settings", 760, 540, 400, 88, zOrder = 4f)
+        for (i in 0 until maxPool) {
+            stage.addNode(cells[i], "cell$i", 90, 280, 250, 150, zOrder = 4f)
+            stage.addNode(labels[i], "label$i", 76, 451, 278, 44, zOrder = 3f)
+        }
+    }
+
+    fun setVisible(visible: Boolean) {
+        val v = if (visible) View.VISIBLE else View.GONE
+        title.visibility = v
+        emptyText.visibility = v
+        emptyBtn.visibility = v
+        cells.forEach { it.visibility = v }
+        labels.forEach { it.visibility = v }
+        dock.setVisible(visible)
+        if (!visible) {
+            cancelAnimations()
+            contentKey = null
+            lastFocusedSlot = -1
+        }
+    }
+
+    fun allViews(): List<View> = buildList {
+        add(title)
+        add(emptyText)
+        add(emptyBtn)
+        addAll(dock.allViews())
+        addAll(cells)
+        addAll(labels)
+    }
+
+    fun focusedTile(state: UiState): TileView? {
+        if (state.top.focus.node == "settings") return emptyBtn
+        val cols = state.libraryColumns()
+        val startIdx = state.top.firstRow.coerceAtLeast(0) * cols
+        val focusedIdx = FocusGraph.cellIndex(state.top.focus.node) ?: return null
+        val slot = focusedIdx - startIdx
+        return cells.getOrNull(slot)
+    }
+
+    fun cancelAnimations() {
+        cells.forEach {
+            it.animate().cancel()
+            it.resetPressImmediate()
+        }
+        dock.cancelAnimations()
+        emptyBtn.resetPressImmediate()
+    }
+
+    fun bind(
+        state: UiState,
+        itemsById: Map<ItemId, Item>,
+        libItems: List<Item>,
+        appearance: Appearance,
+        scale: Float,
+        heroBitmap: android.graphics.Bitmap?,
+        snap: Boolean = false,
+        suppressVisualFocus: Boolean = false
+    ) {
+        val isReorder = state.top.id == RouteId.S06a && state.reorderOrigin == RouteId.S04
+        val displayedItems = state.libraryGridItems(libItems)
+        val assignmentMode = state.pinAssignSlot != null || state.folderAssignId != null
+        val showPinnedDock = !assignmentMode && !isReorder
+        val showModeTitle = isReorder || assignmentMode || state.tileEditMode
+        title.visibility = if (showModeTitle) View.VISIBLE else View.GONE
+        title.text = when {
+            isReorder -> str("library_title_reorder")
+            state.folderAssignId != null -> str("library_title_add_to_folder")
+            state.pinAssignSlot != null -> str("library_title_assign")
+            state.tileEditMode -> "${str("library_title")} · ${str("control_manage_tiles")}"
+            else -> str("library_title")
+        }
+        title.stageScale = scale
+
+        if (showPinnedDock) {
+            dock.setVisible(true)
+            dock.bind(
+                state = state,
+                pins = state.activeLayout.currentProfile().pins,
+                itemsById = itemsById,
+                libraryItems = libItems,
+                focusedSlot = -1,
+                appearance = appearance,
+                systemAnimatorScale = state.capabilities.systemAnimatorScale,
+                reorderMode = false,
+                emptyLabel = str("tile_add"),
+                scale = scale,
+                heroBitmap = heroBitmap,
+                snap = snap,
+                suppressVisualFocus = true,
+                showUpChevron = false,
+                libraryMode = true
+            )
+        } else {
+            // Full-catalog assignment and reorder flows keep their original item list without
+            // repeating pinned apps in a second row under the shared dock.
+            dock.setVisible(false)
+        }
+
+        if (displayedItems.isEmpty()) {
+            contentKey = null
+            cells.forEach { it.visibility = View.GONE }
+            labels.forEach { it.visibility = View.GONE }
+            emptyText.visibility = View.VISIBLE
+            emptyText.text = str(if (!assignmentMode && !isReorder) "library_all_pinned" else "library_empty")
+            emptyText.stageScale = scale
+            emptyBtn.visibility = if (assignmentMode || isReorder) View.VISIBLE else View.GONE
+            if (emptyBtn.visibility != View.VISIBLE) return
+            emptyBtn.title = str("tile_settings")
+            emptyBtn.bgColor = Theme.BUTTON
+            emptyBtn.tileFocused = !suppressVisualFocus
+            emptyBtn.stageScale = scale
+            emptyBtn.highContrast = appearance.highContrast
+            emptyBtn.reduceMotion = appearance.reduceMotion
+            return
+        }
+
+        emptyText.visibility = View.GONE
+        emptyBtn.visibility = View.GONE
+
+        val largeText = state.isLargeText()
+        val cols = state.libraryColumns()
+        val visibleSlots = cols * 3
+        val firstRow = state.top.firstRow.coerceAtLeast(0)
+        val startIdx = firstRow * cols
+        val focusedIdx = FocusGraph.cellIndex(state.top.focus.node) ?: 0
+        val effectiveFocusedSlot = if (suppressVisualFocus) -1 else (focusedIdx - startIdx)
+        val oldSlot = lastFocusedSlot
+        val slotChanged = oldSlot != effectiveFocusedSlot
+        lastFocusedSlot = effectiveFocusedSlot
+        val sysScale = state.capabilities.systemAnimatorScale
+
+        val nextKey = LibraryContentKey(
+            profileId = state.activeLayout.currentProfile().id,
+            libItems = displayedItems,
+            firstRow = firstRow,
+            largeText = largeText,
+            scale = scale,
+            isReorder = isReorder,
+            folderAssignId = state.folderAssignId,
+            pinAssignSlot = state.pinAssignSlot,
+            tileEditMode = state.tileEditMode
+        )
+        val rebindContent = contentKey?.sameContent(nextKey) != true
+        contentKey = nextKey
+
+        for (slot in 0 until maxPool) {
+            val itemIdx = startIdx + slot
+            val cell = cells[slot]
+            val label = labels[slot]
+            if (slot >= visibleSlots || itemIdx >= displayedItems.size) {
+                cell.moveFocus(1f, 1f, 0f, true, sysScale)
+                cell.visibility = View.GONE
+                label.visibility = View.GONE
+                continue
+            }
+            val item = displayedItems[itemIdx]
+            val isFocused = slot == effectiveFocusedSlot
+            val baseRect = StageMath.libraryTileRect(itemIdx, firstRow, largeText)
+            val labelRect = StageMath.libraryLabelRect(itemIdx, firstRow, largeText)
+
+            cell.visibility = View.VISIBLE
+            (cell.layoutParams as StageLayout.LayoutParams).nodeId = "cell$itemIdx"
+            cell.stageScale = scale
+            cell.tileFocused = isFocused
+            cell.reorderActive = isReorder && isFocused
+            cell.highContrast = appearance.highContrast
+            cell.reduceMotion = appearance.reduceMotion
+
+            if (rebindContent) {
+                cell.cornerRadiusVirtual = 32f
+                cell.textSizeVirtual = 44f
+                cell.bgColor = Theme.styleColor(item.styleKey)
+                cell.bannerEdgeColor = null
+                cell.subtitle = null
+                cell.isUnavailableTile = !item.available
+                cell.showTitleWithIcon = false
+                cell.contentDescription = item.name
+
+                val reqTag = bindSeq.incrementAndGet()
+                cell.iconBindTag = reqTag
+                cell.title = ""
+                cell.bindArtwork(item, iconLoader, resolveDrawable, baseRect.w, baseRect.h, state, itemsById)
+
+                stage.updateNodeRect(cell, baseRect.x, baseRect.y, baseRect.w, baseRect.h, zOrder = if (isFocused) 5f else 4f)
+                label.visibility = if (isFocused) View.VISIBLE else View.GONE
+                (label.layoutParams as StageLayout.LayoutParams).nodeId = "label$itemIdx"
+                stage.updateNodeRect(label, labelRect.x, labelRect.y, labelRect.w, labelRect.h, zOrder = 3f)
+                label.text = item.name
+                label.textSizeVirtual = if (largeText) 35f else 28f
+                label.stageScale = scale
+            } else {
+                // Only update z-order flag without triggering StageLayout.requestLayout() on focus move
+                val lp = cell.layoutParams as? StageLayout.LayoutParams
+                val targetZ = if (isFocused) 5f else 4f
+                if (lp != null && lp.zOrder != targetZ) {
+                    lp.zOrder = targetZ
+                    stage.invalidateDrawingOrder()
+                    stage.invalidate()
+                }
+            }
+
+            label.visibility = if (isFocused) View.VISIBLE else View.GONE
+
+            label.fontWeight = if (isFocused) 500 else 400
+            label.color = if (isFocused) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY
+
+            val targetScale = if (isFocused && !appearance.reduceMotion && sysScale > 0f) 1.08f else 1.0f
+            val immediate = snap || appearance.reduceMotion || sysScale <= 0f || rebindContent
+            if (immediate || slotChanged) {
+                val direction = if (isFocused && oldSlot >= 0) (slot % cols - oldSlot % cols).toFloat() else 0f
+                cell.moveFocus(1f, targetScale, direction, immediate, sysScale)
+            }
+        }
+    }
+}

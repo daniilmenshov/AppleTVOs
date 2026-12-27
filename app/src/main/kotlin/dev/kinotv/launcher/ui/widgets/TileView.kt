@@ -1,0 +1,732 @@
+package dev.kinotv.launcher.ui.widgets
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.View
+import dev.kinotv.launcher.ui.FocusRing
+import dev.kinotv.launcher.ui.FocusShadowProvider
+import dev.kinotv.launcher.ui.Motion
+import dev.kinotv.launcher.ui.SpringValue
+import dev.kinotv.launcher.ui.SpringFrames
+import android.graphics.Matrix
+import dev.kinotv.launcher.ui.Theme
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Tile / Button view rendering app, local, folder, and Liquid Glass action cards (SPEC §4):
+ * - Rich vertical card gradients + subtle top glass sheen (shaders cached outside onDraw).
+ * - Banner bitmap: fitCenter on edge-colored card background.
+ * - Square app icon bitmap: seamless sampled edge-color card with centered crisp icon (108px / 132px focused).
+ * - Built-in vector icon: crisp tinted glyph (96px on 250x150 when icon-only) with optional label below.
+ * - Optional localized status subtitle for uninstalled/updating apps.
+ * - OK press feedback: scale 0.972 (70ms down / 100ms up via Motion.animateOrSnap).
+ */
+class TileView(context: Context) : View(context), FocusShadowProvider {
+    var title: String = ""
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var subtitle: String? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var bgColor: Int = Theme.GRAY
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
+    var bannerEdgeColor: Int? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
+    var cornerRadiusVirtual: Float = 33f
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var textSizeVirtual: Float = 32f
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var stageScale: Float = 1f
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var tileFocused: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
+    var highContrast: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
+    var reduceMotion: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var reorderActive: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var isEmptySlot: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
+    var isUnavailableTile: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
+    var isButton: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
+    var alignStart: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var showTitleWithIcon: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var badgeText: String? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    internal var artworkColor: Int? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidateCardShader = true
+            invalidate()
+        }
+    internal var folderPreview: FolderPreview? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+    private val symbolShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x18000000 }
+    private val symbolBounds = RectF()
+    private var lightDirection = 0f
+
+    var iconDrawable: Drawable? = null
+        set(value) {
+            artworkColor = null
+            folderPreview = null
+            invalidateCardShader = true
+            if (field !== value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var iconBitmap: Bitmap? = null
+        set(value) {
+            if (field !== value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var isBannerDrawable: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var customTextColor: Int? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var drawStrokeWhenUnfocused: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /**
+     * Monotonic generation tag used by callers to discard stale async icon loads after rebind.
+     */
+    var iconBindTag: Long = 0L
+
+    override val castsFocusShadow: Boolean
+        get() = tileFocused && !isButton && !highContrast && !isEmptySlot
+
+    override val shadowCornerRadiusVirtual: Float
+        get() = cornerRadiusVirtual
+
+    private val focus = SpringValue(1f)
+    private val press = SpringValue(1f)
+    private val tilt = SpringValue(0f)
+    private val lightMatrix = Matrix()
+    private var layoutWidth = 1f
+    private val frames = SpringFrames(finish = {
+        focus.reset(focus.target)
+        press.reset(press.target)
+        tilt.reset(0f)
+        applyMotion()
+    }) { seconds ->
+        val focusing = focus.advance(seconds)
+        val pressing = press.advance(seconds)
+        val tilting = tilt.advance(seconds)
+        applyMotion()
+        focusing || pressing || tilting
+    }
+    private var isPressActive: Boolean = false
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val iconLightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val clipPath = Path()
+    private val rectF = RectF()
+    private val srcRect = Rect()
+    private val dstRectF = RectF()
+    private val focusRing = FocusRing()
+
+    private var invalidateCardShader = true
+    private var lastShaderH = -1
+    private var lastIconLightW = -1
+    private var lastIconLightH = -1
+    private var lastIconLightFocused: Boolean? = null
+    private var lastIconLightContrast: Boolean? = null
+
+    private fun applyMotion() {
+        val visualScale = focus.position / layoutWidth * press.position
+        scaleX = visualScale
+        scaleY = visualScale
+        val direction = tilt.position.coerceIn(-1f, 1f)
+        rotationY = direction * 2.4f
+        lightDirection = direction * 4f
+        invalidate()
+    }
+
+    /** Focus is measured in virtual pixels, separately from the transient OK scale. */
+    internal fun moveFocus(width: Float, target: Float, direction: Float, immediate: Boolean, systemScale: Float) {
+        layoutWidth = width
+        if (immediate || systemScale <= 0f) {
+            frames.stop()
+            focus.reset(target)
+            tilt.reset(0f)
+            press.reset(1f)
+            isPressActive = false
+        } else {
+            focus.retarget(target, if (tileFocused) 32f else 40f, if (tileFocused) .82f else 1f)
+            if (tileFocused && direction != 0f && !highContrast) {
+                tilt.impulse(direction.coerceIn(-1f, 1f) * 48f)
+                tilt.retarget(0f, 24f, .85f)
+            } else if (!tileFocused) {
+                tilt.reset(0f)
+                if (isPressActive) {
+                    isPressActive = false
+                    press.retarget(1f, 38f, .82f)
+                }
+            }
+            frames.start(systemScale)
+        }
+        applyMotion()
+    }
+
+    fun setPressedVisual(pressed: Boolean, reduceMotion: Boolean, systemAnimatorScale: Float) {
+        if (pressed == isPressActive) return
+        isPressActive = pressed
+        if (reduceMotion || systemAnimatorScale <= 0f) {
+            frames.stop()
+            focus.reset(focus.target)
+            tilt.reset(0f)
+            press.reset(1f)
+        } else {
+            press.retarget(if (pressed) Motion.PRESS_SCALE else 1f, if (pressed) 55f else 38f,
+                if (pressed) 1f else .82f)
+            frames.start(systemAnimatorScale)
+        }
+        applyMotion()
+    }
+
+    fun resetPressImmediate() {
+        frames.stop()
+        isPressActive = false
+        press.reset(1f)
+        focus.reset(focus.target)
+        tilt.reset(0f)
+        applyMotion()
+    }
+
+    override fun onDetachedFromWindow() {
+        resetPressImmediate()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        cameraDistance = maxOf(800f, w * 9f)
+        if (h != lastShaderH) {
+            lastShaderH = h
+            invalidateCardShader = true
+            sheenPaint.shader = if (h > 0) {
+                LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    intArrayOf(0x22FFFFFF, 0x08FFFFFF, 0x00FFFFFF),
+                    floatArrayOf(0f, 0.28f, 0.55f),
+                    Shader.TileMode.CLAMP
+                )
+            } else null
+        }
+    }
+
+    private fun hasSeamlessBitmapColor(): Boolean =
+        iconBitmap != null && !isButton && bannerEdgeColor != null
+
+    private fun resolveEffectiveBaseBg(): Int = when {
+        isButton && tileFocused -> Theme.BUTTON_FOCUSED
+        isButton -> if (highContrast) Theme.BUTTON else 0x8C333B4E.toInt()
+        isEmptySlot -> 0x44192233
+        isUnavailableTile -> 0xCC242C3D.toInt()
+        hasSeamlessBitmapColor() -> bannerEdgeColor!!
+        else -> artworkColor ?: bgColor
+    }
+
+    private fun ensureCardShader(h: Float, effectiveBg: Int) {
+        if (!invalidateCardShader && bgPaint.shader != null && h.roundToInt() == lastShaderH) return
+        invalidateCardShader = false
+        lastShaderH = h.roundToInt()
+        if (h <= 0f || isButton || isEmptySlot || hasSeamlessBitmapColor() || Color.alpha(effectiveBg) < 200) {
+            bgPaint.shader = null
+            bgPaint.color = effectiveBg
+        } else {
+            val topCol = shiftBrightness(effectiveBg, if (Theme.isLightColor(effectiveBg)) 1.03f else 1.24f)
+            val botCol = shiftBrightness(effectiveBg, if (Theme.isLightColor(effectiveBg)) 0.90f else 0.78f)
+            bgPaint.shader = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(topCol, effectiveBg, botCol),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+    }
+
+    private fun updateIconLighting(w: Float, h: Float) {
+        if (w <= 0f || h <= 0f) return
+        if (lastIconLightW == w.roundToInt() && lastIconLightH == h.roundToInt() && lastIconLightFocused == tileFocused &&
+            lastIconLightContrast == highContrast
+        ) return
+        lastIconLightW = w.roundToInt()
+        lastIconLightH = h.roundToInt()
+        lastIconLightFocused = tileFocused
+        lastIconLightContrast = highContrast
+        iconLightPaint.shader = if (highContrast) null else {
+            val focusAlpha = if (tileFocused) 0x24 else 0x16
+            RadialGradient(
+                w / 2f,
+                h * 0.34f,
+                (h * 0.94f).coerceAtLeast(1f),
+                intArrayOf((focusAlpha shl 24) or 0xFFFFFF, 0x09FFFFFF, 0x00FFFFFF),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+    }
+
+    private fun isFullBleedDrawable(icon: Drawable?): Boolean =
+        icon != null && icon.intrinsicWidth > icon.intrinsicHeight * 1.25f
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val r = (cornerRadiusVirtual * stageScale).coerceAtMost(min(w, h) / 2f)
+        rectF.set(0f, 0f, w, h)
+
+        val effectiveBg = resolveEffectiveBaseBg()
+        ensureCardShader(h, effectiveBg)
+
+        val bmp = iconBitmap?.takeIf { !it.isRecycled }
+        val icon = iconDrawable
+        val fullBleed = !isButton && bmp == null && isFullBleedDrawable(icon)
+        val preview = folderPreview
+        val isFolderGlass = preview != null && !isUnavailableTile && !isButton && !showTitleWithIcon
+
+        val save = canvas.save()
+        clipPath.reset()
+        clipPath.addRoundRect(rectF, r, r, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+
+        if (!fullBleed || isUnavailableTile || isFolderGlass) {
+            canvas.drawRect(rectF, bgPaint)
+            // Subtle glass sheen on non-empty, non-light, non-seamless-bitmap cards for tvOS depth
+            if (!isEmptySlot && !isButton && !hasSeamlessBitmapColor() && !isFolderGlass && Color.alpha(effectiveBg) >= 200) {
+                canvas.drawRect(rectF, sheenPaint)
+            }
+        }
+
+        val fg = customTextColor ?: Theme.textColorForBackground(effectiveBg)
+
+        if (preview != null && isFolderGlass) {
+            preview.draw(canvas, w, h)
+        } else if (!isButton && bmp != null) {
+            drawBitmapIcon(canvas, bmp, w, h)
+        } else if (!isButton && icon != null) {
+            drawDrawableIcon(canvas, icon, fg, w, h)
+        } else if (title.isNotEmpty()) {
+            drawTextOnly(canvas, fg, w, h)
+        }
+
+        // Dynamic focus specular light sweep (skip on pure white full-bleed cards so whites stay pure #FFFFFF)
+        if (!isEmptySlot && !isButton && !isUnavailableTile && !hasSeamlessBitmapColor() &&
+            (!fullBleed || (tileFocused && !Theme.isLightColor(effectiveBg)))
+        ) {
+            updateIconLighting(w, h)
+            iconLightPaint.shader?.let {
+                lightMatrix.setTranslate(-lightDirection * stageScale * 2f, 0f)
+                it.setLocalMatrix(lightMatrix)
+                canvas.drawRect(rectF, iconLightPaint)
+            }
+        }
+
+        // Optional right-side badge (e.g., checkmark / toggle value)
+        val badge = badgeText
+        if (badge != null && isButton) {
+            textPaint.color = fg
+            textPaint.typeface = Theme.typeface(500)
+            textPaint.textSize = (textSizeVirtual * 0.85f * stageScale).coerceAtLeast(10f)
+            textPaint.textAlign = Paint.Align.RIGHT
+            val padH = 22f * stageScale
+            val ty = Theme.centeredBaseline(0f, h, textPaint)
+            canvas.drawText(badge, w - padH, ty, textPaint)
+        }
+
+        canvas.restoreToCount(save)
+
+        // Borders / focus ring
+        when {
+            reorderActive && tileFocused -> {
+                focusRing.drawInsetRing(
+                    canvas, 0f, 0f, w, h, r, stageScale,
+                    highContrast = true, reduceMotion = true,
+                    color = Theme.GOLD
+                )
+            }
+            tileFocused -> {
+                focusRing.drawInsetRing(
+                    canvas, 0f, 0f, w, h, r, stageScale,
+                    highContrast = highContrast, reduceMotion = reduceMotion
+                )
+            }
+            drawStrokeWhenUnfocused -> {
+                val sw = (if (isFolderGlass) 1.5f else 1f) * stageScale.coerceAtLeast(1f)
+                val half = sw / 2f
+                borderPaint.strokeWidth = sw
+                borderPaint.color = when {
+                    isFolderGlass -> 0x66FFFFFF
+                    isEmptySlot -> 0x48FFFFFF
+                    isButton -> if (highContrast) 0x80FFFFFF.toInt() else 0x36FFFFFF
+                    else -> if (highContrast) 0x66FFFFFF else 0x22FFFFFF
+                }
+                rectF.set(half, half, w - half, h - half)
+                canvas.drawRoundRect(rectF, (r - half).coerceAtLeast(0f), (r - half).coerceAtLeast(0f), borderPaint)
+            }
+        }
+    }
+
+    private fun drawBitmapIcon(canvas: Canvas, bmp: Bitmap, w: Float, h: Float) {
+        if (isBannerDrawable) {
+            val scale = min(w / bmp.width.toFloat(), h / bmp.height.toFloat())
+            val dw = bmp.width * scale
+            val dh = bmp.height * scale
+            val left = (w - dw) / 2f
+            val top = (h - dh) / 2f
+            srcRect.set(0, 0, bmp.width, bmp.height)
+            dstRectF.set(left, top, left + dw, top + dh)
+            canvas.drawBitmap(bmp, srcRect, dstRectF, bitmapPaint)
+        } else {
+            val target = (if (tileFocused) 132f else 108f) * stageScale
+            val side = target.coerceAtMost(min(w, h) * 0.72f)
+            val left = (w - side) / 2f
+            val top = (h - side) / 2f
+            srcRect.set(0, 0, bmp.width, bmp.height)
+            dstRectF.set(left, top, left + side, top + side)
+            canvas.drawBitmap(bmp, srcRect, dstRectF, bitmapPaint)
+        }
+    }
+
+    private fun drawDrawableIcon(canvas: Canvas, icon: Drawable, fg: Int, w: Float, h: Float) {
+        val fullBleed = isFullBleedDrawable(icon)
+        val hasLabel = showTitleWithIcon && title.isNotEmpty()
+        val hasSub = hasLabel && !subtitle.isNullOrBlank()
+
+        if (fullBleed) {
+            icon.clearColorFilter()
+            icon.alpha = if (isUnavailableTile) 128 else 255
+            val iw = icon.intrinsicWidth.coerceAtLeast(1).toFloat()
+            val ih = icon.intrinsicHeight.coerceAtLeast(1).toFloat()
+            val scale = maxOf(w / iw, h / ih)
+            val dw = iw * scale
+            val dh = ih * scale
+            val il = ((w - dw) / 2f).roundToInt()
+            val it = ((h - dh) / 2f).roundToInt()
+            icon.setBounds(il, it, (il + dw).roundToInt(), (it + dh).roundToInt())
+            icon.draw(canvas)
+
+            if (hasLabel) {
+                // Readable bottom scrim pill when large-text captions or unavailable/updating subtitles are requested
+                val scrimTop = if (hasSub) h * 0.42f else h * 0.58f
+                symbolBounds.set(0f, scrimTop, w, h)
+                symbolShadow.color = 0xC80C121D.toInt()
+                canvas.drawRect(symbolBounds, symbolShadow)
+                symbolShadow.color = 0x18000000
+
+                val padH = 14f * stageScale
+                val availW = (w - padH * 2f).coerceAtLeast(1f)
+                textPaint.color = Theme.TEXT_PRIMARY
+                textPaint.typeface = Theme.typeface(600)
+                textPaint.textSize = (textSizeVirtual * (if (hasSub) 0.70f else 0.74f) * stageScale).coerceAtLeast(10f)
+                textPaint.textAlign = Paint.Align.CENTER
+                val titleDisplay = Theme.ellipsizeText(title, textPaint, availW)
+                if (hasSub) {
+                    canvas.drawText(titleDisplay, w / 2f, Theme.centeredBaseline(h * 0.46f, h * 0.25f, textPaint), textPaint)
+                    subPaint.color = 0xE6D4DCEF.toInt()
+                    subPaint.typeface = Theme.typeface(400)
+                    subPaint.textSize = (textSizeVirtual * 0.54f * stageScale).coerceAtLeast(9f)
+                    subPaint.textAlign = Paint.Align.CENTER
+                    val subDisplay = Theme.ellipsizeText(subtitle.orEmpty(), subPaint, availW)
+                    canvas.drawText(subDisplay, w / 2f, Theme.centeredBaseline(h * 0.72f, h * 0.22f, subPaint), subPaint)
+                } else {
+                    canvas.drawText(titleDisplay, w / 2f, Theme.centeredBaseline(h * 0.60f, h * 0.36f, textPaint), textPaint)
+                }
+            }
+            return
+        }
+
+        if (isBannerDrawable) {
+            val iw = icon.intrinsicWidth.coerceAtLeast(1).toFloat()
+            val ih = icon.intrinsicHeight.coerceAtLeast(1).toFloat()
+            val scale = min(w / iw, h / ih)
+            val dw = iw * scale
+            val dh = ih * scale
+            val il = ((w - dw) / 2f).toInt()
+            val it = ((h - dh) / 2f).toInt()
+            icon.setBounds(il, it, (il + dw).toInt(), (it + dh).toInt())
+            icon.draw(canvas)
+            return
+        }
+
+        val useArtwork = artworkColor != null && !isUnavailableTile
+        if (artworkColor == null) icon.setTint(if (isUnavailableTile) 0xB8D4DCEF.toInt() else fg)
+        if (artworkColor != null) icon.alpha = if (isUnavailableTile) 140 else 255
+
+        if (!hasLabel) {
+            // Larger centered emblems keep their optical weight at TV viewing distance.
+            val side = (min(w, h) * if (useArtwork) 0.74f else 0.64f).coerceAtLeast(22f)
+            val il = ((w - side) / 2f).toInt()
+            val it = ((h - side) / 2f).toInt()
+            icon.setBounds(il, it, (il + side).toInt(), (it + side).toInt())
+            if (useArtwork && !highContrast) {
+                val depth = h * .023f
+                val shift = lightDirection * stageScale
+                val save = canvas.save()
+                canvas.translate(shift, 0f)
+                symbolBounds.set(w * .32f, h * .78f, w * .68f, h * .86f)
+                canvas.drawOval(symbolBounds, symbolShadow)
+                canvas.translate(0f, depth)
+                icon.alpha = 48
+                icon.draw(canvas)
+                canvas.translate(0f, -depth)
+                icon.alpha = 255
+                icon.draw(canvas)
+                canvas.restoreToCount(save)
+            } else {
+                icon.draw(canvas)
+            }
+            return
+        }
+
+        if (hasSub) {
+            // Unavailable / Updating card: icon + title + localized status subtitle
+            val iconSide = (h * 0.30f).coerceAtLeast(16f)
+            val il = ((w - iconSide) / 2f).toInt()
+            val it = (h * 0.14f).toInt()
+            icon.setBounds(il, it, (il + iconSide).toInt(), (it + iconSide).toInt())
+            icon.draw(canvas)
+
+            val padH = 14f * stageScale
+            val availW = (w - padH * 2f).coerceAtLeast(1f)
+            textPaint.color = fg
+            textPaint.typeface = Theme.typeface(500)
+            textPaint.textSize = (textSizeVirtual * 0.72f * stageScale).coerceAtLeast(10f)
+            textPaint.textAlign = Paint.Align.CENTER
+            val titleDisplay = TextUtils.ellipsize(title, textPaint, availW, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(titleDisplay, w / 2f, Theme.centeredBaseline(h * 0.48f, h * 0.24f, textPaint), textPaint)
+
+            subPaint.color = 0xCCD4DCEF.toInt()
+            subPaint.typeface = Theme.typeface(400)
+            subPaint.textSize = (textSizeVirtual * 0.56f * stageScale).coerceAtLeast(9f)
+            subPaint.textAlign = Paint.Align.CENTER
+            val subDisplay = TextUtils.ellipsize(subtitle.orEmpty(), subPaint, availW, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(subDisplay, w / 2f, Theme.centeredBaseline(h * 0.72f, h * 0.22f, subPaint), subPaint)
+        } else {
+            // Folder / Empty / Large-text card: crisp centered icon + clean label underneath
+            val iconSide = (h * 0.42f).coerceAtLeast(18f)
+            val il = ((w - iconSide) / 2f).toInt()
+            val it = (h * 0.16f).toInt()
+            icon.setBounds(il, it, (il + iconSide).toInt(), (it + iconSide).toInt())
+            icon.draw(canvas)
+
+            val padH = 16f * stageScale
+            val availW = (w - padH * 2f).coerceAtLeast(1f)
+            textPaint.color = fg
+            textPaint.typeface = Theme.typeface(500)
+            textPaint.textSize = (textSizeVirtual * 0.76f * stageScale).coerceAtLeast(10f)
+            textPaint.textAlign = Paint.Align.CENTER
+            val displayText = TextUtils.ellipsize(title, textPaint, availW, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(displayText, w / 2f, Theme.centeredBaseline(h * 0.62f, h * 0.30f, textPaint), textPaint)
+        }
+    }
+
+    private fun drawTextOnly(canvas: Canvas, fg: Int, w: Float, h: Float) {
+        textPaint.color = fg
+        textPaint.typeface = Theme.typeface(if (isButton && tileFocused) 700 else 500)
+        val baseSize = (textSizeVirtual * stageScale).coerceAtLeast(10f)
+        textPaint.textSize = baseSize
+        val padH = (if (isButton) 26f else 18f) * stageScale
+        val rightReserve = if (!badgeText.isNullOrEmpty() && isButton) 110f * stageScale else 0f
+        val availW = (w - padH * 2f - rightReserve).coerceAtLeast(1f)
+        if (!isButton && textPaint.measureText(title) > availW && h >= 80f * stageScale) {
+            // Readable 2-line fallback tile when no app icon is available
+            textPaint.textSize = (baseSize * 0.82f).coerceAtLeast(14f * stageScale)
+            textPaint.textAlign = Paint.Align.LEFT
+            val layout = StaticLayout.Builder
+                .obtain(title, 0, title.length, textPaint, availW.toInt().coerceAtLeast(1))
+                .setAlignment(if (alignStart) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(0f, 1.08f)
+                .setIncludePad(false)
+                .setMaxLines(2)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+            val dy = ((h - layout.height) / 2f).coerceAtLeast(0f)
+            val save = canvas.save()
+            canvas.translate(padH, dy)
+            layout.draw(canvas)
+            canvas.restoreToCount(save)
+            return
+        }
+        if (isButton && title.isNotEmpty()) {
+            val measured = textPaint.measureText(title)
+            if (measured > availW) {
+                val fitted = (baseSize * (availW / measured)).coerceAtLeast(baseSize * 0.78f)
+                textPaint.textSize = fitted
+            }
+        }
+        val displayText = TextUtils.ellipsize(title, textPaint, availW, TextUtils.TruncateAt.END).toString()
+        textPaint.textAlign = if (alignStart) Paint.Align.LEFT else Paint.Align.CENTER
+        val tx = if (alignStart) padH else w / 2f
+        val ty = Theme.centeredBaseline(0f, h, textPaint)
+        canvas.drawText(displayText, tx, ty, textPaint)
+    }
+
+    private fun shiftBrightness(color: Int, factor: Float): Int {
+        val a = Color.alpha(color)
+        val r = (Color.red(color) * factor).roundToInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor).roundToInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor).roundToInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
+    }
+}

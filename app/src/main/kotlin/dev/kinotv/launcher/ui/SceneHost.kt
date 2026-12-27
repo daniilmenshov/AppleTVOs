@@ -1,0 +1,767 @@
+package dev.kinotv.launcher.ui
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.Drawable
+import android.view.View
+import dev.kinotv.core.model.Item
+import dev.kinotv.core.model.RouteId
+import dev.kinotv.core.model.UiState
+import dev.kinotv.launcher.input.AccessibilityLabels
+import dev.kinotv.launcher.integration.ReceiverStatus
+import dev.kinotv.launcher.storage.AppIconLoader
+import dev.kinotv.launcher.storage.ImageCache
+import dev.kinotv.launcher.ui.screens.Control
+import dev.kinotv.launcher.ui.screens.Folder
+import dev.kinotv.launcher.ui.screens.Home
+import dev.kinotv.launcher.ui.screens.Library
+import dev.kinotv.launcher.ui.screens.Preferences
+import dev.kinotv.launcher.ui.screens.ProfilePicker
+import dev.kinotv.launcher.ui.screens.Recovery
+import dev.kinotv.launcher.ui.screens.Search
+import dev.kinotv.launcher.ui.screens.Setup
+import dev.kinotv.launcher.ui.screens.Shelf
+import dev.kinotv.launcher.ui.screens.TileMenu
+import dev.kinotv.launcher.ui.widgets.ClockView
+import dev.kinotv.launcher.ui.widgets.GlassPlate
+import dev.kinotv.launcher.ui.widgets.HeroView
+import dev.kinotv.launcher.ui.widgets.Sheet
+import dev.kinotv.launcher.ui.widgets.TileView
+
+/**
+ * Single Activity scene host mapping every P0/EXT/LAB RouteId onto StageLayout children.
+ * Layers follow SPEC §4 strictly: z0 hero, z1 scrim, z2 content, z3 glass, z4 tiles,
+ * z5 focus, z6 menus/sidepanels, z7 modal dialogs, z8 transient toast.
+ *
+ * M3.1 improvements:
+ * - Differential screen visibility (only hides screens leaving active/underlying roles).
+ * - Fast clock-only update path without rebinding catalog or tiles.
+ * - Background overlay node ID disambiguation (StageLayout bg: prefix).
+ * - Full SPEC §4.1 Motion.animateOrSnap transitions (dock<->grid, side panels, modals, OK press).
+ * - Re-blurs visible GlassPlates automatically when async HeroView WebP decode completes.
+ */
+class SceneHost(
+    context: Context,
+    val stage: StageLayout,
+    private val str: (String) -> String,
+    private val strFmt: (String, Array<Any>) -> String,
+    resolveDrawable: (Item) -> Pair<Drawable?, Boolean>,
+    imageCache: ImageCache = ImageCache(),
+    iconLoader: AppIconLoader = AppIconLoader(context, imageCache, queryPackageManager = false)
+) {
+    private enum class ScreenSlot {
+        SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, SEARCH, CONTROL, PROFILE_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
+    }
+
+    val heroView = HeroView(context, imageCache)
+    private val setupScreen = Setup(context, stage, str)
+    private val homeScreen = Home(context, stage, str, iconLoader, resolveDrawable)
+    private val shelfScreen = Shelf(context, stage, str)
+    private val libraryScreen = Library(context, stage, str, iconLoader, resolveDrawable, homeScreen.dock)
+    private val tileMenuScreen = TileMenu(context, stage, str, iconLoader, resolveDrawable)
+    private val folderScreen = Folder(context, stage, str, iconLoader, resolveDrawable)
+    private val searchScreen = Search(context, stage, str, strFmt)
+    private val controlScreen = Control(context, stage, heroView.glass, str, strFmt)
+    private val profilePickerScreen = ProfilePicker(context, stage, str)
+    private val preferencesScreen = Preferences(context, stage, str, strFmt)
+    private val recoveryScreen = Recovery(context, stage, str)
+    private val receiverScreen = ReceiverStatus(context, stage, str)
+    private val sheet = Sheet(context, stage)
+
+    // S19 screensaver clock/date overlay
+    private val saverClock = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 116f }
+    private val saverDate = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 36f }
+
+    // z8 transient toast
+    private val toastPill = TileView(context).apply {
+        isButton = false
+        cornerRadiusVirtual = 26f
+        textSizeVirtual = 28f
+        bgColor = 0xE6192233.toInt()
+        drawStrokeWhenUnfocused = true
+    }
+
+    private var activeSlots: Set<ScreenSlot> = emptySet()
+    private var lastRouteId: String? = null
+    private var lastDisableBlur: Boolean? = null
+    private var lastModel: RenderModel? = null
+    private var transitionAnimator: ValueAnimator? = null
+    private val dockMotion = SpringValue(0f)
+    private var movingDock: List<View> = emptyList()
+    private var movingLibrary: List<View> = emptyList()
+    private var dockTravel = 1f
+    private var movingToLibrary = false
+    private val dockFrames = SpringFrames(finish = {
+        dockMotion.reset(0f)
+        positionDock()
+        movingDock = emptyList()
+        movingLibrary = emptyList()
+    }) { seconds ->
+        val active = dockMotion.advance(seconds)
+        positionDock()
+        if (!active) {
+            movingDock = emptyList()
+            movingLibrary = emptyList()
+        }
+        active
+    }
+
+    private fun positionDock() {
+        val fraction = (dockMotion.position / dockTravel).coerceIn(0f, 1f)
+        if (movingDock.isNotEmpty()) heroView.setLibraryMix(if (movingToLibrary) 1f - fraction else fraction)
+        for (view in movingLibrary) {
+            view.translationY = dockMotion.position
+            view.alpha = 1f
+        }
+        for (view in movingDock) {
+            view.translationY = dockMotion.position
+            if (view is GlassPlate) view.invalidate()
+        }
+    }
+    private var animatedViews: List<View> = emptyList()
+    private var pressedTile: TileView? = null
+    private val backgroundFlaggedViews = LinkedHashSet<View>()
+
+    init {
+        stage.addNode(heroView, "wake", 0, 0, 1920, 1080, zOrder = 0f, fullBleed = true)
+        setupScreen.attach()
+        homeScreen.attach()
+        shelfScreen.attach()
+        libraryScreen.attach()
+        tileMenuScreen.attach()
+        folderScreen.attach()
+        searchScreen.attach()
+        controlScreen.attach()
+        profilePickerScreen.attach()
+        preferencesScreen.attach()
+        recoveryScreen.attach()
+        receiverScreen.attach()
+        sheet.attach()
+
+        stage.addNode(saverClock, "clock", 106, 794, 650, 138, zOrder = 3f)
+        stage.addNode(saverDate, "date", 116, 944, 830, 60, zOrder = 3f)
+        stage.addNode(toastPill, "", 460, 48, 1000, 68, zOrder = 8f)
+
+        for (i in 0 until stage.childCount) {
+            (stage.getChildAt(i) as? GlassPlate)?.backdrop = heroView.glass
+        }
+        heroView.onGlassChanged = {
+            for (i in 0 until stage.childCount) {
+                val child = stage.getChildAt(i)
+                if (child.visibility == View.VISIBLE && (child is GlassPlate || child is dev.kinotv.launcher.ui.widgets.ControlGlassTileView)) {
+                    child.invalidate()
+                }
+            }
+        }
+        // Keep glass coordinates in sync with the current layout after asynchronous loads.
+        heroView.onBitmapChanged = { bmp ->
+            refreshVisibleGlassBackdrops(bmp)
+        }
+
+        hideAllInitial()
+    }
+
+    private fun hideAllInitial() {
+        ScreenSlot.entries.forEach { setSlotVisible(it, false) }
+        toastPill.visibility = View.GONE
+    }
+
+    private fun setSlotVisible(slot: ScreenSlot, visible: Boolean) {
+        when (slot) {
+            ScreenSlot.SETUP -> setupScreen.setVisible(visible)
+            ScreenSlot.HOME -> homeScreen.setVisible(visible)
+            ScreenSlot.SHELF -> shelfScreen.setVisible(visible)
+            ScreenSlot.LIBRARY -> libraryScreen.setVisible(visible)
+            ScreenSlot.TILE_MENU -> tileMenuScreen.setVisible(visible)
+            ScreenSlot.FOLDER -> folderScreen.setVisible(visible)
+            ScreenSlot.SEARCH -> searchScreen.setVisible(visible)
+            ScreenSlot.CONTROL -> controlScreen.setVisible(visible)
+            ScreenSlot.PROFILE_PICKER -> profilePickerScreen.setVisible(visible)
+            ScreenSlot.PREFERENCES -> preferencesScreen.setVisible(visible)
+            ScreenSlot.RECOVERY -> recoveryScreen.setVisible(visible)
+            ScreenSlot.RECEIVER -> receiverScreen.setVisible(visible)
+            ScreenSlot.SHEET -> sheet.setVisible(visible)
+            ScreenSlot.SAVER -> {
+                val v = if (visible) View.VISIBLE else View.GONE
+                saverClock.visibility = v
+                saverDate.visibility = v
+            }
+        }
+    }
+
+    private fun screenSlotFor(routeId: String, state: UiState): ScreenSlot? = when (routeId) {
+        RouteId.S01 -> ScreenSlot.SETUP
+        RouteId.S02 -> ScreenSlot.HOME
+        RouteId.S06a -> if (state.reorderOrigin == RouteId.S04) ScreenSlot.LIBRARY else ScreenSlot.HOME
+        RouteId.S03 -> ScreenSlot.SHELF
+        RouteId.S04 -> ScreenSlot.LIBRARY
+        RouteId.S05, RouteId.S05b, RouteId.S05c -> ScreenSlot.TILE_MENU
+        RouteId.S06b -> ScreenSlot.FOLDER
+        RouteId.S08 -> ScreenSlot.SEARCH
+        RouteId.S09 -> ScreenSlot.CONTROL
+        RouteId.S10 -> ScreenSlot.PROFILE_PICKER
+        RouteId.S11, RouteId.S12 -> ScreenSlot.PREFERENCES
+        RouteId.S13, RouteId.S17, RouteId.S25b -> ScreenSlot.SHEET
+        RouteId.S14, RouteId.S15, RouteId.S16 -> ScreenSlot.RECEIVER
+        RouteId.S19 -> ScreenSlot.SAVER
+        RouteId.S25 -> ScreenSlot.RECOVERY
+        else -> null
+    }
+
+    fun updateClockOnly(timeText: String, dateText: String) {
+        homeScreen.updateClockOnly(timeText)
+        shelfScreen.updateClockOnly(timeText)
+        controlScreen.updateClockOnly(timeText)
+        if (saverClock.visibility == View.VISIBLE) {
+            saverClock.text = timeText
+        }
+        if (saverDate.visibility == View.VISIBLE) {
+            saverDate.text = dateText
+        }
+    }
+
+    fun setActivePressState(state: UiState, pressed: Boolean) {
+        val reduceMotion = state.activeLayout.appearance.reduceMotion
+        val sysScale = state.capabilities.systemAnimatorScale
+        if (!pressed) {
+            pressedTile?.setPressedVisual(false, reduceMotion, sysScale)
+            pressedTile = null
+            return
+        }
+        val target = when (state.top.id) {
+            RouteId.S02, RouteId.S06a -> if (state.reorderOrigin == RouteId.S04) {
+                libraryScreen.focusedTile(state)
+            } else {
+                homeScreen.focusedTile(state)
+            }
+            RouteId.S04 -> libraryScreen.focusedTile(state)
+            RouteId.S01 -> setupScreen.focusedButton(state)
+            else -> null
+        }
+        if (pressedTile !== target) {
+            pressedTile?.setPressedVisual(false, reduceMotion, sysScale)
+            pressedTile = target
+        }
+        target?.setPressedVisual(true, reduceMotion, sysScale)
+    }
+
+    fun render(model: RenderModel, routeChanged: Boolean, snapAnimations: Boolean) {
+        val previousModel = lastModel
+        lastModel = model
+        val state = model.state
+        val app = model.effectiveAppearance
+        stage.overscanPercent = app.overscan
+        val scale = stage.currentTransform.scale.toFloat().coerceAtLeast(0.1f)
+        val activeRoute = state.top.id
+        val backdropRoute = if (state.stack.size >= 2 && isOverlayRoute(activeRoute)) {
+            state.stack[state.stack.lastIndex - 1].id
+        } else activeRoute
+        val libraryBackdrop = backdropRoute == RouteId.S04 ||
+            (backdropRoute == RouteId.S06a && state.reorderOrigin == RouteId.S04)
+
+        heroView.setBackdropBlurEnabled(
+            enabled = libraryBackdrop,
+            disableBlur = app.reduceTransparency || app.highContrast || model.disableBlur
+        )
+
+        heroView.setWallpaper(
+            wallpaperId = model.wallpaperId,
+            reduceMotion = app.reduceMotion,
+            systemAnimatorScale = state.capabilities.systemAnimatorScale,
+            forceImmediate = snapAnimations
+        )
+        val heroBmp = heroView.currentBackdropBitmap()
+
+        val disableBlur = model.disableBlur || heroView.isMemoryBlurDisabled
+        if (lastDisableBlur != disableBlur) {
+            lastDisableBlur = disableBlur
+            for (i in 0 until stage.childCount) {
+                val child = stage.getChildAt(i)
+                if (child is GlassPlate) {
+                    child.memoryLowDisableBlur = disableBlur
+                }
+            }
+        }
+
+        val prevRoute = lastRouteId
+        lastRouteId = activeRoute
+
+        val underlyingRoute = if (state.stack.size >= 2 && isOverlayRoute(activeRoute)) {
+            state.stack[state.stack.lastIndex - 1].id
+        } else null
+
+        val desiredSlots = LinkedHashSet<ScreenSlot>(2)
+        if (underlyingRoute != null) {
+            screenSlotFor(underlyingRoute, state)?.let { desiredSlots.add(it) }
+        }
+        screenSlotFor(activeRoute, state)?.let { desiredSlots.add(it) }
+
+        // Differential visibility: only hide screens no longer needed
+        for (slot in activeSlots) {
+            if (slot !in desiredSlots) {
+                setSlotVisible(slot, false)
+            }
+        }
+        activeSlots = desiredSlots
+
+        // Clear only nodes tagged by the previous overlay. The common S02 focus path has no
+        // background flags, so it avoids walking every child in the full scene on each key press.
+        if (backgroundFlaggedViews.isNotEmpty()) {
+            for (child in backgroundFlaggedViews) {
+                (child.layoutParams as? StageLayout.LayoutParams)?.isBackgroundLayer = false
+            }
+            backgroundFlaggedViews.clear()
+        }
+
+        // A personal wallpaper remains clean unless a locally supplied hero title exists.
+        val heroTitleText = model.heroTitleKey?.let(str) ?: model.heroTitleFallback.orEmpty()
+
+        if (underlyingRoute != null) {
+            val underState = state.copy(stack = state.stack.dropLast(1))
+            bindRoute(
+                underlyingRoute, underState, model, heroTitleText, app, scale, heroBmp,
+                snap = true, suppressVisualFocus = true, hideHomeClock = (activeRoute == RouteId.S09)
+            )
+            // Tag all currently visible background screen views so overlay bounds export prefixes them with "bg:"
+            for (i in 0 until stage.childCount) {
+                val child = stage.getChildAt(i)
+                if (child === heroView || child === toastPill) continue
+                if (child.visibility == View.VISIBLE) {
+                    val lp = child.layoutParams as? StageLayout.LayoutParams ?: continue
+                    lp.isBackgroundLayer = true
+                    backgroundFlaggedViews.add(child)
+                }
+            }
+        }
+
+        bindRoute(activeRoute, state, model, heroTitleText, app, scale, heroBmp, snap = snapAnimations, suppressVisualFocus = false)
+
+        // Ensure active route views are NOT marked as background layer
+        clearBackgroundFlagForSlot(screenSlotFor(activeRoute, state))
+
+        // z8 transient toast
+        val toast = state.toast
+        if (toast != null) {
+            toastPill.visibility = View.VISIBLE
+            toastPill.title = if (toast.arg != null) strFmt(toast.key, arrayOf(toast.arg!!)) else str(toast.key)
+            toastPill.stageScale = scale
+            toastPill.highContrast = app.highContrast
+        } else {
+            toastPill.visibility = View.GONE
+        }
+
+        if (routeChanged) {
+            runRouteTransition(prevRoute, activeRoute, state, scale, snapAnimations, previousModel?.state)
+            stage.announceForAccessibility(AccessibilityLabels.activeDescription(state, str))
+        }
+
+        if (routeChanged || (activeRoute != RouteId.S02 && activeRoute != RouteId.S04) || snapAnimations) {
+            stage.requestLayout()
+            stage.invalidate()
+        }
+    }
+
+    private fun bindRoute(
+        routeId: String,
+        state: UiState,
+        model: RenderModel,
+        heroTitleText: String,
+        app: dev.kinotv.core.model.Appearance,
+        scale: Float,
+        heroBmp: Bitmap?,
+        snap: Boolean,
+        suppressVisualFocus: Boolean = false,
+        hideHomeClock: Boolean = false
+    ) {
+        when (routeId) {
+            RouteId.S01 -> setupScreen.bind(state, app, scale, heroBmp)
+            RouteId.S02 -> homeScreen.bind(state, model.itemsById, model.libraryItems, heroTitleText, model.timeText, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus, hideClock = hideHomeClock)
+            RouteId.S06a -> {
+                if (state.reorderOrigin == RouteId.S04) {
+                    libraryScreen.bind(state, model.itemsById, model.libraryItems, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus)
+                } else {
+                    homeScreen.bind(state, model.itemsById, model.libraryItems, heroTitleText, model.timeText, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus)
+                }
+            }
+            RouteId.S03 -> shelfScreen.bind(state, model.timeText, app, scale, heroBmp)
+            RouteId.S04 -> libraryScreen.bind(state, model.itemsById, model.libraryItems, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus)
+            RouteId.S05 -> tileMenuScreen.bind(state, model.itemsById, model.s05Options, app, scale, heroBmp)
+            RouteId.S05b -> tileMenuScreen.bindS05b(state, model.itemsById, app, scale, heroBmp)
+            RouteId.S05c -> tileMenuScreen.bindS05c(state, app, scale, heroBmp)
+            RouteId.S06b -> folderScreen.bind(state, model.itemsById, app, scale, heroBmp)
+            RouteId.S08 -> searchScreen.bind(state, model.searchResults, app, scale)
+            RouteId.S09 -> controlScreen.bind(state, app, scale, model.timeText)
+            RouteId.S10 -> profilePickerScreen.bind(state, app, scale, snap = snap)
+            RouteId.S11, RouteId.S12 -> preferencesScreen.bind(state, model.itemsById, app, scale, heroBmp)
+            RouteId.S13 -> {
+                sheet.bindS13(
+                    titleText = str(state.sheetTitleKey ?: "tile_internet"),
+                    providerText = str(state.sheetProviderKey ?: "sheet_silk_provider"),
+                    openLabel = str("action_open"),
+                    cancelLabel = str("action_cancel"),
+                    focusNode = state.top.focus.node,
+                    appearance = app,
+                    scale = scale,
+                    heroBitmap = heroBmp
+                )
+            }
+            RouteId.S14, RouteId.S15, RouteId.S16 -> receiverScreen.bind(state, app, scale, heroBmp)
+            RouteId.S17 -> {
+                val baseHint = if (state.receiverStatus.errorStage == "media_start") {
+                    str("receiver_safari_mirror_hint")
+                } else {
+                    str(state.receiverStatus.lastErrorCode?.let {
+                        dev.kinotv.core.model.Failure.ReceiverFailed(it).userMessageKey
+                    } ?: "receiver_error_hint")
+                }
+                val stageText = when (val stage = state.receiverStatus.errorStage?.takeIf { it.isNotBlank() }) {
+                    null -> null
+                    "stop" -> str("receiver_state_stopping")
+                    else -> {
+                        val stageKey = "receiver_stage_$stage"
+                        str(stageKey).takeIf { it != stageKey }
+                    }
+                }
+                val fullHint = if (stageText != null) "$stageText · $baseHint" else baseHint
+                sheet.bindS17(
+                    titleText = str("receiver_error_title"),
+                    hintText = fullHint,
+                    retryLabel = str("action_retry"),
+                    closeLabel = str("action_close"),
+                    focusNode = state.top.focus.node,
+                    appearance = app,
+                    scale = scale,
+                    heroBitmap = heroBmp
+                )
+            }
+            RouteId.S19 -> {
+                saverClock.visibility = View.VISIBLE
+                saverClock.text = model.timeText
+                saverClock.stageScale = scale
+                saverDate.visibility = View.VISIBLE
+                saverDate.text = model.dateText
+                saverDate.stageScale = scale
+                saverDate.color = Theme.TEXT_SECONDARY
+            }
+            RouteId.S25 -> recoveryScreen.bind(state, app, scale, heroBmp)
+            RouteId.S25b -> {
+                val req = state.confirmRequest
+                sheet.bindS25b(
+                    titleText = str(req?.titleKey ?: "confirm_switch_screen_title"),
+                    hintText = str(req?.hintKey ?: "confirm_projectivy_hint"),
+                    cancelLabel = str("action_cancel"),
+                    applyLabel = str(req?.applyKey ?: "action_continue"),
+                    focusNode = state.top.focus.node,
+                    appearance = app,
+                    scale = scale,
+                    heroBitmap = heroBmp
+                )
+            }
+        }
+    }
+
+    private fun clearBackgroundFlagForSlot(slot: ScreenSlot?) {
+        val views: List<View> = when (slot) {
+            ScreenSlot.HOME -> homeScreen.allViews()
+            ScreenSlot.LIBRARY -> libraryScreen.allViews()
+            ScreenSlot.TILE_MENU -> tileMenuScreen.modalViews()
+            ScreenSlot.FOLDER -> folderScreen.modalViews()
+            ScreenSlot.CONTROL -> controlScreen.panelViews()
+            ScreenSlot.RECOVERY -> recoveryScreen.modalViews()
+            ScreenSlot.SHEET -> sheet.modalViews()
+            else -> return
+        }
+        views.forEach { v ->
+            (v.layoutParams as? StageLayout.LayoutParams)?.isBackgroundLayer = false
+            backgroundFlaggedViews.remove(v)
+        }
+    }
+
+    private fun refreshVisibleGlassBackdrops(heroBmp: Bitmap?) {
+        val backdrop = heroView.currentBackdropBitmap() ?: heroBmp
+        if (backdrop == null || backdrop.isRecycled) return
+        for (i in 0 until stage.childCount) {
+            val child = stage.getChildAt(i)
+            if (child is GlassPlate && child.visibility == View.VISIBLE) {
+                val lp = child.layoutParams as? StageLayout.LayoutParams ?: continue
+                val vr = lp.virtualRect
+                child.updateBackdrop(backdrop, vr.x, vr.y, vr.w, vr.h)
+            }
+        }
+    }
+
+    /**
+     * Implements SPEC §4.1 route transition animations using Motion.animateOrSnap:
+     * - S02 <-> S04: 220ms, 80px translate + alpha
+     * - S09 side panel: 180ms, +56px -> 0 slide + alpha
+     * - Modal overlays (S05, S06b, S13, S17, S25, S25b): 180ms, scale 0.96 -> 1 + alpha
+     * Snaps synchronously when snapAnimations || reduceMotion || systemAnimatorScale <= 0f.
+     */
+    private fun runRouteTransition(
+        prevRoute: String?,
+        activeRoute: String,
+        state: UiState,
+        scale: Float,
+        snapAnimations: Boolean,
+        previousState: UiState?
+    ) {
+        val reversingDock = movingDock.isNotEmpty() &&
+            ((prevRoute == RouteId.S02 && activeRoute == RouteId.S04 && usesPinnedLibraryDock(state)) ||
+                (prevRoute == RouteId.S04 && activeRoute == RouteId.S02 && previousState != null && usesPinnedLibraryDock(previousState)))
+        resetTransitionViews(keepDock = reversingDock)
+        val reduceMotion = snapAnimations || state.activeLayout.appearance.reduceMotion
+        val sysScale = state.capabilities.systemAnimatorScale
+
+        when {
+            (prevRoute == RouteId.S02 && activeRoute == RouteId.S04) -> {
+                val content = libraryScreen.allViews().filter { it !in homeScreen.dock.allViews() && it.visibility == View.VISIBLE }
+                if (usesPinnedLibraryDock(state)) {
+                    val dock = homeScreen.dock.allViews().filter { it.visibility == View.VISIBLE }
+                    animateDockLibraryTransition(dock, content, 779f * scale, 80f * scale, reduceMotion, sysScale)
+                } else {
+                    animateTranslateYAlpha(content, 80f * scale, Motion.DOCK_GRID_MS, Motion.dockGridInterpolator, reduceMotion, sysScale)
+                }
+            }
+            (prevRoute == RouteId.S04 && activeRoute == RouteId.S02) -> {
+                val content = homeScreen.allViews().filter { it !in homeScreen.dock.allViews() && it.visibility == View.VISIBLE }
+                if (previousState == null || usesPinnedLibraryDock(previousState)) {
+                    val dock = homeScreen.dock.allViews().filter { it.visibility == View.VISIBLE }
+                    animateDockLibraryTransition(dock, content, -779f * scale, -80f * scale, reduceMotion, sysScale)
+                } else {
+                    animateTranslateYAlpha(content, -80f * scale, Motion.DOCK_GRID_MS, Motion.dockGridInterpolator, reduceMotion, sysScale)
+                }
+            }
+            activeRoute == RouteId.S09 -> {
+                val targets = controlScreen.panelViews().filter { it.visibility == View.VISIBLE }
+                animateTranslateXAlpha(targets, 56f * scale, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+            activeRoute == RouteId.S10 -> {
+                val targets = profilePickerScreen.contentViews().filter { it.visibility == View.VISIBLE }
+                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+            activeRoute == RouteId.S05 || activeRoute == RouteId.S05b || activeRoute == RouteId.S05c -> {
+                val targets = tileMenuScreen.modalViews().filter { it.visibility == View.VISIBLE }
+                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+            activeRoute == RouteId.S06b -> {
+                val targets = folderScreen.modalViews().filter { it.visibility == View.VISIBLE }
+                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+            activeRoute == RouteId.S25 -> {
+                val targets = recoveryScreen.modalViews().filter { it.visibility == View.VISIBLE }
+                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+            activeRoute == RouteId.S13 || activeRoute == RouteId.S17 || activeRoute == RouteId.S25b -> {
+                val targets = sheet.modalViews().filter { it.visibility == View.VISIBLE }
+                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+        }
+    }
+
+    private fun usesPinnedLibraryDock(state: UiState): Boolean =
+        (state.top.id == RouteId.S04 || (state.top.id == RouteId.S06a && state.reorderOrigin == RouteId.S04)) &&
+            state.pinAssignSlot == null && state.folderAssignId == null &&
+            !(state.top.id == RouteId.S06a && state.reorderOrigin == RouteId.S04)
+
+    private fun animateTranslateYAlpha(
+        targets: List<View>,
+        startOffsetY: Float,
+        durationMs: Long,
+        interpolator: android.view.animation.Interpolator,
+        reduceMotion: Boolean,
+        sysScale: Float
+    ) {
+        if (targets.isEmpty()) return
+        animatedViews = targets
+        transitionAnimator = Motion.animateOrSnap(
+            from = 0f,
+            to = 1f,
+            baseMs = durationMs,
+            interpolator = interpolator,
+            reduceMotion = reduceMotion,
+            systemAnimatorScale = sysScale,
+            onUpdate = { p ->
+                val ty = startOffsetY * (1f - p)
+                for (v in targets) {
+                    v.translationY = ty
+                    v.alpha = p
+                }
+            },
+            onEnd = {
+                for (v in targets) {
+                    v.translationY = 0f
+                    v.alpha = 1f
+                }
+            }
+        )
+    }
+
+    /** Moves the shared pinned dock between the Home baseline and the top library row. */
+    private fun animateDockLibraryTransition(
+        dockTargets: List<View>,
+        contentTargets: List<View>,
+        dockStartOffsetY: Float,
+        contentStartOffsetY: Float,
+        reduceMotion: Boolean,
+        sysScale: Float
+    ) {
+        if (dockTargets.isEmpty() && contentTargets.isEmpty()) return
+        val offset = if (movingDock.isEmpty()) dockStartOffsetY else dockMotion.position + dockStartOffsetY
+        val speed = dockMotion.velocity
+        movingDock = dockTargets
+        movingToLibrary = dockStartOffsetY > 0f
+        dockTravel = dockStartOffsetY
+        movingLibrary = if (movingToLibrary) contentTargets else emptyList()
+        dockMotion.reset(offset)
+        if (reduceMotion || sysScale <= 0f) {
+            dockFrames.stop()
+            dockMotion.reset(0f)
+        } else {
+            dockMotion.impulse(speed)
+            dockMotion.retarget(0f, 27f, 1f)
+            dockFrames.start(sysScale)
+        }
+        positionDock()
+        if (reduceMotion || sysScale <= 0f) {
+            movingDock = emptyList()
+            movingLibrary = emptyList()
+        }
+        if (movingToLibrary) return
+        animatedViews = contentTargets
+        transitionAnimator = Motion.animateOrSnap(
+            from = 0f,
+            to = 1f,
+            baseMs = Motion.DOCK_GRID_MS,
+            interpolator = Motion.dockGridInterpolator,
+            reduceMotion = reduceMotion,
+            systemAnimatorScale = sysScale,
+            onUpdate = { p ->
+                val remaining = 1f - p
+                for (v in contentTargets) {
+                    v.translationY = contentStartOffsetY * remaining
+                    v.alpha = p
+                }
+            },
+            onEnd = {
+                for (v in contentTargets) {
+                    v.translationY = 0f
+                    v.alpha = 1f
+                }
+            }
+        )
+    }
+
+    private fun animateTranslateXAlpha(
+        targets: List<View>,
+        startOffsetX: Float,
+        durationMs: Long,
+        interpolator: android.view.animation.Interpolator,
+        reduceMotion: Boolean,
+        sysScale: Float
+    ) {
+        if (targets.isEmpty()) return
+        animatedViews = targets
+        transitionAnimator = Motion.animateOrSnap(
+            from = 0f,
+            to = 1f,
+            baseMs = durationMs,
+            interpolator = interpolator,
+            reduceMotion = reduceMotion,
+            systemAnimatorScale = sysScale,
+            onUpdate = { p ->
+                val tx = startOffsetX * (1f - p)
+                for (v in targets) {
+                    v.translationX = tx
+                    if (v is dev.kinotv.launcher.ui.widgets.ControlGlassTileView) v.invalidate()
+                    v.alpha = p
+                }
+            },
+            onEnd = {
+                for (v in targets) {
+                    v.translationX = 0f
+                    v.alpha = 1f
+                }
+            }
+        )
+    }
+
+    private fun animateScaleAlpha(
+        targets: List<View>,
+        startScale: Float,
+        durationMs: Long,
+        interpolator: android.view.animation.Interpolator,
+        reduceMotion: Boolean,
+        sysScale: Float
+    ) {
+        if (targets.isEmpty()) return
+        animatedViews = targets
+        transitionAnimator = Motion.animateOrSnap(
+            from = 0f,
+            to = 1f,
+            baseMs = durationMs,
+            interpolator = interpolator,
+            reduceMotion = reduceMotion,
+            systemAnimatorScale = sysScale,
+            onUpdate = { p ->
+                val s = startScale + (1f - startScale) * p
+                for (v in targets) {
+                    v.scaleX = s
+                    v.scaleY = s
+                    v.alpha = p
+                }
+            },
+            onEnd = {
+                for (v in targets) {
+                    v.scaleX = 1f
+                    v.scaleY = 1f
+                    v.alpha = 1f
+                }
+            }
+        )
+    }
+
+    private fun resetTransitionViews(keepDock: Boolean = false) {
+        if (!keepDock) {
+            dockFrames.stop()
+            dockMotion.reset(0f)
+            positionDock()
+            movingDock = emptyList()
+            movingLibrary = emptyList()
+        }
+        transitionAnimator?.cancel()
+        transitionAnimator = null
+        for (v in animatedViews) {
+            v.translationX = 0f
+            v.translationY = 0f
+            if (v !is TileView) {
+                v.scaleX = 1f
+                v.scaleY = 1f
+            }
+            v.alpha = 1f
+        }
+        animatedViews = emptyList()
+    }
+
+    fun cancelAnimations() {
+        resetTransitionViews()
+        homeScreen.dock.cancelAnimations()
+        libraryScreen.cancelAnimations()
+        pressedTile?.resetPressImmediate()
+        pressedTile = null
+        heroView.cancelPendingWallpaperLoad()
+    }
+
+    private fun isOverlayRoute(id: String): Boolean = id in setOf(
+        RouteId.S05,
+        RouteId.S05b,
+        RouteId.S05c,
+        RouteId.S06b,
+        RouteId.S09,
+        RouteId.S13,
+        RouteId.S15,
+        RouteId.S17,
+        RouteId.S25,
+        RouteId.S25b
+    )
+}
