@@ -51,7 +51,18 @@ data class Layout(
         const val MAX_PROFILES = 6
         const val DEFAULT_LOCALE = "ru"
         const val DEFAULT_PROFILE_ID = "home"
+        const val DEFAULT_PROFILE_TITLE_RU = "Дом"
+        const val DEFAULT_PROFILE_TITLE_DE = "Zuhause"
+        const val PREVIEW_FOLDER_TITLE_RU = "Кино и видео"
+        const val PREVIEW_FOLDER_TITLE_DE = "Kino & Video"
         val ALLOWED_LOCALES = setOf("ru", "de")
+
+        fun defaultProfileTitle(locale: String): String =
+            if (locale == "de") DEFAULT_PROFILE_TITLE_DE else DEFAULT_PROFILE_TITLE_RU
+
+        fun defaultPreviewFolderTitle(locale: String): String =
+            if (locale == "de") PREVIEW_FOLDER_TITLE_DE else PREVIEW_FOLDER_TITLE_RU
+
         val BUILTIN_WALLPAPERS = listOf(
             "builtin:mountain",
             "builtin:ocean",
@@ -70,7 +81,7 @@ data class Layout(
 
         fun safeDefault(locale: String = DEFAULT_LOCALE, onboarded: Boolean = false): Layout {
             val safeLocale = if (locale in ALLOWED_LOCALES) locale else DEFAULT_LOCALE
-            val title = if (safeLocale == "de") "Zuhause" else "Дом"
+            val title = defaultProfileTitle(safeLocale)
             return Layout(
                 schemaVersion = CURRENT_SCHEMA_VERSION,
                 onboarded = onboarded,

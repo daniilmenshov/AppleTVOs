@@ -23,7 +23,15 @@ import kotlin.math.roundToInt
  * - Supports both dark blurred Liquid Glass `+` button (R2) and light frosted glass `+` with dark plus (S10 R3).
  */
 class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
-    var initial: String = "К"
+    var initial: String = ""
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var fallbackInitial: String = "K"
         set(value) {
             if (field != value) {
                 field = value
@@ -327,10 +335,10 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         } else {
             canvas.drawCircle(cx, cy, circleR, bgPaint)
             if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
-            val label = initial.trim().take(2).ifEmpty { "К" }
+            val label = initial.trim().take(2).ifEmpty { fallbackInitial }
             val scaleFactor = if (label.length > 1) 0.36f else 0.44f
-            textPaint.typeface = Theme.typeface(600)
-            textPaint.textSize = (circleR * 2f * scaleFactor).coerceAtLeast(10f)
+            val virtualSize = (circleR * 2f * scaleFactor) / stageScale.coerceAtLeast(0.01f)
+            Theme.configureTextPaint(textPaint, 600, virtualSize, stageScale, minPx = 10f)
             textPaint.color = 0xFFFFFFFF.toInt()
             textPaint.setShadowLayer(2f * stageScale, 0f, 1f * stageScale, 0x44000000)
             val ty = Theme.centeredBaseline(cy - circleR, circleR * 2f, textPaint)

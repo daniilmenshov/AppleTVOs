@@ -123,7 +123,7 @@ class M6AcceptanceProbeTest {
             MediaWorkPool.awaitIdle()
             main.idle()
         }
-        if (state.top.id == RouteId.S04 || (state.top.id == RouteId.S06a && state.reorderOrigin == RouteId.S04)) {
+        if (state.top.id == RouteId.S04 || (state.top.id == RouteId.S06a && (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView))) {
             assertTrue("S04 uses the cached full-screen wallpaper blur or its accessibility fallback", scene.heroView.isBackdropBlurReady)
         }
         stage.measure(spec(width), spec(height))

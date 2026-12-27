@@ -183,23 +183,23 @@ class AuditRegressionTest {
         val fullLibraryBefore = r.libraryItems(home)
         val gridBefore = home.libraryGridItems(fullLibraryBefore)
         val itemAtGrid6 = gridBefore[6].id
-        val fullIndexBefore = fullLibraryBefore.indexOfFirst { it.id == itemAtGrid6 }
 
         // Enter S04 -> down to its second row cell6 -> LongSelect -> Move -> RIGHT.
-        // The visible index is 6, while the full reorder index is shifted by the pinned dock row.
+        // Unified S06a keeps pinned items in the Dock row above, so grid indices stay unpinned.
         val movedRight = flow(home, down, down, Action.LongSelect, Action.Select, right)
         assertEquals(RouteId.S06a, movedRight.top.id)
         assertEquals(RouteId.S04, movedRight.reorderOrigin)
-        assertEquals(fullIndexBefore + 1, movedRight.reorderSlotIndex)
+        assertTrue(movedRight.reorderUnifiedView)
+        assertEquals(7, movedRight.reorderSlotIndex)
         assertEquals(itemAtGrid6, movedRight.reorderItemId)
-        assertEquals(itemAtGrid6, r.libraryItems(movedRight)[fullIndexBefore + 1].id)
-        assertEquals("Dock pins must never be modified by S04 reorder", originalPins, movedRight.activeLayout.currentProfile().pins)
+        assertEquals(itemAtGrid6, movedRight.libraryGridItems(r.libraryItems(movedRight))[7].id)
+        assertEquals("Intra-library move must not mutate dock pins", originalPins, movedRight.activeLayout.currentProfile().pins)
 
-        // Move UP across rows by the item ID, preserving its full-library slot semantics.
+        // Move UP into row 0 (still in Library, does not cross into Dock yet).
         val movedUp = flow(movedRight, up)
-        val upIndex = (fullIndexBefore + 1) - 6
-        assertEquals(upIndex, movedUp.reorderSlotIndex)
-        assertEquals(itemAtGrid6, r.libraryItems(movedUp)[upIndex].id)
+        assertEquals(1, movedUp.reorderSlotIndex)
+        assertEquals("cell1", movedUp.top.focus.node)
+        assertEquals(itemAtGrid6, movedUp.libraryGridItems(r.libraryItems(movedUp))[1].id)
         assertEquals(originalPins, movedUp.activeLayout.currentProfile().pins)
 
         // Cancel with Back restores original order

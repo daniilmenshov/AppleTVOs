@@ -3,7 +3,9 @@ package dev.kinotv.launcher.ui
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.os.Bundle
 import android.view.View
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.RouteId
@@ -12,6 +14,7 @@ import dev.kinotv.launcher.input.AccessibilityLabels
 import dev.kinotv.launcher.integration.ReceiverStatus
 import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.storage.ImageCache
+import dev.kinotv.launcher.system.LaunchTransitionOptions
 import dev.kinotv.launcher.ui.screens.Control
 import dev.kinotv.launcher.ui.screens.Folder
 import dev.kinotv.launcher.ui.screens.Home
@@ -27,6 +30,7 @@ import dev.kinotv.launcher.ui.screens.TileMenu
 import dev.kinotv.launcher.ui.widgets.ClockView
 import dev.kinotv.launcher.ui.widgets.GlassPlate
 import dev.kinotv.launcher.ui.widgets.HeroView
+import dev.kinotv.launcher.ui.widgets.LaunchMorphOverlay
 import dev.kinotv.launcher.ui.widgets.Sheet
 import dev.kinotv.launcher.ui.widgets.TileView
 
@@ -70,9 +74,10 @@ class SceneHost(
     private val recoveryScreen = Recovery(context, stage, str)
     private val receiverScreen = ReceiverStatus(context, stage, str)
     private val sheet = Sheet(context, stage)
+    val launchMorphOverlay = LaunchMorphOverlay(context)
 
     // S19 screensaver clock/date overlay
-    private val saverClock = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 116f }
+    private val saverClock = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 116f; tabularNums = true }
     private val saverDate = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 36f }
 
     // z8 transient toast
@@ -110,6 +115,7 @@ class SceneHost(
         }
         active
     }
+    private val wiggleClock = WiggleClock(::applyWiggleFrame)
 
     private fun positionDock() {
         val fraction = (dockMotion.position / dockTravel).coerceIn(0f, 1f)
@@ -131,6 +137,7 @@ class SceneHost(
     private val backgroundFlaggedViews = LinkedHashSet<View>()
 
     init {
+        Theme.init(context)
         stage.addNode(heroView, "wake", 0, 0, 1920, 1080, zOrder = 0f, fullBleed = true)
         setupScreen.attach()
         homeScreen.attach()
@@ -146,6 +153,7 @@ class SceneHost(
         recoveryScreen.attach()
         receiverScreen.attach()
         sheet.attach()
+        stage.addNode(launchMorphOverlay, "", 0, 0, 1920, 1080, zOrder = 7.6f, fullBleed = true)
 
         stage.addNode(saverClock, "clock", 106, 794, 650, 138, zOrder = 3f)
         stage.addNode(saverDate, "date", 116, 944, 830, 60, zOrder = 3f)
@@ -173,7 +181,11 @@ class SceneHost(
     private fun hideAllInitial() {
         ScreenSlot.entries.forEach { setSlotVisible(it, false) }
         toastPill.visibility = View.GONE
+        launchMorphOverlay.resetImmediate()
     }
+
+    private fun isUnifiedReorder(state: UiState): Boolean =
+        state.top.id == RouteId.S06a && (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView)
 
     private fun setSlotVisible(slot: ScreenSlot, visible: Boolean) {
         when (slot) {
@@ -202,7 +214,7 @@ class SceneHost(
     private fun screenSlotFor(routeId: String, state: UiState): ScreenSlot? = when (routeId) {
         RouteId.S01 -> ScreenSlot.SETUP
         RouteId.S02 -> ScreenSlot.HOME
-        RouteId.S06a -> if (state.reorderOrigin == RouteId.S04) ScreenSlot.LIBRARY else ScreenSlot.HOME
+        RouteId.S06a -> if (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView) ScreenSlot.LIBRARY else ScreenSlot.HOME
         RouteId.S03 -> ScreenSlot.SHELF
         RouteId.S04 -> ScreenSlot.LIBRARY
         RouteId.S05, RouteId.S05b, RouteId.S05c -> ScreenSlot.TILE_MENU
@@ -240,7 +252,7 @@ class SceneHost(
             return
         }
         val target = when (state.top.id) {
-            RouteId.S02, RouteId.S06a -> if (state.reorderOrigin == RouteId.S04) {
+            RouteId.S02, RouteId.S06a -> if (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView) {
                 libraryScreen.focusedTile(state)
             } else {
                 homeScreen.focusedTile(state)
@@ -268,7 +280,7 @@ class SceneHost(
             state.stack[state.stack.lastIndex - 1].id
         } else activeRoute
         val libraryBackdrop = backdropRoute == RouteId.S04 ||
-            (backdropRoute == RouteId.S06a && state.reorderOrigin == RouteId.S04)
+            (backdropRoute == RouteId.S06a && (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView))
 
         heroView.setBackdropBlurEnabled(
             enabled = libraryBackdrop,
@@ -336,7 +348,7 @@ class SceneHost(
             // Tag all currently visible background screen views so overlay bounds export prefixes them with "bg:"
             for (i in 0 until stage.childCount) {
                 val child = stage.getChildAt(i)
-                if (child === heroView || child === toastPill) continue
+                if (child === heroView || child === toastPill || child === launchMorphOverlay) continue
                 if (child.visibility == View.VISIBLE) {
                     val lp = child.layoutParams as? StageLayout.LayoutParams ?: continue
                     lp.isBackgroundLayer = true
@@ -349,6 +361,14 @@ class SceneHost(
 
         // Ensure active route views are NOT marked as background layer
         clearBackgroundFlagForSlot(screenSlotFor(activeRoute, state))
+
+        // Drive a single shared wiggle clock strictly while actively reordering with motion enabled
+        if (activeRoute == RouteId.S06a && !snapAnimations && !app.reduceMotion && state.capabilities.systemAnimatorScale > 0f) {
+            wiggleClock.start(app.reduceMotion, state.capabilities.systemAnimatorScale)
+        } else if (activeRoute != RouteId.S06a || app.reduceMotion || state.capabilities.systemAnimatorScale <= 0f) {
+            wiggleClock.stop()
+            clearWiggleRotations()
+        }
 
         // z8 transient toast
         val toast = state.toast
@@ -388,7 +408,7 @@ class SceneHost(
             RouteId.S01 -> setupScreen.bind(state, app, scale, heroBmp)
             RouteId.S02 -> homeScreen.bind(state, model.itemsById, model.libraryItems, heroTitleText, model.timeText, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus, hideClock = hideHomeClock)
             RouteId.S06a -> {
-                if (state.reorderOrigin == RouteId.S04) {
+                if (isUnifiedReorder(state)) {
                     libraryScreen.bind(state, model.itemsById, model.libraryItems, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus)
                 } else {
                     homeScreen.bind(state, model.itemsById, model.libraryItems, heroTitleText, model.timeText, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus)
@@ -576,9 +596,8 @@ class SceneHost(
     }
 
     private fun usesPinnedLibraryDock(state: UiState): Boolean =
-        (state.top.id == RouteId.S04 || (state.top.id == RouteId.S06a && state.reorderOrigin == RouteId.S04)) &&
-            state.pinAssignSlot == null && state.folderAssignId == null &&
-            !(state.top.id == RouteId.S06a && state.reorderOrigin == RouteId.S04)
+        (state.top.id == RouteId.S04 || isUnifiedReorder(state)) &&
+            state.pinAssignSlot == null && state.folderAssignId == null
 
     private fun animateTranslateYAlpha(
         targets: List<View>,
@@ -635,7 +654,7 @@ class SceneHost(
             dockMotion.reset(0f)
         } else {
             dockMotion.impulse(speed)
-            dockMotion.retarget(0f, 27f, 1f)
+            dockMotion.retarget(0f, 22f, 0.96f)
             dockFrames.start(sysScale)
         }
         positionDock()
@@ -763,7 +782,77 @@ class SceneHost(
         animatedViews = emptyList()
     }
 
+    private fun focusedLaunchTile(state: UiState): TileView? = when (state.top.id) {
+        RouteId.S02 -> homeScreen.focusedTile(state)
+        RouteId.S04 -> libraryScreen.focusedTile(state)
+        RouteId.S07 -> recentsScreen.focusedTile(state)
+        RouteId.S06b -> folderScreen.focusedTile(state)
+        else -> null
+    }
+
+    fun runLaunchTransition(state: UiState, onDispatch: (Bundle?) -> Unit) {
+        val tile = focusedLaunchTile(state)
+        if (tile == null || tile.visibility != View.VISIBLE || tile.width <= 0 || tile.height <= 0) {
+            onDispatch(null)
+            return
+        }
+        val options = LaunchTransitionOptions.fromView(tile)
+        val reduceMotion = state.activeLayout.appearance.reduceMotion
+        val sysScale = state.capabilities.systemAnimatorScale
+        val scale = stage.currentTransform.scale.toFloat().coerceAtLeast(0.1f)
+        val cx = (tile.left + tile.right) / 2f + tile.translationX
+        val cy = (tile.top + tile.bottom) / 2f + tile.translationY
+        val hw = tile.width * tile.scaleX / 2f
+        val hh = tile.height * tile.scaleY / 2f
+        val sourceRect = RectF(cx - hw, cy - hh, cx + hw, cy + hh)
+        launchMorphOverlay.start(
+            source = sourceRect,
+            startRadiusPx = tile.cornerRadiusVirtual * scale,
+            color = tile.resolveMorphFillColor(),
+            reduceMotion = reduceMotion,
+            systemAnimatorScale = sysScale,
+            onDispatch = { onDispatch(options) }
+        )
+    }
+
+    fun resetLaunchMorph() {
+        launchMorphOverlay.resetImmediate()
+    }
+
+    private fun applyWiggleFrame(elapsedMs: Long) {
+        val dockTiles = homeScreen.dock.tiles
+        for (i in dockTiles.indices) {
+            val tile = dockTiles[i]
+            if (tile.visibility == View.VISIBLE) {
+                val baseAngle = WiggleClock.angleForSlot(elapsedMs, i)
+                tile.applyWiggleRotation(if (tile.reorderActive) baseAngle * 0.55f else baseAngle)
+            }
+        }
+        val libCells = libraryScreen.allCells()
+        for (i in libCells.indices) {
+            val cell = libCells[i]
+            if (cell.visibility == View.VISIBLE) {
+                val baseAngle = WiggleClock.angleForSlot(elapsedMs, i + dockTiles.size)
+                cell.applyWiggleRotation(if (cell.reorderActive) baseAngle * 0.55f else baseAngle)
+            }
+        }
+        stage.invalidate()
+    }
+
+    /** Deterministic wiggle angle application for visual screenshot checks. */
+    fun previewWiggleFrame(elapsedMs: Long) {
+        applyWiggleFrame(elapsedMs)
+    }
+
+    private fun clearWiggleRotations() {
+        homeScreen.dock.tiles.forEach { it.applyWiggleRotation(0f) }
+        libraryScreen.allCells().forEach { it.applyWiggleRotation(0f) }
+    }
+
     fun cancelAnimations() {
+        wiggleClock.stop()
+        clearWiggleRotations()
+        launchMorphOverlay.resetImmediate()
         resetTransitionViews()
         homeScreen.dock.cancelAnimations()
         libraryScreen.cancelAnimations()

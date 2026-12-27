@@ -130,6 +130,7 @@ data class UiState(
     val reorderSlotIndex: Int? = null,
     val reorderOrigin: String? = null,
     val reorderItemId: ItemId? = null,
+    val reorderUnifiedView: Boolean = false,
     val pinAssignSlot: Int? = null,
     val folderAssignId: String? = null,
     val shelfIndex: Int = 0,
@@ -200,11 +201,9 @@ data class UiState(
 
     /** Items rendered and navigated below the pinned dock in the unified library scene. */
     fun libraryGridItems(allItems: List<Item>): List<Item> {
-        // Assignment and app-reorder flows operate on the full catalog. Normal browsing uses
-        // the pinned dock as its first row, so those IDs do not also appear in the grid.
-        if (pinAssignSlot != null || folderAssignId != null ||
-            (top.id == RouteId.S06a && reorderOrigin == RouteId.S04)
-        ) return allItems
+        // Assignment flows operate on the full catalog. Normal browsing and unified S06a reorder
+        // keep pinned items in the Dock row above, so they never appear twice in the grid.
+        if (pinAssignSlot != null || folderAssignId != null) return allItems
         val pinned = activeLayout.currentProfile().pins.filterNotNull().toHashSet()
         return allItems.filterNot { it.id in pinned }
     }

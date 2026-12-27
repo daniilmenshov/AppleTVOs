@@ -293,7 +293,8 @@ class StageLayout(context: Context) : ViewGroup(context) {
                         radius = rad,
                         scale = scale,
                         alphaMultiplier = child.alpha * child.focusShadowAlphaMultiplier.coerceIn(0f, 1f),
-                        circular = child.shadowCircular
+                        circular = child.shadowCircular,
+                        elevationScale = child.shadowElevationScale
                     )
                 } else {
                     focusRing.drawAmbientShadow(

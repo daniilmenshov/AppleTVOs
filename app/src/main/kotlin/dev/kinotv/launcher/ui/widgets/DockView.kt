@@ -177,6 +177,7 @@ class DockView(
     private var libraryMode = false
     private var attached = false
     private var lastFocusedSlot = -1
+    private var lastReorderMode = false
     private val bindSeq = AtomicLong(1L)
 
     fun attach() {
@@ -298,7 +299,9 @@ class DockView(
         val effectiveFocusedSlot = if (suppressVisualFocus) -1 else focusedSlot
         val oldSlot = lastFocusedSlot
         val slotChanged = oldSlot != effectiveFocusedSlot
+        val reorderModeChanged = lastReorderMode != reorderMode
         lastFocusedSlot = effectiveFocusedSlot
+        lastReorderMode = reorderMode
 
         for (i in 0 until Profile.PIN_COUNT) {
             val itemId = pins.getOrNull(i)
@@ -362,14 +365,19 @@ class DockView(
             val target = if (isFocused && !appearance.reduceMotion) 1f else 0f
             val previous = focusProgress[i]
             val immediate = snap || appearance.reduceMotion || systemAnimatorScale <= 0f || !geometryInitialized
-            if (immediate || previous != target || positionModeChanged) {
+            if (immediate || previous != target || positionModeChanged || reorderModeChanged) {
                 if (!geometryInitialized || previous != target || positionModeChanged) {
                     applySlotGeometry(i, target, libraryMode)
                 }
                 focusProgress[i] = target
                 val direction = if (isFocused && oldSlot >= 0) (i - oldSlot).toFloat() else 0f
                 val width = slotLayoutW[i]
-                tile.moveFocus(width, width, direction, immediate || !slotChanged || positionModeChanged || !tile.isHardwareAccelerated, systemAnimatorScale)
+                val visualTarget = if (reorderMode && isFocused && !appearance.reduceMotion && systemAnimatorScale > 0f) {
+                    width * 1.05f
+                } else {
+                    width
+                }
+                tile.moveFocus(width, visualTarget, direction, immediate || !slotChanged || positionModeChanged || !tile.isHardwareAccelerated, systemAnimatorScale)
             }
         }
         geometryInitialized = true

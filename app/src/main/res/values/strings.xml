@@ -324,4 +324,9 @@
     <string name="recents_hint">←→ — выбор  ·  OK — открыть  ·  ☰ — убрать  ·  Назад — закрыть</string>
     <string name="settings_home_status_default">Home: назначен KinoTV</string>
     <string name="settings_home_status_switch">Home: через SwitchHome (алиас выкл.)</string>
+
+    <!-- M6.10 Unified i18n & Reorder -->
+    <string name="default_avatar_initial">К</string>
+    <string name="debug_folder_movies">Кино и видео</string>
+    <string name="reorder_hint_unified">Стрелки — перемещение (↑↓ Док ↔ Библиотека)  ·  OK — сохранить  ·  Назад — отменить</string>
 </resources>

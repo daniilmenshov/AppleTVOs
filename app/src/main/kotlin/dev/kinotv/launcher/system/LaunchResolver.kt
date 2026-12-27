@@ -1,15 +1,29 @@
 package dev.kinotv.launcher.system
 
+import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import dev.kinotv.core.model.Failure
 import dev.kinotv.core.model.ItemId
 import dev.kinotv.core.ports.AppOpener
 import dev.kinotv.launcher.integration.AppLinks
+
+object LaunchTransitionOptions {
+    fun fromView(view: View?): Bundle? {
+        if (view == null || view.width <= 0 || view.height <= 0) return null
+        return try {
+            ActivityOptions.makeScaleUpAnimation(view, 0, 0, view.width, view.height).toBundle()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}
 
 class LaunchFailureException(val failure: Failure, cause: Throwable? = null) :
     RuntimeException(failure.userMessageKey, cause)
@@ -55,13 +69,15 @@ object LaunchPolicy {
  */
 class LaunchResolver(private val context: Context) : AppOpener {
 
-    override fun open(id: ItemId): Result<Unit> {
+    override fun open(id: ItemId): Result<Unit> = open(id, options = null)
+
+    fun open(id: ItemId, options: Bundle?): Result<Unit> {
         val pkg = id.packageNameOrNull
             ?: return Result.failure(LaunchFailureException(Failure.MissingApp(id.raw)))
-        return openPackage(pkg)
+        return openPackage(pkg, options)
     }
 
-    fun openPackage(packageName: String): Result<Unit> {
+    fun openPackage(packageName: String, options: Bundle? = null): Result<Unit> {
         if (packageName == context.packageName) {
             return Result.failure(LaunchFailureException(Failure.Denied(packageName)))
         }
@@ -98,7 +114,7 @@ class LaunchResolver(private val context: Context) : AppOpener {
         } ?: return Result.failure(LaunchFailureException(Failure.NotExported(packageName)))
 
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        return startSafely(intent, packageName)
+        return startSafely(intent, packageName, options)
     }
 
     fun openAppInfo(packageName: String): Result<Unit> {
@@ -125,7 +141,10 @@ class LaunchResolver(private val context: Context) : AppOpener {
         return startSafely(intent, AppLinks.SILK_PACKAGE)
     }
 
-    fun openYouTubeMusic(strategy: YtMusicStrategy = YtMusicStrategy.AUTO): Result<Unit> {
+    fun openYouTubeMusic(
+        strategy: YtMusicStrategy = YtMusicStrategy.AUTO,
+        options: Bundle? = null
+    ): Result<Unit> {
         val pm = context.packageManager
         val tryAppDeepLink = {
             if (AppLinks.isAllowedYtMusicUrl(AppLinks.YT_MUSIC_APP_URL)) {
@@ -138,7 +157,7 @@ class LaunchResolver(private val context: Context) : AppOpener {
                 } catch (_: Exception) {
                     false
                 }
-                if (canResolve) startSafely(intent, AppLinks.YOUTUBE_TV_PACKAGE) else null
+                if (canResolve) startSafely(intent, AppLinks.YOUTUBE_TV_PACKAGE, options) else null
             } else null
         }
         val trySilkWeb = {
@@ -152,18 +171,18 @@ class LaunchResolver(private val context: Context) : AppOpener {
                 } catch (_: Exception) {
                     false
                 }
-                if (canResolve) startSafely(intent, AppLinks.SILK_PACKAGE) else null
+                if (canResolve) startSafely(intent, AppLinks.SILK_PACKAGE, options) else null
             } else null
         }
         val steps: List<() -> Result<Unit>?> = when (strategy) {
             YtMusicStrategy.AUTO -> listOf(
                 tryAppDeepLink,
                 trySilkWeb,
-                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE) }
+                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE, options) }
             )
             YtMusicStrategy.YOUTUBE -> listOf(
                 tryAppDeepLink,
-                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE) }
+                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE, options) }
             )
             YtMusicStrategy.SILK_WEB -> listOf(
                 trySilkWeb
@@ -198,9 +217,13 @@ class LaunchResolver(private val context: Context) : AppOpener {
         return Intent(Intent.ACTION_MAIN).setClassName(packageName, exported.activityInfo.name)
     }
 
-    private fun startSafely(intent: Intent, pkg: String): Result<Unit> {
+    private fun startSafely(intent: Intent, pkg: String, options: Bundle? = null): Result<Unit> {
         return try {
-            context.startActivity(intent)
+            if (options != null) {
+                context.startActivity(intent, options)
+            } else {
+                context.startActivity(intent)
+            }
             Result.success(Unit)
         } catch (e: ActivityNotFoundException) {
             PrivacyLog.w("LaunchResolver", "Activity not found for $pkg")

@@ -148,12 +148,11 @@ class Sheet(context: Context, private val stage: StageLayout) {
 
     private fun measureVirtualHeight(text: String, textSizeVirtual: Float, weight: Int, maxLines: Int, widthVirtual: Int): Int {
         if (text.isEmpty()) return 0
-        measurePaint.typeface = Theme.typeface(weight)
-        measurePaint.textSize = textSizeVirtual
+        Theme.configureTextPaint(measurePaint, weight, textSizeVirtual, stageScale = 1f)
         val layout = StaticLayout.Builder
             .obtain(text, 0, text.length, measurePaint, widthVirtual.coerceAtLeast(1))
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setLineSpacing(0f, 1.12f)
+            .setLineSpacing(0f, Theme.LINE_HEIGHT_MULTIPLIER)
             .setIncludePad(false)
             .setMaxLines(maxLines)
             .build()

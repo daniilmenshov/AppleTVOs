@@ -251,6 +251,9 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
     override val shadowCornerRadiusVirtual: Float
         get() = cornerRadiusVirtual
 
+    override val shadowElevationScale: Float
+        get() = if (reorderActive && tileFocused) 1.35f else 1f
+
     private val focus = SpringValue(1f)
     private val press = SpringValue(1f)
     private val tilt = SpringValue(0f)
@@ -313,7 +316,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             press.reset(1f)
             isPressActive = false
         } else {
-            focus.retarget(target, if (tileFocused) 32f else 40f, if (tileFocused) .82f else 1f)
+            focus.retarget(target, if (tileFocused) 26f else 32f, if (tileFocused) 0.88f else 1f)
             if (tileFocused && direction != 0f && !highContrast) {
                 tilt.impulse(direction.coerceIn(-1f, 1f) * 48f)
                 tilt.retarget(0f, 24f, .85f)
@@ -328,6 +331,14 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         }
         applyMotion()
     }
+
+    fun applyWiggleRotation(degrees: Float) {
+        if (rotation != degrees) {
+            rotation = degrees
+        }
+    }
+
+    fun resolveMorphFillColor(): Int = resolveEffectiveBaseBg()
 
     fun setPressedVisual(pressed: Boolean, reduceMotion: Boolean, systemAnimatorScale: Float) {
         if (pressed == isPressActive) return
@@ -490,8 +501,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         val badge = badgeText
         if (badge != null && isButton) {
             textPaint.color = fg
-            textPaint.typeface = Theme.typeface(500)
-            textPaint.textSize = (textSizeVirtual * 0.85f * stageScale).coerceAtLeast(10f)
+            Theme.configureTextPaint(textPaint, 500, textSizeVirtual * 0.85f, stageScale, minPx = 10f)
             textPaint.textAlign = Paint.Align.RIGHT
             val padH = 22f * stageScale
             val ty = Theme.centeredBaseline(0f, h, textPaint)
@@ -581,15 +591,13 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
                 val padH = 14f * stageScale
                 val availW = (w - padH * 2f).coerceAtLeast(1f)
                 textPaint.color = Theme.TEXT_PRIMARY
-                textPaint.typeface = Theme.typeface(600)
-                textPaint.textSize = (textSizeVirtual * (if (hasSub) 0.70f else 0.74f) * stageScale).coerceAtLeast(10f)
+                Theme.configureTextPaint(textPaint, 600, textSizeVirtual * (if (hasSub) 0.70f else 0.74f), stageScale, minPx = 10f)
                 textPaint.textAlign = Paint.Align.CENTER
                 val titleDisplay = Theme.ellipsizeText(title, textPaint, availW)
                 if (hasSub) {
                     canvas.drawText(titleDisplay, w / 2f, Theme.centeredBaseline(h * 0.46f, h * 0.25f, textPaint), textPaint)
                     subPaint.color = 0xE6D4DCEF.toInt()
-                    subPaint.typeface = Theme.typeface(400)
-                    subPaint.textSize = (textSizeVirtual * 0.54f * stageScale).coerceAtLeast(9f)
+                    Theme.configureTextPaint(subPaint, 400, textSizeVirtual * 0.54f, stageScale, minPx = 9f)
                     subPaint.textAlign = Paint.Align.CENTER
                     val subDisplay = Theme.ellipsizeText(subtitle.orEmpty(), subPaint, availW)
                     canvas.drawText(subDisplay, w / 2f, Theme.centeredBaseline(h * 0.72f, h * 0.22f, subPaint), subPaint)
@@ -654,15 +662,13 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             val padH = 14f * stageScale
             val availW = (w - padH * 2f).coerceAtLeast(1f)
             textPaint.color = fg
-            textPaint.typeface = Theme.typeface(500)
-            textPaint.textSize = (textSizeVirtual * 0.72f * stageScale).coerceAtLeast(10f)
+            Theme.configureTextPaint(textPaint, 500, textSizeVirtual * 0.72f, stageScale, minPx = 10f)
             textPaint.textAlign = Paint.Align.CENTER
             val titleDisplay = TextUtils.ellipsize(title, textPaint, availW, TextUtils.TruncateAt.END).toString()
             canvas.drawText(titleDisplay, w / 2f, Theme.centeredBaseline(h * 0.48f, h * 0.24f, textPaint), textPaint)
 
             subPaint.color = 0xCCD4DCEF.toInt()
-            subPaint.typeface = Theme.typeface(400)
-            subPaint.textSize = (textSizeVirtual * 0.56f * stageScale).coerceAtLeast(9f)
+            Theme.configureTextPaint(subPaint, 400, textSizeVirtual * 0.56f, stageScale, minPx = 9f)
             subPaint.textAlign = Paint.Align.CENTER
             val subDisplay = TextUtils.ellipsize(subtitle.orEmpty(), subPaint, availW, TextUtils.TruncateAt.END).toString()
             canvas.drawText(subDisplay, w / 2f, Theme.centeredBaseline(h * 0.72f, h * 0.22f, subPaint), subPaint)
@@ -677,8 +683,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             val padH = 16f * stageScale
             val availW = (w - padH * 2f).coerceAtLeast(1f)
             textPaint.color = fg
-            textPaint.typeface = Theme.typeface(500)
-            textPaint.textSize = (textSizeVirtual * 0.76f * stageScale).coerceAtLeast(10f)
+            Theme.configureTextPaint(textPaint, 500, textSizeVirtual * 0.76f, stageScale, minPx = 10f)
             textPaint.textAlign = Paint.Align.CENTER
             val displayText = TextUtils.ellipsize(title, textPaint, availW, TextUtils.TruncateAt.END).toString()
             canvas.drawText(displayText, w / 2f, Theme.centeredBaseline(h * 0.62f, h * 0.30f, textPaint), textPaint)
@@ -687,9 +692,9 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
 
     private fun drawTextOnly(canvas: Canvas, fg: Int, w: Float, h: Float) {
         textPaint.color = fg
-        textPaint.typeface = Theme.typeface(if (isButton && tileFocused) 700 else 500)
-        val baseSize = (textSizeVirtual * stageScale).coerceAtLeast(10f)
-        textPaint.textSize = baseSize
+        val weight = if (isButton && tileFocused) 700 else 500
+        Theme.configureTextPaint(textPaint, weight, textSizeVirtual, stageScale, minPx = 10f)
+        val baseSize = textPaint.textSize
         val padH = (if (isButton) 26f else 18f) * stageScale
         val rightReserve = if (!badgeText.isNullOrEmpty() && isButton) 110f * stageScale else 0f
         val availW = (w - padH * 2f - rightReserve).coerceAtLeast(1f)
@@ -700,7 +705,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             val layout = StaticLayout.Builder
                 .obtain(title, 0, title.length, textPaint, availW.toInt().coerceAtLeast(1))
                 .setAlignment(if (alignStart) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(0f, 1.08f)
+                .setLineSpacing(0f, Theme.LINE_HEIGHT_MULTIPLIER)
                 .setIncludePad(false)
                 .setMaxLines(2)
                 .setEllipsize(TextUtils.TruncateAt.END)

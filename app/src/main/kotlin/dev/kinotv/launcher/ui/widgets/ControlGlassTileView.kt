@@ -209,17 +209,16 @@ internal class ControlGlassTileView(
             d.draw(canvas)
         }
         titlePaint.color = fg
-        titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
+        val titleSizeV = 25f * fontScale.coerceAtMost(1.16f)
+        Theme.configureTextPaint(titlePaint, if (controlFocused) 600 else 500, titleSizeV, stageScale, minPx = 10f)
         titlePaint.textAlign = Paint.Align.CENTER
-        titlePaint.textSize = (25f * fontScale.coerceAtMost(1.16f) * stageScale).coerceAtLeast(10f)
         val availW = (w - 30f * stageScale).coerceAtLeast(1f)
         val drawn = Theme.ellipsizeText(title, titlePaint, availW)
         if (sub != null) {
             canvas.drawText(drawn, w / 2f, Theme.centeredBaseline(h * 0.60f, h * 0.16f, titlePaint), titlePaint)
             subPaint.color = if (controlFocused) 0xB8101728.toInt() else 0xC4E4ECF7.toInt()
-            subPaint.typeface = Theme.typeface(400)
+            Theme.configureTextPaint(subPaint, 400, 18.5f * fontScale.coerceAtMost(1.12f), stageScale, minPx = 9f)
             subPaint.textAlign = Paint.Align.CENTER
-            subPaint.textSize = (18.5f * fontScale.coerceAtMost(1.12f) * stageScale).coerceAtLeast(9f)
             val drawnS = Theme.ellipsizeText(sub, subPaint, availW)
             canvas.drawText(drawnS, w / 2f, Theme.centeredBaseline(h * 0.76f, h * 0.14f, subPaint), subPaint)
         } else {
@@ -246,17 +245,15 @@ internal class ControlGlassTileView(
         val textX = padStart + (if (iconBadgeBackdrop) badgeD else iconSide.toFloat()) + 12f * stageScale
         val availW = (w - textX - 14f * stageScale).coerceAtLeast(1f)
         titlePaint.color = fg
-        titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
+        Theme.configureTextPaint(titlePaint, if (controlFocused) 600 else 500, 22f * fontScale.coerceAtMost(1.14f), stageScale, minPx = 10f)
         titlePaint.textAlign = Paint.Align.LEFT
-        titlePaint.textSize = (22f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
         val sub = subtitle?.takeIf { it.isNotBlank() }
         if (sub != null) {
             val drawnT = Theme.ellipsizeText(title, titlePaint, availW)
             canvas.drawText(drawnT, textX, Theme.centeredBaseline(h * 0.17f, h * 0.34f, titlePaint), titlePaint)
             subPaint.color = subFg
-            subPaint.typeface = Theme.typeface(400)
+            Theme.configureTextPaint(subPaint, 400, 19f * fontScale.coerceAtMost(1.14f), stageScale, minPx = 9f)
             subPaint.textAlign = Paint.Align.LEFT
-            subPaint.textSize = (19f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(9f)
             val drawnS = Theme.ellipsizeText(sub, subPaint, availW)
             canvas.drawText(drawnS, textX, Theme.centeredBaseline(h * 0.49f, h * 0.32f, subPaint), subPaint)
         } else {
@@ -277,9 +274,8 @@ internal class ControlGlassTileView(
         val textX = padStart + iconSide + 12f * stageScale
         val availW = (w - textX - 14f * stageScale).coerceAtLeast(1f)
         titlePaint.color = fg
-        titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
+        Theme.configureTextPaint(titlePaint, if (controlFocused) 600 else 500, 22f * fontScale.coerceAtMost(1.14f), stageScale, minPx = 10f)
         titlePaint.textAlign = Paint.Align.LEFT
-        titlePaint.textSize = (22f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
         drawWrappedLabel(canvas, title, textX, availW, h)
     }
 

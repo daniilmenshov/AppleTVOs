@@ -20,7 +20,7 @@ data class Profile(
     val appOrder: List<ItemId> = emptyList()
 ) {
     val avatarInitial: String
-        get() = title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "К"
+        get() = title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "K"
 
     companion object {
         const val DEFAULT_WALLPAPER = "builtin:mountain"

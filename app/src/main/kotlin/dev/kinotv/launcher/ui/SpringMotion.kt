@@ -92,3 +92,58 @@ internal class SpringFrames(
         lastTime = 0L
     }
 }
+
+/**
+ * Single shared animator driving subtle per-slot tvOS reorder wiggle (±1.4°, staggered phase).
+ * Allocates zero per-tile ValueAnimators and stops cleanly when reduceMotion or scale <= 0.
+ */
+internal class WiggleClock(
+    private val onTick: (elapsedMs: Long) -> Unit
+) {
+    private var animator: ValueAnimator? = null
+    private var running = false
+
+    val isRunning: Boolean get() = running
+
+    fun start(reduceMotion: Boolean, systemAnimatorScale: Float) {
+        if (reduceMotion || systemAnimatorScale <= 0f) {
+            stop()
+            return
+        }
+        if (running) return
+        running = true
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = CYCLE_MS
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { a ->
+                onTick(a.currentPlayTime)
+            }
+        }
+        animator = anim
+        anim.start()
+    }
+
+    fun stop() {
+        running = false
+        animator?.cancel()
+        animator = null
+    }
+
+    companion object {
+        const val CYCLE_MS = 2700L // 10 full 270ms wiggle cycles
+
+        fun angleForSlot(
+            elapsedMs: Long,
+            slotIndex: Int,
+            periodMs: Long = Motion.WIGGLE_PERIOD_MS,
+            phaseStepMs: Long = Motion.WIGGLE_PHASE_STEP_MS,
+            amplitudeDeg: Float = Motion.WIGGLE_AMPLITUDE_DEG
+        ): Float {
+            if (periodMs <= 0L) return 0f
+            val shifted = elapsedMs + slotIndex * phaseStepMs
+            val radians = (2.0 * Math.PI * (shifted.toDouble() / periodMs.toDouble()))
+            return (sin(radians) * amplitudeDeg.toDouble()).toFloat()
+        }
+    }
+}

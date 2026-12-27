@@ -20,7 +20,10 @@ import kotlin.math.ceil
  */
 class ClockView(context: Context, private val stage: StageLayout) {
     val plate = GlassPlate(context).apply { cornerRadiusVirtual = 36f }
-    val timeText = LabelView(context).apply { textShadow = false }
+    val timeText = LabelView(context).apply {
+        textShadow = false
+        tabularNums = true
+    }
     val avatar = AvatarCircleView(context).apply {
         showActiveBadge = false
         drawSubtleBorder = true
@@ -47,8 +50,7 @@ class ClockView(context: Context, private val stage: StageLayout) {
     }
 
     fun updateTimeWidth(timeString: String) {
-        measurePaint.typeface = Theme.typeface(500)
-        measurePaint.textSize = 32f
+        Theme.configureTextPaint(measurePaint, weight = 500, textSizeVirtual = 32f, stageScale = 1f, tabularNums = true)
         val measured = ceil(measurePaint.measureText(timeString)).toInt()
         val textW = measured.coerceAtLeast(150)
         val plateW = (textW + 91).coerceAtLeast(241)
@@ -156,14 +158,27 @@ class ClockView(context: Context, private val stage: StageLayout) {
         var textShadow: Boolean = true
         var multiline: Boolean = false
         var maxLines: Int = 1
+        var tabularNums: Boolean = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
 
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
         override fun onDraw(canvas: Canvas) {
             if (text.isEmpty() || width <= 0 || height <= 0) return
             paint.color = color
-            paint.typeface = Theme.typeface(fontWeight)
-            paint.textSize = (textSizeVirtual * stageScale).coerceAtLeast(8f)
+            Theme.configureTextPaint(
+                paint = paint,
+                weight = fontWeight,
+                textSizeVirtual = textSizeVirtual,
+                stageScale = stageScale,
+                tabularNums = tabularNums,
+                minPx = 8f
+            )
             val r = android.graphics.Color.red(color)
             val g = android.graphics.Color.green(color)
             val b = android.graphics.Color.blue(color)
@@ -190,7 +205,7 @@ class ClockView(context: Context, private val stage: StageLayout) {
                 val layout = StaticLayout.Builder
                     .obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
                     .setAlignment(align)
-                    .setLineSpacing(0f, 1.12f)
+                    .setLineSpacing(0f, Theme.LINE_HEIGHT_MULTIPLIER)
                     .setIncludePad(false)
                     .setMaxLines(maxLines)
                     .setEllipsize(if (ellipsize) android.text.TextUtils.TruncateAt.END else null)

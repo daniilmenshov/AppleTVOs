@@ -51,6 +51,7 @@ class HomeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Theme.init(this)
 
         // Immediately paint window background before PackageManager or disk calls (SPEC §2.1)
         stage = StageLayout(this).apply {
@@ -116,7 +117,11 @@ class HomeActivity : Activity() {
             dispatch = { action -> localStore.dispatch(action) },
             mainHandler = mainHandler,
             getYtMusicStrategy = { dev.kinotv.launcher.system.YtMusicPreference.get(this) },
-            cycleYtMusicStrategy = { dev.kinotv.launcher.system.YtMusicPreference.cycle(this) }
+            cycleYtMusicStrategy = { dev.kinotv.launcher.system.YtMusicPreference.cycle(this) },
+            launchTransitionRunner = { onDispatch ->
+                sceneHost.runLaunchTransition(store.state, onDispatch)
+            },
+            onLaunchFailedVisualReset = { sceneHost.resetLaunchMorph() }
         )
         localStore = Store(
             initialState = initialState,
@@ -177,6 +182,7 @@ class HomeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        sceneHost.resetLaunchMorph()
         (application as KinoApp).imageCache.onReturnToForeground()
         stage.requestFocus()
         val net = appGraph.settingsGateway.readNetworkStatus()

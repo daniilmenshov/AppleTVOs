@@ -94,7 +94,7 @@ class Home(
         suppressVisualFocus: Boolean = false,
         hideClock: Boolean = false
     ) {
-        val isReorder = state.top.id == RouteId.S06a && state.reorderOrigin != RouteId.S04
+        val isReorder = state.top.id == RouteId.S06a && state.reorderOrigin != RouteId.S04 && !state.reorderUnifiedView
         val profile = state.activeLayout.currentProfile()
         val profileIndex = state.activeLayout.profiles.indexOfFirst { it.id == profile.id }.coerceAtLeast(0)
         val focusedSlot = FocusGraph.dockIndex(state.top.focus.node) ?: 0
@@ -125,7 +125,8 @@ class Home(
             reorderTitle.text = str("reorder_title")
             reorderTitle.stageScale = scale
             reorderHint.visibility = View.VISIBLE
-            reorderHint.text = str("reorder_hint")
+            reorderHint.text = str("reorder_hint_unified")
+            reorderHint.textSizeVirtual = 30f
             reorderHint.stageScale = scale
             reorderHint.color = Theme.TEXT_PRIMARY
         } else {
@@ -133,6 +134,7 @@ class Home(
             if (state.tileEditMode && !suppressVisualFocus) {
                 reorderHint.visibility = View.VISIBLE
                 reorderHint.text = str("tile_edit_mode_hint")
+                reorderHint.textSizeVirtual = 36f
                 reorderHint.stageScale = scale
                 reorderHint.color = Theme.TEXT_PRIMARY
             } else {

@@ -324,4 +324,9 @@
     <string name="recents_hint">←→ — wählen  ·  OK — öffnen  ·  ☰ — entfernen  ·  Zurück — schließen</string>
     <string name="settings_home_status_default">Home: KinoTV aktiv</string>
     <string name="settings_home_status_switch">Home: über SwitchHome (Alias aus)</string>
+
+    <!-- M6.10 Unified i18n & Reorder -->
+    <string name="default_avatar_initial">K</string>
+    <string name="debug_folder_movies">Kino &amp; Video</string>
+    <string name="reorder_hint_unified">Pfeile — verschieben (↑↓ Dock ↔ Bibliothek)  ·  OK — speichern  ·  Zurück — abbrechen</string>
 </resources>

@@ -6,20 +6,26 @@ import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 
 object Motion {
-    const val FOCUS_MS = 140L
-    const val BLUR_MS = 110L
+    const val FOCUS_MS = 185L
+    const val BLUR_MS = 140L
     const val PRESS_DOWN_MS = 70L
     const val PRESS_UP_MS = 100L
-    const val PRESS_SCALE = 0.97f
+    const val PRESS_SCALE = 0.965f
     const val HERO_SETTLE_MS = 300L
-    const val HERO_FADE_MS = 200L
-    const val DOCK_GRID_MS = 240L
-    const val PANEL_IN_MS = 190L
-    const val PANEL_OUT_MS = 140L
+    const val HERO_FADE_MS = 220L
+    const val DOCK_GRID_MS = 330L
+    const val PANEL_IN_MS = 215L
+    const val PANEL_OUT_MS = 160L
+    const val LAUNCH_EXPAND_MS = 260L
+    const val LAUNCH_DISPATCH_FRACTION = 0.42f
+    const val WIGGLE_PERIOD_MS = 270L
+    const val WIGGLE_PHASE_STEP_MS = 47L
+    const val WIGGLE_AMPLITUDE_DEG = 1.4f
 
     val focusInterpolator: Interpolator = PathInterpolator(0.20f, 0.80f, 0.20f, 1.0f)
     val blurInterpolator: Interpolator = PathInterpolator(0.40f, 0.0f, 0.60f, 1.0f)
     val dockGridInterpolator: Interpolator = PathInterpolator(0.22f, 0.80f, 0.24f, 1.0f)
+    val launchExpandInterpolator: Interpolator = PathInterpolator(0.22f, 0.92f, 0.24f, 1.0f)
     val linearInterpolator: Interpolator = LinearInterpolator()
 
     fun effectiveDuration(

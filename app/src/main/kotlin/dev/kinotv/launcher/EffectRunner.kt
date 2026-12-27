@@ -51,7 +51,9 @@ class EffectRunner(
         Thread(r, "kino-catalog").apply { isDaemon = true }
     },
     private val getYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
-    private val cycleYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO }
+    private val cycleYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
+    private val launchTransitionRunner: (onDispatch: (android.os.Bundle?) -> Unit) -> Unit = { it(null) },
+    private val onLaunchFailedVisualReset: () -> Unit = {}
 ) {
     private val generation = AtomicLong(0L)
     private val receiverIntentSeq = AtomicLong(0L)
@@ -231,38 +233,51 @@ class EffectRunner(
     }
 
     private fun runLaunch(effect: Effect.Launch) {
-        val res = appOpener.open(effect.itemId)
-        if (res.isSuccess) {
-            dispatch(Action.LaunchStarted(effect.requestId))
-        } else {
-            cancelLaunchTimeout(effect.requestId)
-            val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
-                ?: Failure.MissingApp(effect.itemId.packageNameOrNull)
-            dispatch(Action.LaunchFailed(effect.requestId, failure))
+        launchTransitionRunner { options ->
+            val res = if (options != null && appOpener is LaunchResolver) {
+                appOpener.open(effect.itemId, options)
+            } else {
+                appOpener.open(effect.itemId)
+            }
+            if (res.isSuccess) {
+                dispatch(Action.LaunchStarted(effect.requestId))
+            } else {
+                onLaunchFailedVisualReset()
+                cancelLaunchTimeout(effect.requestId)
+                val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
+                    ?: Failure.MissingApp(effect.itemId.packageNameOrNull)
+                dispatch(Action.LaunchFailed(effect.requestId, failure))
+            }
         }
     }
 
     private fun runLaunchPackage(effect: Effect.LaunchPackage) {
-        val res = launchResolver.openPackage(effect.packageName)
-        if (res.isSuccess) {
-            dispatch(Action.LaunchStarted(effect.requestId))
-        } else {
-            cancelLaunchTimeout(effect.requestId)
-            val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
-                ?: Failure.MissingApp(effect.packageName)
-            dispatch(Action.LaunchFailed(effect.requestId, failure))
+        launchTransitionRunner { options ->
+            val res = launchResolver.openPackage(effect.packageName, options)
+            if (res.isSuccess) {
+                dispatch(Action.LaunchStarted(effect.requestId))
+            } else {
+                onLaunchFailedVisualReset()
+                cancelLaunchTimeout(effect.requestId)
+                val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
+                    ?: Failure.MissingApp(effect.packageName)
+                dispatch(Action.LaunchFailed(effect.requestId, failure))
+            }
         }
     }
 
     private fun runOpenYouTubeMusic(effect: Effect.OpenYouTubeMusic) {
-        val res = launchResolver.openYouTubeMusic(getYtMusicStrategy())
-        if (res.isSuccess) {
-            dispatch(Action.LaunchStarted(effect.requestId))
-        } else {
-            cancelLaunchTimeout(effect.requestId)
-            val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
-                ?: Failure.MissingApp(dev.kinotv.launcher.integration.AppLinks.YOUTUBE_TV_PACKAGE)
-            dispatch(Action.LaunchFailed(effect.requestId, failure))
+        launchTransitionRunner { options ->
+            val res = launchResolver.openYouTubeMusic(getYtMusicStrategy(), options)
+            if (res.isSuccess) {
+                dispatch(Action.LaunchStarted(effect.requestId))
+            } else {
+                onLaunchFailedVisualReset()
+                cancelLaunchTimeout(effect.requestId)
+                val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
+                    ?: Failure.MissingApp(dev.kinotv.launcher.integration.AppLinks.YOUTUBE_TV_PACKAGE)
+                dispatch(Action.LaunchFailed(effect.requestId, failure))
+            }
         }
     }
 

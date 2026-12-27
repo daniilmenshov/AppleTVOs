@@ -103,6 +103,7 @@ class Library(
     }
 
     fun focusedTile(state: UiState): TileView? {
+        FocusGraph.dockIndex(state.top.focus.node)?.let { return dock.focusedTile(it) }
         if (state.top.focus.node == "settings") return emptyBtn
         val cols = state.libraryColumns()
         val startIdx = state.top.firstRow.coerceAtLeast(0) * cols
@@ -110,6 +111,8 @@ class Library(
         val slot = focusedIdx - startIdx
         return cells.getOrNull(slot)
     }
+
+    fun allCells(): List<TileView> = cells
 
     fun cancelAnimations() {
         cells.forEach {
@@ -130,42 +133,54 @@ class Library(
         snap: Boolean = false,
         suppressVisualFocus: Boolean = false
     ) {
-        val isReorder = state.top.id == RouteId.S06a && state.reorderOrigin == RouteId.S04
+        val isReorder = state.top.id == RouteId.S06a && (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView)
         val displayedItems = state.libraryGridItems(libItems)
         val assignmentMode = state.pinAssignSlot != null || state.folderAssignId != null
-        val showPinnedDock = !assignmentMode && !isReorder
+        val showPinnedDock = !assignmentMode
         val showModeTitle = isReorder || assignmentMode || state.tileEditMode
         title.visibility = if (showModeTitle) View.VISIBLE else View.GONE
-        title.text = when {
-            isReorder -> str("library_title_reorder")
-            state.folderAssignId != null -> str("library_title_add_to_folder")
-            state.pinAssignSlot != null -> str("library_title_assign")
-            state.tileEditMode -> "${str("library_title")} · ${str("control_manage_tiles")}"
-            else -> str("library_title")
+        if (isReorder) {
+            stage.updateNodeRect(title, 96, 224, 1650, 38, zOrder = 2f)
+            title.text = str("reorder_hint_unified")
+            title.textSizeVirtual = 24f
+            title.fontWeight = 500
+            title.color = Theme.TEXT_PRIMARY
+        } else {
+            stage.updateNodeRect(title, 96, 226, 1650, 48, zOrder = 2f)
+            title.text = when {
+                state.folderAssignId != null -> str("library_title_add_to_folder")
+                state.pinAssignSlot != null -> str("library_title_assign")
+                state.tileEditMode -> "${str("library_title")} · ${str("control_manage_tiles")}"
+                else -> str("library_title")
+            }
+            title.textSizeVirtual = 60f
+            title.fontWeight = 700
+            title.color = Theme.TEXT_PRIMARY
         }
         title.stageScale = scale
 
         if (showPinnedDock) {
+            val dockFocusSlot = if (isReorder) FocusGraph.dockIndex(state.top.focus.node) ?: -1 else -1
             dock.setVisible(true, showPeeks = false)
             dock.bind(
                 state = state,
                 pins = state.activeLayout.currentProfile().pins,
                 itemsById = itemsById,
                 libraryItems = libItems,
-                focusedSlot = -1,
+                focusedSlot = dockFocusSlot,
                 appearance = appearance,
                 systemAnimatorScale = state.capabilities.systemAnimatorScale,
-                reorderMode = false,
+                reorderMode = isReorder,
                 emptyLabel = str("tile_add"),
                 scale = scale,
                 heroBitmap = heroBitmap,
                 snap = snap,
-                suppressVisualFocus = true,
+                suppressVisualFocus = suppressVisualFocus || dockFocusSlot < 0,
                 showUpChevron = false,
                 libraryMode = true
             )
         } else {
-            // Full-catalog assignment and reorder flows keep their original item list without
+            // Full-catalog assignment flows keep their original item list without
             // repeating pinned apps in a second row under the shared dock.
             dock.setVisible(false)
         }
@@ -175,9 +190,9 @@ class Library(
             cells.forEach { it.visibility = View.GONE }
             labels.forEach { it.visibility = View.GONE }
             emptyText.visibility = View.VISIBLE
-            emptyText.text = str(if (!assignmentMode && !isReorder) "library_all_pinned" else "library_empty")
+            emptyText.text = str(if (!assignmentMode) "library_all_pinned" else "library_empty")
             emptyText.stageScale = scale
-            emptyBtn.visibility = if (assignmentMode || isReorder) View.VISIBLE else View.GONE
+            emptyBtn.visibility = if (assignmentMode) View.VISIBLE else View.GONE
             if (emptyBtn.visibility != View.VISIBLE) return
             emptyBtn.title = str("tile_settings")
             emptyBtn.bgColor = Theme.BUTTON
@@ -196,8 +211,8 @@ class Library(
         val visibleSlots = cols * 3
         val firstRow = state.top.firstRow.coerceAtLeast(0)
         val startIdx = firstRow * cols
-        val focusedIdx = FocusGraph.cellIndex(state.top.focus.node) ?: 0
-        val effectiveFocusedSlot = if (suppressVisualFocus) -1 else (focusedIdx - startIdx)
+        val focusedIdx = FocusGraph.cellIndex(state.top.focus.node)
+        val effectiveFocusedSlot = if (suppressVisualFocus || focusedIdx == null) -1 else (focusedIdx - startIdx)
         val oldSlot = lastFocusedSlot
         val slotChanged = oldSlot != effectiveFocusedSlot
         lastFocusedSlot = effectiveFocusedSlot
@@ -278,7 +293,11 @@ class Library(
             label.fontWeight = if (isFocused) 500 else 400
             label.color = if (isFocused) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY
 
-            val targetScale = if (isFocused && !appearance.reduceMotion && sysScale > 0f) 1.08f else 1.0f
+            val targetScale = when {
+                !isFocused || appearance.reduceMotion || sysScale <= 0f -> 1.0f
+                isReorder -> 1.12f
+                else -> 1.08f
+            }
             val immediate = snap || appearance.reduceMotion || sysScale <= 0f || rebindContent
             if (immediate || slotChanged) {
                 val direction = if (isFocused && oldSlot >= 0) (slot % cols - oldSlot % cols).toFloat() else 0f

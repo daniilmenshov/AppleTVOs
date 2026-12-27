@@ -60,16 +60,17 @@ class ReducerTest {
         val assignment = entered.copy(pinAssignSlot = 5)
         assertEquals(allItems.map { it.id }, assignment.libraryGridItems(allItems).map { it.id })
 
-        // The visible S04 slot is index 0 while the same item is index 6 in the full reorder list.
+        // Unified S06a keeps pinned items in the Dock above, so the first unpinned item stays index 0.
         val menu = reducer.reduce(entered, Action.LongSelect).next
         assertEquals(RouteId.S05, menu.top.id)
-        assertTrue(menu.top.argument.orEmpty().endsWith("|6"))
+        assertTrue(menu.top.argument.orEmpty().endsWith("|0"))
         val reorder = reducer.reduce(menu, Action.Select).next
         assertEquals(RouteId.S06a, reorder.top.id)
-        assertEquals(6, reorder.reorderSlotIndex)
+        assertTrue(reorder.reorderUnifiedView)
+        assertEquals(0, reorder.reorderSlotIndex)
         assertEquals(firstUnpinned.id, reorder.reorderItemId)
         val reordered = reducer.reduce(reorder, Action.Move(Direction.RIGHT)).next
-        assertEquals(7, reordered.reorderSlotIndex)
+        assertEquals(1, reordered.reorderSlotIndex)
         assertEquals(firstUnpinned.id, reordered.reorderItemId)
         val commit = reducer.reduce(reordered, Action.Select)
         val persist = commit.effects.filterIsInstance<Effect.Persist>().single()

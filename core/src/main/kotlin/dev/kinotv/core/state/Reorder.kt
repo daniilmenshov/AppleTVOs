@@ -29,6 +29,12 @@ object Reorder {
         return swapPins(layout, slotIndex, target)
     }
 
+    data class CrossZoneTransfer(
+        val layout: Layout,
+        val targetIndex: Int,
+        val movedToDock: Boolean
+    )
+
     /**
      * Reorders items in S04 All Apps grid by ItemId using profile.appOrder without touching dock pins (A3).
      */
@@ -50,6 +56,66 @@ object Reorder {
         mutable.add(targetIdx, elem)
         val updated = layout.updateCurrentProfile { it.copy(appOrder = mutable) }
         return updated to targetIdx
+    }
+
+    /**
+     * Promotes a Library item into the Dock at [targetSlot], displacing any previous occupant
+     * to the front of profile.appOrder with no duplicates.
+     */
+    fun moveLibraryToPin(
+        layout: Layout,
+        unpinnedOrder: List<ItemId>,
+        itemId: ItemId,
+        targetSlot: Int
+    ): CrossZoneTransfer {
+        val profile = layout.currentProfile()
+        val slot = targetSlot.coerceIn(0, Profile.PIN_COUNT - 1)
+        val displaced = profile.pins.getOrNull(slot)?.takeIf { it != itemId }
+        val newPins = profile.pins.toMutableList()
+        for (i in newPins.indices) {
+            if (newPins[i] == itemId) newPins[i] = null
+        }
+        newPins[slot] = itemId
+        val remainingUnpinned = unpinnedOrder.filterNot { it == itemId || it == displaced }
+        val newOrder = buildList {
+            if (displaced != null) add(displaced)
+            addAll(remainingUnpinned)
+        }.distinct()
+        val updated = layout.updateCurrentProfile { it.copy(pins = newPins, appOrder = newOrder) }
+        return if (LayoutValidator.validate(updated) is LayoutValidationResult.Valid) {
+            CrossZoneTransfer(updated, slot, movedToDock = true)
+        } else {
+            CrossZoneTransfer(layout, slot, movedToDock = true)
+        }
+    }
+
+    /**
+     * Demotes a non-empty Dock pin from [slotIndex] into Library row-0 at the matching column
+     * (clamped to the unpinned list size), freeing the Dock slot to null.
+     */
+    fun movePinToLibrary(
+        layout: Layout,
+        slotIndex: Int,
+        unpinnedOrder: List<ItemId>,
+        columns: Int
+    ): CrossZoneTransfer {
+        val profile = layout.currentProfile()
+        if (slotIndex !in profile.pins.indices) {
+            return CrossZoneTransfer(layout, slotIndex.coerceIn(0, Profile.PIN_COUNT - 1), movedToDock = true)
+        }
+        val movedId = profile.pins[slotIndex]
+            ?: return CrossZoneTransfer(layout, slotIndex, movedToDock = true)
+        val newPins = profile.pins.toMutableList()
+        newPins[slotIndex] = null
+        val cleaned = unpinnedOrder.filterNot { it == movedId }
+        val insertIdx = slotIndex.coerceIn(0, cleaned.size)
+        val newOrder = cleaned.toMutableList().apply { add(insertIdx, movedId) }.distinct()
+        val updated = layout.updateCurrentProfile { it.copy(pins = newPins, appOrder = newOrder) }
+        return if (LayoutValidator.validate(updated) is LayoutValidationResult.Valid) {
+            CrossZoneTransfer(updated, insertIdx, movedToDock = false)
+        } else {
+            CrossZoneTransfer(layout, slotIndex, movedToDock = true)
+        }
     }
 
     fun swapFolderItems(layout: Layout, folderId: String, fromIndex: Int, toIndex: Int): Pair<Layout, Int> {

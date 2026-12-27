@@ -12,6 +12,7 @@ interface FocusShadowProvider {
     val shadowCircular: Boolean get() = false
     val focusShadowAlphaMultiplier: Float get() = 1f
     val ambientShadowAlphaMultiplier: Float get() = 0.42f
+    val shadowElevationScale: Float get() = 1f
 }
 
 class FocusRing {
@@ -39,7 +40,8 @@ class FocusRing {
         radius: Float,
         scale: Float,
         alphaMultiplier: Float = 1f,
-        circular: Boolean = false
+        circular: Boolean = false,
+        elevationScale: Float = 1f
     ) {
         val w = right - left
         val h = bottom - top
@@ -49,9 +51,10 @@ class FocusRing {
         val spreads = floatArrayOf(20f, 15f, 11f, 7.5f, 4.5f, 2f)
         val offsetsY = floatArrayOf(24f, 19f, 15f, 11f, 8f, 5f)
         val alphas = intArrayOf(0x09, 0x0B, 0x0E, 0x11, 0x14, 0x18)
+        val elev = elevationScale.coerceAtLeast(0.5f)
         for (i in spreads.indices) {
-            val spread = spreads[i] * scale
-            val offY = offsetsY[i] * scale
+            val spread = spreads[i] * scale * elev
+            val offY = offsetsY[i] * scale * elev
             val a = (alphas[i] * alphaMultiplier.coerceIn(0f, 1f)).toInt().coerceIn(0, 255)
             shadowPaint.color = a shl 24
             val l = left - spread

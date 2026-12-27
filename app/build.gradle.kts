@@ -96,3 +96,11 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }
+
+tasks.named("preBuild") {
+    dependsOn(rootProject.tasks.named("verifyI18n"))
+}
+
+tasks.named("check") {
+    dependsOn(rootProject.tasks.named("verifyI18n"))
+}

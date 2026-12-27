@@ -1,8 +1,10 @@
 package dev.kinotv.launcher.ui
 
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import dev.kinotv.launcher.R
 import kotlin.math.roundToInt
 
 object Theme {
@@ -29,6 +31,8 @@ object Theme {
     const val GLASS_BORDER = 0x48FFFFFF
     const val MODAL_SCRIM = 0x80000000.toInt() // #000000 alpha 0.50
     const val SHADOW_COLOR = 0x59000000 // #000000 alpha 0.35
+
+    const val LINE_HEIGHT_MULTIPLIER = 1.16f
 
     data class AvatarPalette(val top: Int, val bottom: Int)
 
@@ -67,14 +71,64 @@ object Theme {
     fun avatarPalette(profileId: String, profileIds: Collection<String> = listOf(profileId)): AvatarPalette =
         avatarPalette(avatarVariant(profileId, profileIds))
 
-    private val typefaceRegular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val typefaceMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val typefaceBold: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    private val fallbackRegular: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val fallbackMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val fallbackBold: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
+
+    @Volatile private var typefaceRegular: Typeface = fallbackRegular
+    @Volatile private var typefaceMedium: Typeface = fallbackMedium
+    @Volatile private var typefaceSemiBold: Typeface = fallbackBold
+    @Volatile private var typefaceBold: Typeface = fallbackBold
+    @Volatile var isInterLoaded: Boolean = false
+        private set
+
+    fun init(context: Context) {
+        if (isInterLoaded) return
+        val res = context.applicationContext?.resources ?: context.resources
+        try {
+            val reg = res.getFont(R.font.inter_regular)
+            val med = res.getFont(R.font.inter_medium)
+            val semi = res.getFont(R.font.inter_semibold)
+            val bold = res.getFont(R.font.inter_bold)
+            typefaceRegular = reg
+            typefaceMedium = med
+            typefaceSemiBold = semi
+            typefaceBold = bold
+            isInterLoaded = true
+        } catch (_: Throwable) {
+            typefaceRegular = fallbackRegular
+            typefaceMedium = fallbackMedium
+            typefaceSemiBold = fallbackBold
+            typefaceBold = fallbackBold
+            isInterLoaded = false
+        }
+    }
 
     fun typeface(weight: Int): Typeface = when {
         weight >= 700 -> typefaceBold
+        weight >= 600 -> typefaceSemiBold
         weight >= 500 -> typefaceMedium
         else -> typefaceRegular
+    }
+
+    fun letterSpacingFor(textSizeVirtual: Float): Float = when {
+        textSizeVirtual >= 44f -> -0.018f
+        textSizeVirtual >= 24f -> -0.010f
+        else -> 0f
+    }
+
+    fun configureTextPaint(
+        paint: Paint,
+        weight: Int,
+        textSizeVirtual: Float,
+        stageScale: Float,
+        tabularNums: Boolean = false,
+        minPx: Float = 8f
+    ) {
+        paint.typeface = typeface(weight)
+        paint.textSize = (textSizeVirtual * stageScale).coerceAtLeast(minPx)
+        paint.letterSpacing = letterSpacingFor(textSizeVirtual)
+        paint.fontFeatureSettings = if (tabularNums) "tnum" else null
     }
 
     fun styleColor(key: String): Int = when (key) {
@@ -103,7 +157,7 @@ object Theme {
     fun textColorForBackground(bgColor: Int): Int =
         if (isLightColor(bgColor)) TEXT_ON_LIGHT else TEXT_PRIMARY
 
-    fun lineHeightPx(textPx: Float): Int = (1.18f * textPx).roundToInt()
+    fun lineHeightPx(textPx: Float): Int = (LINE_HEIGHT_MULTIPLIER * textPx).roundToInt()
 
     /**
      * Exact baseline formula from SPEC §4: baseline = round(y + h/2 - (ascent + descent)/2)

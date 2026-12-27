@@ -33,27 +33,6 @@ fun interface Reducer {
     fun reduce(s: UiState, a: Action): Transition
 }
 
-object KeyboardMaps {
-    val RU_KEYS: List<String> = listOf(
-        "А", "Б", "В", "Г", "Д", "Е", "Ё", "Ж", "З",
-        "И", "Й", "К", "Л", "М", "Н", "О", "П", "Р",
-        "С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ",
-        "Ъ", "Ы", "Ь", "Э", "Ю", "Я", "1", "2", "3",
-        "4", "5", "6", "7", "8", "9", "0", ".", "-"
-    )
-
-    val DE_KEYS: List<String> = listOf(
-        "A", "B", "C", "D", "E", "F", "G", "H", "I",
-        "J", "K", "L", "M", "N", "O", "P", "Q", "R",
-        "S", "T", "U", "V", "W", "X", "Y", "Z", "Ä",
-        "Ö", "Ü", "ß", "1", "2", "3", "4", "5", "6",
-        "7", "8", "9", "0", ".", "-", "_", "/", ":"
-    )
-
-    fun keysFor(layout: KeyboardLayout): List<String> =
-        if (layout == KeyboardLayout.DE) DE_KEYS else RU_KEYS
-}
-
 class KinoReducer(
     private val searchIndex: SearchIndex = SearchIndex()
 ) : Reducer {
@@ -371,8 +350,19 @@ class KinoReducer(
             val firstRow = GridMath.firstRowForFocus(newIdx, cols, top.firstRow, 3)
             return Transition(replaceTop(next, top.copy(focus = recovered, firstRow = firstRow)))
         }
-        if (top.id == RouteId.S06a && next.reorderOrigin == RouteId.S04) {
-            val libItems = libraryItems(next)
+        if (top.id == RouteId.S06a && (next.reorderOrigin == RouteId.S04 || next.reorderUnifiedView)) {
+            val dockSlot = FocusGraph.dockIndex(top.focus.node)
+            if (dockSlot != null) {
+                val safeSlot = dockSlot.coerceIn(0, Profile.PIN_COUNT - 1)
+                val pinItem = next.activeLayout.currentProfile().pins.getOrNull(safeSlot)
+                return Transition(
+                    replaceTop(
+                        next.copy(reorderSlotIndex = safeSlot, reorderItemId = pinItem),
+                        top.copy(focus = FocusId(RouteId.S06a, FocusGraph.dockNode(safeSlot), pinItem), firstRow = 0, preferredCol = safeSlot)
+                    )
+                )
+            }
+            val libItems = next.libraryGridItems(libraryItems(next))
             val targetId = next.reorderItemId ?: top.focus.item
             val idx = targetId?.let { id -> libItems.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
                 ?: (next.reorderSlotIndex ?: 0).coerceIn(0, (libItems.size - 1).coerceAtLeast(0))
@@ -618,39 +608,97 @@ class KinoReducer(
 
     private fun moveS06a(s: UiState, dir: Direction): Transition {
         val draftBase = s.draftLayout ?: s.layout
-        if (s.reorderOrigin == RouteId.S04) {
-            val cols = s.libraryColumns()
-            val libOrder = libraryItems(s).map { it.id }
-            val currentIdx = s.reorderSlotIndex ?: FocusGraph.cellIndex(s.top.focus.node) ?: 0
-            val movedId = s.reorderItemId ?: s.top.focus.item ?: libOrder.getOrNull(currentIdx) ?: return Transition(s)
-            val (updated, newIdx) = Reorder.moveLibraryItem(draftBase, libOrder, movedId, cols, dir)
-            val firstRow = GridMath.firstRowForFocus(newIdx, cols, s.top.firstRow, 3)
+        val dockSlot = FocusGraph.dockIndex(s.top.focus.node)
+        val cellIdx = FocusGraph.cellIndex(s.top.focus.node)
+        if (dockSlot != null) {
+            return when (dir) {
+                Direction.LEFT, Direction.RIGHT -> {
+                    val (swapped, newIdx) = Reorder.movePin(draftBase, dockSlot, dir)
+                    val movedItem = swapped.currentProfile().pins.getOrNull(newIdx)
+                    val next = s.copy(
+                        draftLayout = swapped,
+                        reorderSlotIndex = newIdx,
+                        reorderItemId = movedItem,
+                        reorderUnifiedView = s.reorderUnifiedView
+                    )
+                    Transition(
+                        replaceTop(
+                            next,
+                            next.top.copy(
+                                focus = FocusId(RouteId.S06a, FocusGraph.dockNode(newIdx), movedItem),
+                                preferredCol = newIdx
+                            )
+                        )
+                    )
+                }
+                Direction.DOWN -> {
+                    val cols = s.libraryColumns()
+                    val unpinnedOrder = s.libraryGridItems(libraryItems(s)).map { it.id }
+                    val movedId = draftBase.currentProfile().pins.getOrNull(dockSlot) ?: return Transition(s)
+                    val transfer = Reorder.movePinToLibrary(draftBase, dockSlot, unpinnedOrder, cols)
+                    if (transfer.movedToDock) return Transition(s)
+                    val next = s.copy(
+                        draftLayout = transfer.layout,
+                        reorderSlotIndex = transfer.targetIndex,
+                        reorderItemId = movedId,
+                        reorderUnifiedView = true
+                    )
+                    Transition(
+                        replaceTop(
+                            next,
+                            next.top.copy(
+                                focus = FocusId(RouteId.S06a, FocusGraph.cellNode(transfer.targetIndex), movedId),
+                                firstRow = 0,
+                                preferredCol = transfer.targetIndex % cols
+                            )
+                        )
+                    )
+                }
+                Direction.UP -> Transition(s)
+            }
+        }
+        val activeCellIdx = cellIdx ?: 0
+        val cols = s.libraryColumns()
+        val unpinnedOrder = s.libraryGridItems(libraryItems(s)).map { it.id }
+        val movedId = s.reorderItemId ?: s.top.focus.item ?: unpinnedOrder.getOrNull(activeCellIdx) ?: return Transition(s)
+        if (dir == Direction.UP && activeCellIdx < cols) {
+            val targetSlot = (activeCellIdx % cols).coerceIn(0, Profile.PIN_COUNT - 1)
+            val transfer = Reorder.moveLibraryToPin(draftBase, unpinnedOrder, movedId, targetSlot)
             val next = s.copy(
-                draftLayout = updated,
-                reorderSlotIndex = newIdx,
-                reorderItemId = movedId
+                draftLayout = transfer.layout,
+                reorderSlotIndex = transfer.targetIndex,
+                reorderItemId = movedId,
+                reorderUnifiedView = true
             )
             return Transition(
                 replaceTop(
                     next,
                     next.top.copy(
-                        focus = FocusId(RouteId.S06a, FocusGraph.cellNode(newIdx), movedId),
-                        firstRow = firstRow,
-                        preferredCol = newIdx % cols
+                        focus = FocusId(RouteId.S06a, FocusGraph.dockNode(transfer.targetIndex), movedId),
+                        firstRow = 0,
+                        preferredCol = transfer.targetIndex
                     )
                 )
             )
         }
-        if (dir != Direction.LEFT && dir != Direction.RIGHT) return Transition(s)
-        val currentIdx = s.reorderSlotIndex ?: FocusGraph.dockIndex(s.top.focus.node) ?: 0
-        val (swapped, newIdx) = Reorder.movePin(draftBase, currentIdx, dir)
-        val movedItem = swapped.currentProfile().pins.getOrNull(newIdx)
+        val (updated, newIdx) = Reorder.moveLibraryItem(draftBase, unpinnedOrder, movedId, cols, dir)
+        val firstRow = GridMath.firstRowForFocus(newIdx, cols, s.top.firstRow, 3)
         val next = s.copy(
-            draftLayout = swapped,
+            draftLayout = updated,
             reorderSlotIndex = newIdx,
-            reorderItemId = movedItem
+            reorderItemId = movedId,
+            reorderUnifiedView = true
         )
-        return Transition(replaceTop(next, next.top.copy(focus = FocusId(RouteId.S06a, FocusGraph.dockNode(newIdx), movedItem))))
+        return Transition(
+            replaceTop(
+                next,
+                next.top.copy(
+                    focus = FocusId(RouteId.S06a, FocusGraph.cellNode(newIdx), movedId),
+                    firstRow = firstRow,
+                    preferredCol = newIdx % cols
+                )
+            )
+        )
     }
 
     private fun moveS06b(s: UiState, dir: Direction): Transition {
@@ -1065,12 +1113,14 @@ class KinoReducer(
 
     private fun buildCompletedSetupLayout(s: UiState): Layout {
         val locale = s.setupSelectedLocale
-        val title = if (locale == "de") "Zuhause" else "Дом"
+        val title = Layout.defaultProfileTitle(locale)
         return s.layout.copy(
             onboarded = true,
             locale = locale
         ).updateCurrentProfile { p ->
-            if (p.id == Layout.DEFAULT_PROFILE_ID && (p.title == "Дом" || p.title == "Zuhause")) {
+            if (p.id == Layout.DEFAULT_PROFILE_ID &&
+                (p.title == Layout.DEFAULT_PROFILE_TITLE_RU || p.title == Layout.DEFAULT_PROFILE_TITLE_DE)
+            ) {
                 p.copy(title = title)
             } else p
         }
@@ -1233,17 +1283,24 @@ class KinoReducer(
             }
             S05Option.MOVE -> {
                 val baseStack = s.stack.dropLast(1)
-                // A normal S04 scene omits pinned entries from its displayed grid. Reorder uses
-                // the full library list, so recover the source slot by the selected item ID.
-                val sourceIndex = if (parentRoute == RouteId.S04 && targetItemId != null) {
-                    libraryItems(s).indexOfFirst { it.id == targetItemId }.takeIf { it >= 0 } ?: slotOrIndex
-                } else slotOrIndex
+                val sourceIndex = if (parentRoute == RouteId.S04) {
+                    val unpinned = s.libraryGridItems(libraryItems(s))
+                    if (targetItemId != null) {
+                        unpinned.indexOfFirst { it.id == targetItemId }.takeIf { it >= 0 }
+                            ?: slotOrIndex.coerceIn(0, (unpinned.size - 1).coerceAtLeast(0))
+                    } else {
+                        slotOrIndex.coerceIn(0, (unpinned.size - 1).coerceAtLeast(0))
+                    }
+                } else {
+                    slotOrIndex.coerceIn(0, Profile.PIN_COUNT - 1)
+                }
+                val isUnified = parentRoute == RouteId.S04
                 val node = if (parentRoute == RouteId.S02) FocusGraph.dockNode(sourceIndex) else FocusGraph.cellNode(sourceIndex)
                 val cols = s.libraryColumns()
-                val firstRow = if (parentRoute == RouteId.S04) {
+                val firstRow = if (isUnified) {
                     GridMath.firstRowForFocus(sourceIndex, cols, parentFrame?.firstRow ?: 0, 3)
                 } else 0
-                val preferredCol = if (parentRoute == RouteId.S04) sourceIndex % cols else sourceIndex
+                val preferredCol = if (isUnified) sourceIndex % cols else sourceIndex
                 val frame = Frame(
                     id = RouteId.S06a,
                     focus = FocusId(RouteId.S06a, node, targetItemId),
@@ -1257,7 +1314,8 @@ class KinoReducer(
                         draftLayout = s.activeLayout,
                         reorderSlotIndex = sourceIndex,
                         reorderOrigin = parentRoute,
-                        reorderItemId = targetItemId
+                        reorderItemId = targetItemId,
+                        reorderUnifiedView = isUnified
                     )
                 )
             }
@@ -2115,8 +2173,7 @@ class KinoReducer(
                 val visibleItems = s.libraryGridItems(libraryItems(s))
                 val idx = FocusGraph.cellIndex(s.top.focus.node) ?: return Transition(s)
                 val item = visibleItems.getOrNull(idx) ?: return Transition(s)
-                val fullIndex = libraryItems(s).indexOfFirst { it.id == item.id }.takeIf { it >= 0 } ?: idx
-                val frame = Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${item.id.raw}|$fullIndex")
+                val frame = Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${item.id.raw}|$idx")
                 Transition(s.copy(stack = s.stack + frame))
             }
             RouteId.S06b -> {
@@ -2202,7 +2259,8 @@ class KinoReducer(
                         draftLayout = null,
                         reorderSlotIndex = null,
                         reorderOrigin = null,
-                        reorderItemId = null
+                        reorderItemId = null,
+                        reorderUnifiedView = false
                     )
                 )
             }
@@ -2316,56 +2374,55 @@ class KinoReducer(
                 )
             }
             RouteId.S06a -> {
-                val origin = base.reorderOrigin ?: RouteId.S02
-                if (origin == RouteId.S04) {
-                    val libItems = libraryItems(base)
-                    val targetId = base.reorderItemId ?: base.top.focus.item
-                    val fullIdx = targetId?.let { id -> libItems.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
-                        ?: (base.reorderSlotIndex ?: 0).coerceIn(0, (libItems.size - 1).coerceAtLeast(0))
-                    val item = libItems.getOrNull(fullIdx)
+                val dockSlot = FocusGraph.dockIndex(base.top.focus.node)
+                if (dockSlot != null) {
+                    val slot = dockSlot.coerceIn(0, Profile.PIN_COUNT - 1)
+                    val node = FocusGraph.dockNode(slot)
+                    val item = committed.currentProfile().pins.getOrNull(slot)
+                    val homeFrame = Frame(RouteId.S02, FocusId(RouteId.S02, node, item), preferredCol = slot)
+                    val withoutS06AndS04 = base.stack.dropLast(1).dropLastWhile { it.id == RouteId.S04 }
+                    val nextStack = if (withoutS06AndS04.isNotEmpty() && withoutS06AndS04.last().id == RouteId.S02) {
+                        withoutS06AndS04.dropLast(1) + homeFrame
+                    } else {
+                        listOf(homeFrame)
+                    }
+                    Transition(
+                        base.copy(
+                            stack = nextStack,
+                            reorderSlotIndex = null,
+                            reorderOrigin = null,
+                            reorderItemId = null,
+                            reorderUnifiedView = false
+                        )
+                    )
+                } else {
                     val normalItems = base.copy(
-                        stack = base.stack.dropLast(1) + base.stack.last().copy(id = RouteId.S04),
+                        stack = listOf(Frame(RouteId.S04, FocusId(RouteId.S04, "cell0"))),
                         reorderOrigin = null,
-                        reorderItemId = null
+                        reorderItemId = null,
+                        reorderUnifiedView = false
                     ).libraryGridItems(libraryItems(base))
-                    val idx = item?.id?.let { id -> normalItems.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
-                        ?: fullIdx.coerceIn(0, (normalItems.size - 1).coerceAtLeast(0))
+                    val targetId = base.reorderItemId ?: base.top.focus.item
+                    val idx = targetId?.let { id -> normalItems.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+                        ?: (base.reorderSlotIndex ?: 0).coerceIn(0, (normalItems.size - 1).coerceAtLeast(0))
                     val cols = base.libraryColumns()
                     val selectedId = normalItems.getOrNull(idx)?.id
                     val node = FocusGraph.cellNode(idx)
                     val firstRow = GridMath.firstRowForFocus(idx, cols, base.top.firstRow, 3)
-                    val popped = base.stack.dropLast(1).mapIndexed { i, f ->
-                        if (i == base.stack.lastIndex - 1 && f.id == RouteId.S04) {
-                            f.copy(
-                                focus = FocusId(RouteId.S04, node, selectedId),
-                                firstRow = firstRow,
-                                preferredCol = idx % cols
-                            )
-                        } else f
+                    val libFrame = Frame(RouteId.S04, FocusId(RouteId.S04, node, selectedId), firstRow, idx % cols)
+                    val below = base.stack.dropLast(1)
+                    val nextStack = when {
+                        below.isNotEmpty() && below.last().id == RouteId.S04 -> below.dropLast(1) + libFrame
+                        below.isNotEmpty() && below.last().id == RouteId.S02 -> below + libFrame
+                        else -> listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0", committed.currentProfile().pins.firstOrNull())), libFrame)
                     }
                     Transition(
                         base.copy(
-                            stack = if (popped.isEmpty()) listOf(Frame(RouteId.S04, FocusId(RouteId.S04, node, selectedId), firstRow, idx % cols)) else popped,
+                            stack = nextStack,
                             reorderSlotIndex = null,
                             reorderOrigin = null,
-                            reorderItemId = null
-                        )
-                    )
-                } else {
-                    val slot = (base.reorderSlotIndex ?: 0).coerceIn(0, Profile.PIN_COUNT - 1)
-                    val node = FocusGraph.dockNode(slot)
-                    val item = committed.currentProfile().pins.getOrNull(slot)
-                    val popped = base.stack.dropLast(1).mapIndexed { i, f ->
-                        if (i == base.stack.lastIndex - 1 && f.id == origin) {
-                            f.copy(focus = FocusId(origin, node, item), preferredCol = slot)
-                        } else f
-                    }
-                    Transition(
-                        base.copy(
-                            stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, node, item))) else popped,
-                            reorderSlotIndex = null,
-                            reorderOrigin = null,
-                            reorderItemId = null
+                            reorderItemId = null,
+                            reorderUnifiedView = false
                         )
                     )
                 }
@@ -3756,7 +3813,7 @@ class KinoReducer(
                 ).filterNot { it.isFolder }.take(4)
                 val previewFolder = Folder(
                     id = "preview_folder",
-                    title = if (s.activeLayout.locale == "de") "Kino & Video" else "Кино и видео",
+                    title = Layout.defaultPreviewFolderTitle(s.activeLayout.locale),
                     items = previewMembers
                 )
                 nextLayoutDraft = s.activeLayout.updateCurrentProfile { p ->
@@ -3822,6 +3879,7 @@ class KinoReducer(
                 reorderSlotIndex = if (screenId == RouteId.S06a) 0 else null,
                 reorderOrigin = if (screenId == RouteId.S06a) RouteId.S02 else null,
                 reorderItemId = if (screenId == RouteId.S06a) activePins.firstOrNull() else null,
+                reorderUnifiedView = false,
                 receiverStatus = nextReceiver,
                 confirmRequest = if (screenId == RouteId.S25b) {
                     ConfirmRequest(ConfirmKind.OPEN_PROJECTIVY, null, "confirm_switch_screen_title", "confirm_projectivy_hint", "action_continue")

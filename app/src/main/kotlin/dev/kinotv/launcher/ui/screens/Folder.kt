@@ -86,6 +86,13 @@ class Folder(
         addAll(tiles)
     }
 
+    fun focusedTile(state: UiState): TileView? {
+        if (state.top.focus.node == "actions") return null
+        val firstRow = state.top.firstRow.coerceAtLeast(0)
+        val focusIdx = FocusGraph.tileIndex(state.top.focus.node) ?: return null
+        return tiles.getOrNull(focusIdx - firstRow * 3)?.takeIf { it.visibility == View.VISIBLE }
+    }
+
     fun bind(
         state: UiState,
         itemsById: Map<ItemId, Item>,
