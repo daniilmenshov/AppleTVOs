@@ -184,12 +184,13 @@ class DockView(
         }
     }
 
-    fun setVisible(visible: Boolean) {
+    fun setVisible(visible: Boolean, showPeeks: Boolean = visible) {
         val v = if (visible) View.VISIBLE else View.GONE
         plate.visibility = v
         chevron.visibility = v
         tiles.forEach { it.visibility = v }
-        peeks.forEach { it.visibility = v }
+        val peekVis = if (visible && showPeeks && !libraryMode) View.VISIBLE else View.GONE
+        peeks.forEach { it.visibility = peekVis }
     }
 
     fun allViews(): List<View> = buildList {
@@ -283,8 +284,8 @@ class DockView(
                     peek.bindArtwork(libItem, iconLoader, resolveDrawable, 248, 148, state, itemsById)
                 }
             }
-        } else if (reorderMode) {
-            peeks.forEach { it.visibility = View.GONE }
+        } else if (libraryMode || reorderMode) {
+            peeks.forEach { if (it.visibility != View.GONE) it.visibility = View.GONE }
         }
 
         val effectiveFocusedSlot = if (suppressVisualFocus) -1 else focusedSlot

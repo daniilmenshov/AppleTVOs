@@ -113,4 +113,20 @@ class CatalogAndLaunchTest {
         assertEquals("Zeta", merged[0].name)
         assertEquals("Alpha", merged[1].name)
     }
+
+    @Test
+    fun suppressesDuplicateAirPlayReceivers() {
+        val entries = listOf(
+            RawAppEntry("app.airshow.tv", "AirPlay", "Main", true, true, true),
+            RawAppEntry("dev.kinotv.receiver.receiverlab", "Kino Receiver", "Main", true, true, true),
+            RawAppEntry("com.netflix.ninja", "Netflix", "Main", true, true, true)
+        )
+        val merged = CatalogMerger.merge(
+            entries = entries,
+            ownPackageName = "dev.kinotv.launcher",
+            pinnedOrder = emptyList(),
+            localeTag = "ru"
+        )
+        assertEquals(listOf("com.netflix.ninja"), merged.map { it.packageName })
+    }
 }

@@ -85,7 +85,7 @@ class Library(
         emptyBtn.visibility = v
         cells.forEach { it.visibility = v }
         labels.forEach { it.visibility = v }
-        dock.setVisible(visible)
+        dock.setVisible(visible, showPeeks = false)
         if (!visible) {
             cancelAnimations()
             contentKey = null
@@ -146,7 +146,7 @@ class Library(
         title.stageScale = scale
 
         if (showPinnedDock) {
-            dock.setVisible(true)
+            dock.setVisible(true, showPeeks = false)
             dock.bind(
                 state = state,
                 pins = state.activeLayout.currentProfile().pins,

@@ -21,15 +21,15 @@ import dev.kinotv.launcher.ui.widgets.ControlGlassTileView
 import dev.kinotv.launcher.ui.widgets.SharedGlassBackdrop
 
 /**
- * S09 Control Center (R1) & Quick Profiles tab (R2) matching Apple tvOS 26 1-to-1:
+ * S09 Control Center (R1) & Quick Profiles tab (R2) scaled to M6.8 567x518 geometry:
  * - Zero full-height slab! Independent floating clear Liquid Glass controls share a single 480x270 blur.
- * - Header y=52..108: compact 26px right-aligned clock beside pure white 56x56 active tab pill & 40x40 profile avatar.
- * - R1 Controls (x=1419..1855, y=128..560):
- *   - Left big square 209x208 R=48: Заставка (S09_SAVER)
- *   - Right pills 209x96 R=48 (16px vertical gap): AirPlay (cyan accent) & Настройки
- *   - Second row capsules 209x96 R=48 (16px gap): Все приложения & Правка
- *   - Bottom row 4 circles d=94 step 114 (20px gap, flush edges 1419..1855): Профили, Доступ, Восстановление, Поиск
- * - R2 Profiles: 2-column 164px portrait grid with borderless green checkmark & blurred Liquid Glass "+ Добавить".
+ * - Header y=46..114: 32px right-aligned clock beside white 68x68 active tab pill & 48x48 profile avatar.
+ * - R1 Controls (x=1301..1868, y=128..646, 567x518, clearance 138px above dock y=784):
+ *   - Left big square 272x248 R=54: Заставка (S09_SAVER)
+ *   - Right pills 272x114 R=54 (20px gap): AirPlay (cyan accent) & Настройки
+ *   - Middle capsules 272x114 R=54 (20px gap): Все приложения & Правка
+ *   - Bottom row 4 circles d=122 step 148 (y=524..646): Профили, Доступ, Восстановление, Поиск
+ * - R2 Profiles: 2-column 168px portrait grid clearing the dock cleanly (row3 label bottom = 780 < 784).
  */
 internal class Control(
     private val context: Context,
@@ -41,13 +41,13 @@ internal class Control(
     private val edgeScrim = RightEdgeScrimView(context)
     private val clockLabel = ClockView.LabelView(context).apply {
         fontWeight = 500
-        textSizeVirtual = 26f
+        textSizeVirtual = 32f
         alignEnd = true
         color = 0xEBFFFFFF.toInt()
     }
     private val tabControls: ControlGlassTileView = ControlGlassTileView(context, sharedBackdrop).apply {
         style = ControlGlassTileView.Style.CIRCLE
-        cornerRadiusVirtual = 28f
+        cornerRadiusVirtual = 34f
         icon = loadIcon(R.drawable.ic_panel_controls)
     }
     private val tabProfiles = AvatarCircleView(context).apply {
@@ -55,20 +55,20 @@ internal class Control(
         drawSubtleBorder = true
     }
 
-    // R1 floating controls matching Apple tvOS 26 proportions & sleek SF-weight glyphs
-    private val btnSaver = makeTile(ControlGlassTileView.Style.LARGE_SQUARE, 48f, R.drawable.ic_panel_saver)
-    private val btnReceiver = makeTile(ControlGlassTileView.Style.WIDE_PILL, 48f, R.drawable.ic_panel_airplay).apply {
+    // R1 floating controls matching Apple tvOS 26 proportions in enlarged M6.8 scale
+    private val btnSaver = makeTile(ControlGlassTileView.Style.LARGE_SQUARE, 54f, R.drawable.ic_panel_saver)
+    private val btnReceiver = makeTile(ControlGlassTileView.Style.WIDE_PILL, 54f, R.drawable.ic_panel_airplay).apply {
         accentIconColor = 0xFF00D4FF.toInt()
     }
-    private val btnSettings = makeTile(ControlGlassTileView.Style.WIDE_PILL, 48f, R.drawable.ic_panel_settings).apply {
+    private val btnSettings = makeTile(ControlGlassTileView.Style.WIDE_PILL, 54f, R.drawable.ic_panel_settings).apply {
         iconBadgeBackdrop = true
     }
-    private val btnAllApps = makeTile(ControlGlassTileView.Style.CAPSULE, 48f, R.drawable.ic_panel_all_apps)
-    private val btnManageTiles = makeTile(ControlGlassTileView.Style.CAPSULE, 48f, R.drawable.ic_panel_edit)
-    private val btnProfiles = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_profiles)
-    private val btnAccess = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_access)
-    private val btnRecovery = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_recovery)
-    private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_search)
+    private val btnAllApps = makeTile(ControlGlassTileView.Style.CAPSULE, 54f, R.drawable.ic_panel_all_apps)
+    private val btnManageTiles = makeTile(ControlGlassTileView.Style.CAPSULE, 54f, R.drawable.ic_panel_edit)
+    private val btnProfiles = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_profiles)
+    private val btnAccess = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_access)
+    private val btnRecovery = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_recovery)
+    private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_search)
 
     private val controlTiles: List<ControlGlassTileView> = listOf(
         btnSaver, btnReceiver, btnSettings, btnAllApps, btnManageTiles,
@@ -122,29 +122,29 @@ internal class Control(
         if (attached) return
         attached = true
         stage.addNode(edgeScrim, "", 0, 0, 1920, 1080, zOrder = 5.5f, fullBleed = true)
-        // Compact Apple tvOS 26 header: right-aligned 26px clock beside white 56x56 active tab & 40x40 avatar
-        stage.addNode(clockLabel, "ctrlClock", 1506, 62, 218, 36, zOrder = 6.2f)
-        addControl(tabControls, FocusGraph.S09_TAB_CONTROLS, 1746, 52, 56, 56, z = 6.3f)
-        addControl(tabProfiles, FocusGraph.S09_TAB_PROFILES, 1816, 60, 40, 40, z = 6.3f)
+        // Enlarged header: right-aligned 32px clock beside white 68x68 active tab & 48x48 avatar
+        stage.addNode(clockLabel, "ctrlClock", 1480, 58, 238, 44, zOrder = 6.2f)
+        addControl(tabControls, FocusGraph.S09_TAB_CONTROLS, 1738, 46, 68, 68, z = 6.3f)
+        addControl(tabProfiles, FocusGraph.S09_TAB_PROFILES, 1820, 56, 48, 48, z = 6.3f)
 
-        // R1 Controls exact Apple tvOS 26 geometry (x=1419..1855, y=128..560)
-        addControl(btnSaver, FocusGraph.S09_SAVER, 1419, 128, 209, 208)
-        addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1646, 128, 209, 96)
-        addControl(btnSettings, FocusGraph.S09_SETTINGS, 1646, 240, 209, 96)
-        addControl(btnAllApps, FocusGraph.S09_ALL_APPS, 1419, 352, 209, 96)
-        addControl(btnManageTiles, FocusGraph.S09_MANAGE_TILES, 1646, 352, 209, 96)
-        addControl(btnProfiles, FocusGraph.S09_PROFILES, 1419, 466, 94, 94)
-        addControl(btnAccess, FocusGraph.S09_ACCESS, 1533, 466, 94, 94)
-        addControl(btnRecovery, FocusGraph.S09_RECOVERY, 1647, 466, 94, 94)
-        addControl(btnSearch, FocusGraph.S09_SEARCH, 1761, 466, 94, 94)
+        // R1 Controls enlarged 567x518 geometry (x=1301..1868, y=128..646)
+        addControl(btnSaver, FocusGraph.S09_SAVER, 1301, 128, 272, 248)
+        addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1596, 128, 272, 114)
+        addControl(btnSettings, FocusGraph.S09_SETTINGS, 1596, 262, 272, 114)
+        addControl(btnAllApps, FocusGraph.S09_ALL_APPS, 1301, 396, 272, 114)
+        addControl(btnManageTiles, FocusGraph.S09_MANAGE_TILES, 1596, 396, 272, 114)
+        addControl(btnProfiles, FocusGraph.S09_PROFILES, 1301, 524, 122, 122)
+        addControl(btnAccess, FocusGraph.S09_ACCESS, 1449, 524, 122, 122)
+        addControl(btnRecovery, FocusGraph.S09_RECOVERY, 1597, 524, 122, 122)
+        addControl(btnSearch, FocusGraph.S09_SEARCH, 1745, 524, 122, 122)
 
-        // R2 Quick Profiles: 164px circular portraits aligned with R1 top=130 and clearing the dock (row3 label bottom = 780 < 784)
+        // R2 Quick Profiles: 168px circular portraits balanced inside x=1301..1868, clearing the dock (row3 label bottom = 780 < 784)
         for (i in 0 until Layout.MAX_PROFILES) {
-            val cx = if (i % 2 == 0) 1528 else 1742
-            val cy = 212 + (i / 2) * 222
-            val d = 164
+            val cx = if (i % 2 == 0) 1456 else 1716
+            val cy = 214 + (i / 2) * 220
+            val d = 168
             addControl(profileAvatars[i], FocusGraph.profileNode(i), cx - d / 2, cy - d / 2, d, d, z = 6.2f)
-            stage.addNode(profileLabels[i], "profileLabel$i", cx - 102, cy + d / 2 + 6, 204, 36, zOrder = 6.2f)
+            stage.addNode(profileLabels[i], "profileLabel$i", cx - 112, cy + d / 2 + 6, 224, 36, zOrder = 6.2f)
         }
     }
 

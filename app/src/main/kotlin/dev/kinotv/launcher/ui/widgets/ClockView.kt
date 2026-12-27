@@ -14,12 +14,12 @@ import dev.kinotv.launcher.ui.Theme
 import kotlin.math.ceil
 
 /**
- * Top-right clock pill matching S02/S03 exact coordinates (right edge anchored at x=1870):
- * - Default ("21:41"): clock [1685, 51, 185, 60, r=30], time [1698, 58, 108, 46, T=26], avatar [1816, 56, 50, 50]
- * - Longer time strings (e.g. "9:41 AM") expand the pill leftward while keeping 5px avatar inset.
+ * Top-right clock pill matching M6.8 enlarged coordinates (right edge anchored at x=1870):
+ * - Default ("21:41"): clock [1629, 46, 241, 72, r=36], time [1645, 52, 150, 60, T=32], avatar [1804, 52, 60, 60]
+ * - Longer time strings (e.g. "9:41 AM") expand the pill leftward while keeping 6px avatar inset.
  */
 class ClockView(context: Context, private val stage: StageLayout) {
-    val plate = GlassPlate(context).apply { cornerRadiusVirtual = 30f }
+    val plate = GlassPlate(context).apply { cornerRadiusVirtual = 36f }
     val timeText = LabelView(context).apply { textShadow = false }
     val avatar = AvatarCircleView(context).apply {
         showActiveBadge = false
@@ -28,15 +28,15 @@ class ClockView(context: Context, private val stage: StageLayout) {
 
     private val measurePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private var attached = false
-    private var lastPlateX = 1685
-    private var lastPlateW = 185
+    private var lastPlateX = 1629
+    private var lastPlateW = 241
 
     fun attach() {
         if (attached) return
         attached = true
-        stage.addNode(plate, "clock", 1685, 51, 185, 60, zOrder = 3f)
-        stage.addNode(timeText, "time", 1698, 58, 108, 46, zOrder = 4f)
-        stage.addNode(avatar, "avatar", 1816, 56, 50, 50, zOrder = 4f)
+        stage.addNode(plate, "clock", 1629, 46, 241, 72, zOrder = 3f)
+        stage.addNode(timeText, "time", 1645, 52, 150, 60, zOrder = 4f)
+        stage.addNode(avatar, "avatar", 1804, 52, 60, 60, zOrder = 4f)
     }
 
     fun setVisible(visible: Boolean) {
@@ -47,18 +47,18 @@ class ClockView(context: Context, private val stage: StageLayout) {
     }
 
     fun updateTimeWidth(timeString: String) {
-        measurePaint.typeface = Theme.typeface(400)
-        measurePaint.textSize = 26f
+        measurePaint.typeface = Theme.typeface(500)
+        measurePaint.textSize = 32f
         val measured = ceil(measurePaint.measureText(timeString)).toInt()
-        val textW = measured.coerceAtLeast(108)
-        val plateW = (textW + 77).coerceAtLeast(185)
+        val textW = measured.coerceAtLeast(150)
+        val plateW = (textW + 91).coerceAtLeast(241)
         val plateX = 1870 - plateW
         if (plateX != lastPlateX || plateW != lastPlateW) {
             lastPlateX = plateX
             lastPlateW = plateW
-            stage.updateNodeRect(plate, plateX, 51, plateW, 60)
-            stage.updateNodeRect(timeText, plateX + 13, 58, textW, 46)
-            stage.updateNodeRect(avatar, 1816, 56, 50, 50)
+            stage.updateNodeRect(plate, plateX, 46, plateW, 72)
+            stage.updateNodeRect(timeText, plateX + 16, 52, textW, 60)
+            stage.updateNodeRect(avatar, 1804, 52, 60, 60)
         }
     }
 
@@ -79,10 +79,10 @@ class ClockView(context: Context, private val stage: StageLayout) {
         plate.reduceTransparency = appearance.reduceTransparency
         plate.highContrast = appearance.highContrast
         plate.focused = focused
-        plate.updateBackdrop(heroBitmap, lastPlateX, 51, lastPlateW, 60)
+        plate.updateBackdrop(heroBitmap, lastPlateX, 46, lastPlateW, 72)
 
         timeText.text = timeString
-        timeText.textSizeVirtual = 26f
+        timeText.textSizeVirtual = 32f
         timeText.fontWeight = if (focused) 700 else 500
         timeText.centered = true
         timeText.stageScale = scale

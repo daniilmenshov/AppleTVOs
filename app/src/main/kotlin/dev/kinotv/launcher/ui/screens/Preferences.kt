@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import dev.kinotv.core.model.Appearance
+import dev.kinotv.core.model.CatalogClassifier
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.ItemId
 import dev.kinotv.core.model.Layout
@@ -18,12 +19,12 @@ import dev.kinotv.launcher.ui.widgets.TileView
 import dev.kinotv.launcher.system.BootLaunchPreference
 
 internal object PreferencesGeometry {
-    const val S11_ROW_COUNT = 7
+    const val S11_ROW_COUNT = 8
     const val S12_ROW_COUNT = 6
     const val PLATE_BOTTOM = 994
 
-    fun s11RowTop(index: Int): Int = 254 + 104 * index
-    fun s11RowHeight(effectiveFontScale: Float): Int = (78 * effectiveFontScale).toInt().coerceIn(78, 92)
+    fun s11RowTop(index: Int): Int = 232 + 91 * index
+    fun s11RowHeight(effectiveFontScale: Float): Int = (74 * effectiveFontScale).toInt().coerceIn(74, 83)
     fun s11RowFits(index: Int, effectiveFontScale: Float): Boolean =
         s11RowTop(index) + s11RowHeight(effectiveFontScale) <= PLATE_BOTTOM
 }
@@ -133,10 +134,11 @@ class Preferences(
             str("settings_row_access"),
             str("settings_row_firetv"),
             str("settings_row_recovery"),
-            str("settings_row_boot_launch")
+            str("settings_row_boot_launch"),
+            str("settings_row_utilities")
         )
-        // Seven rows must remain inside the fixed plate at 125% text scale: y(row6)=878,
-        // height is capped at 92, bottom=970, while the plate ends at y=994.
+        // Eight rows remain inside the fixed plate even at 125% text scale: y(row7)=869,
+        // height is capped at 83, bottom=952, while the plate ends at y=994.
         val rowHeight = PreferencesGeometry.s11RowHeight(appearance.effectiveFontScale)
         rows.forEachIndexed { i, r ->
             r.visibility = View.VISIBLE
@@ -147,11 +149,11 @@ class Preferences(
             r.highContrast = appearance.highContrast
             r.reduceMotion = appearance.reduceMotion
             r.stageScale = scale
-            r.textSizeVirtual = 32f * appearance.effectiveFontScale
+            r.textSizeVirtual = (30f * appearance.effectiveFontScale).coerceAtMost(36f)
             stage.updateNodeRect(r, 124, PreferencesGeometry.s11RowTop(i), 620, rowHeight, zOrder = if (r.tileFocused) 5f else 4f)
         }
 
-        val activeRow = state.settingsDetailRow.coerceIn(0, 6)
+        val activeRow = state.settingsDetailRow.coerceIn(0, PreferencesGeometry.S11_ROW_COUNT - 1)
         detail.text = labels[activeRow]
         var valueStartIndex = 0
         val valueEntries: List<Pair<String, Boolean>> = when (activeRow) {
@@ -194,9 +196,20 @@ class Preferences(
                 hint.text = str("settings_recovery_hint")
                 emptyList()
             }
-            else -> {
+            6 -> {
                 hint.text = str("settings_boot_launch_hint")
                 emptyList()
+            }
+            else -> {
+                hint.text = str("settings_utilities_hint")
+                val utilities = buildList {
+                    add(str("tile_recovery"))
+                    state.items.filter { CatalogClassifier.isUtility(it) && it.id != ItemId.LOCAL_RECOVERY }
+                        .forEach { add(it.name) }
+                }
+                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
+                valueStartIndex = (focusedValIdx - 3).coerceAtLeast(0)
+                utilities.drop(valueStartIndex).take(4).map { it to false }
             }
         }
 

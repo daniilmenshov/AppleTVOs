@@ -300,4 +300,8 @@
     <string name="search_title_new_profile">Новый профиль</string>
     <string name="search_placeholder_profile">Имя профиля</string>
     <string name="profile_default_save_preview">Сохранить: %1$s</string>
+
+    <!-- M6.8 Library Cleanup & Settings System Utilities -->
+    <string name="settings_row_utilities">Системные утилиты</string>
+    <string name="settings_utilities_hint">Служебные приложения, перенесённые из Библиотеки.</string>
 </resources>

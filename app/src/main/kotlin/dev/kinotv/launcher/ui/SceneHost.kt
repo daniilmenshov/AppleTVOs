@@ -97,12 +97,14 @@ class SceneHost(
         positionDock()
         movingDock = emptyList()
         movingLibrary = emptyList()
+        stage.invalidate()
     }) { seconds ->
         val active = dockMotion.advance(seconds)
         positionDock()
         if (!active) {
             movingDock = emptyList()
             movingLibrary = emptyList()
+            stage.invalidate()
         }
         active
     }
@@ -117,6 +119,9 @@ class SceneHost(
         for (view in movingDock) {
             view.translationY = dockMotion.position
             if (view is GlassPlate) view.invalidate()
+        }
+        if (movingDock.isNotEmpty() || movingLibrary.isNotEmpty()) {
+            stage.invalidate()
         }
     }
     private var animatedViews: List<View> = emptyList()
@@ -728,6 +733,10 @@ class SceneHost(
             positionDock()
             movingDock = emptyList()
             movingLibrary = emptyList()
+            for (v in homeScreen.dock.allViews()) {
+                v.translationY = 0f
+            }
+            stage.invalidate()
         }
         transitionAnimator?.cancel()
         transitionAnimator = null

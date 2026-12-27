@@ -82,24 +82,15 @@ object RenderModelMapper {
             RouteId.S02, RouteId.S04, RouteId.S06a -> {
                 val key = state.heroKey
                 if (key.isNullOrBlank() || key == "default") {
-                    HeroShowcasePresentation(profileWp, null)
+                    HeroShowcasePresentation(profileWp, null, null)
                 } else {
                     when (key) {
-                        "app:com.netflix.ninja" -> HeroShowcasePresentation("builtin:dusk", "hero_netflix")
-                        "app:com.amazon.firetv.youtube" -> HeroShowcasePresentation("builtin:ocean", "hero_youtube")
-                        "app:com.amazon.cloud9", "local:browser" -> HeroShowcasePresentation("builtin:ocean", "hero_internet")
-                        "local:receiver" -> HeroShowcasePresentation("builtin:midnight", "hero_airplay")
-                        "app:com.amazon.venezia", "local:store" -> HeroShowcasePresentation("builtin:dusk", "hero_store")
-                        // Settings and custom apps without dedicated artwork keep the profile's wallpaper
-                        "local:settings" -> HeroShowcasePresentation(profileWp, "hero_settings")
-                        else -> {
-                            val item = itemsById[ItemId(key)]
-                            if (item != null) {
-                                HeroShowcasePresentation(profileWp, null, item.name)
-                            } else {
-                                HeroShowcasePresentation(profileWp, null)
-                            }
-                        }
+                        "app:com.netflix.ninja" -> HeroShowcasePresentation("builtin:dusk", null, null)
+                        "app:com.amazon.firetv.youtube" -> HeroShowcasePresentation("builtin:ocean", null, null)
+                        "app:com.amazon.cloud9", "local:browser" -> HeroShowcasePresentation("builtin:ocean", null, null)
+                        "local:receiver" -> HeroShowcasePresentation("builtin:midnight", null, null)
+                        "app:com.amazon.venezia", "local:store" -> HeroShowcasePresentation("builtin:dusk", null, null)
+                        else -> HeroShowcasePresentation(profileWp, null, null)
                     }
                 }
             }

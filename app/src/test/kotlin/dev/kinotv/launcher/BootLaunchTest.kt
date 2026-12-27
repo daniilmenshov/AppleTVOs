@@ -33,13 +33,13 @@ class BootLaunchTest {
     }
 
     @Test
-    fun seventhS11RowFitsAt125PercentAndS12StillHasSixRows() {
-        assertEquals(7, PreferencesGeometry.S11_ROW_COUNT)
+    fun eighthS11RowFitsAt125PercentAndS12StillHasSixRows() {
+        assertEquals(8, PreferencesGeometry.S11_ROW_COUNT)
         assertEquals(6, PreferencesGeometry.S12_ROW_COUNT)
-        assertEquals(878, PreferencesGeometry.s11RowTop(6))
-        assertEquals(92, PreferencesGeometry.s11RowHeight(1.25f))
-        assertTrue(PreferencesGeometry.s11RowFits(6, 1.25f))
-        assertTrue(PreferencesGeometry.s11RowTop(6) + PreferencesGeometry.s11RowHeight(1.25f) < PreferencesGeometry.PLATE_BOTTOM)
+        assertEquals(869, PreferencesGeometry.s11RowTop(7))
+        assertEquals(83, PreferencesGeometry.s11RowHeight(1.25f))
+        assertTrue(PreferencesGeometry.s11RowFits(7, 1.25f))
+        assertTrue(PreferencesGeometry.s11RowTop(7) + PreferencesGeometry.s11RowHeight(1.25f) < PreferencesGeometry.PLATE_BOTTOM)
     }
 
     @Test

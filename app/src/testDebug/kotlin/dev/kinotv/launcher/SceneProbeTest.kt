@@ -168,10 +168,19 @@ class SceneProbeTest {
         for (node in specS02) {
             val nid = node["id"] as String
             if (nid == "heroTitle") {
-                assertFalse("A personal wallpaper has no mandatory title", actualS02.containsKey(nid))
+                assertFalse("M6.8 removes top-left heroTitle from Home", actualS02.containsKey(nid))
                 continue
             }
-            val expected = (node["rect"] as List<Number>).map { it.toInt() }
+            if (nid == "up") {
+                assertFalse("M6.8 removes S03 upward chevron from Home dock", actualS02.containsKey(nid))
+                continue
+            }
+            val expected = when (nid) {
+                "clock" -> listOf(1629, 46, 241, 72)
+                "time" -> listOf(1645, 52, 150, 60)
+                "avatar" -> listOf(1804, 52, 60, 60)
+                else -> (node["rect"] as List<Number>).map { it.toInt() }
+            }
             val actual = actualS02[nid] ?: error("Missing node $nid in S02 bounds")
             assertEquals("S02 $nid x", expected[0], actual[0])
             assertEquals("S02 $nid y", expected[1], actual[1])
@@ -185,8 +194,8 @@ class SceneProbeTest {
         assertTrue("S05 must export background dock plate as bg:plate", s05Bounds["bg:plate"]!!.contentEquals(intArrayOf(39, 784, 1832, 230)))
         val s09Bounds = renderedBounds["S09"]!!
         assertFalse("S09 R1 must not render full-height slab plate", s09Bounds.containsKey("plate"))
-        assertTrue("S09 R1 must export ctrl_saver [1419,128,209,208]", s09Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1419, 128, 209, 208)))
-        assertTrue("S09 R1 must export ctrl_receiver [1646,128,209,96]", s09Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1646, 128, 209, 96)))
+        assertTrue("S09 R1 must export ctrl_saver [1301,128,272,248]", s09Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1301, 128, 272, 248)))
+        assertTrue("S09 R1 must export ctrl_receiver [1596,128,272,114]", s09Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1596, 128, 272, 114)))
         assertTrue("S09 must export background dock plate as bg:plate", s09Bounds["bg:plate"]!!.contentEquals(intArrayOf(39, 784, 1832, 230)))
 
         // 2. Render M3.1 new functional states
@@ -230,8 +239,8 @@ class SceneProbeTest {
             Action.Move(Direction.DOWN)
         ).next
         val s04LargeBounds = renderAndSave("S04-125", s04Large, localeTag = "ru", destDir = dest)
-        assertTrue("125% S04 must render available unpinned items", s04LargeBounds.containsKey("cell9"))
-        assertFalse("Pinned apps must not be duplicated in the library grid", s04LargeBounds.containsKey("cell10"))
+        assertTrue("125% S04 must render remaining 8 unpinned non-utility items", s04LargeBounds.containsKey("cell7"))
+        assertFalse("Pinned apps and relocated utilities must not appear in library grid", s04LargeBounds.containsKey("cell8"))
 
         val s11DeLarge = red.reduce(
             deBase.copy(layout = deBase.layout.copy(appearance = Appearance(fontScale = 1.25f))),

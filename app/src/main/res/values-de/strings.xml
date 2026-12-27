@@ -300,4 +300,8 @@
     <string name="search_title_new_profile">Neues Profil</string>
     <string name="search_placeholder_profile">Profilname</string>
     <string name="profile_default_save_preview">Speichern: %1$s</string>
+
+    <!-- M6.8 Library Cleanup & Settings System Utilities -->
+    <string name="settings_row_utilities">System-Hilfsprogramme</string>
+    <string name="settings_utilities_hint">Aus der Bibliothek verschobene Systemwerkzeuge.</string>
 </resources>

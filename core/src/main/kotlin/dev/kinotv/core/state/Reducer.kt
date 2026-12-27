@@ -1,6 +1,7 @@
 package dev.kinotv.core.state
 
 import dev.kinotv.core.model.Appearance
+import dev.kinotv.core.model.CatalogClassifier
 import dev.kinotv.core.model.ConfirmKind
 import dev.kinotv.core.model.ConfirmRequest
 import dev.kinotv.core.model.ControlTab
@@ -478,6 +479,7 @@ class KinoReducer(
                     ).copy(heroRevision = nextRev, userMovedHomeFocus = true)
                     Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
                 }
+                Direction.UP -> openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
                 else -> Transition(s)
             }
         }
@@ -485,7 +487,7 @@ class KinoReducer(
         return when (dir) {
             Direction.LEFT, Direction.RIGHT -> {
                 if (dir == Direction.LEFT && currentIdx == 0) {
-                    // Auto-repeat never jumps past pin0 onto clock; only a fresh press enters clock (M4.0 #2 / B3)
+                    // Auto-repeat never jumps past pin0 onto clock; only a fresh press enters clock (fallback entry to S09)
                     if (isRepeat) return Transition(s)
                     val updated = replaceTop(
                         s,
@@ -510,8 +512,7 @@ class KinoReducer(
                 Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
             }
             Direction.UP -> {
-                val shelfFrame = Frame(RouteId.S03, FocusId(RouteId.S03, "open"), preferredCol = currentIdx)
-                Transition(s.copy(stack = s.stack + shelfFrame))
+                openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
             }
             Direction.DOWN -> {
                 val libItems = s.libraryGridItems(libraryItems(s))
@@ -1844,6 +1845,14 @@ class KinoReducer(
                     replaceTop(next, next.top.copy(focus = nextFocus)),
                     listOf(Effect.Persist(updated, reqId), Effect.ShowToast("toast_restored"))
                 )
+            }
+            7 -> { // System utilities (0 = Recovery S25, 1..N = relocated Fire OS utilities)
+                if (valIdx == 0) {
+                    openRoute(s, RouteId.S25, "row0")
+                } else {
+                    val util = utilityItems(s).getOrNull(valIdx - 1) ?: return Transition(s)
+                    launchItem(s, util.id)
+                }
             }
             else -> Transition(s)
         }
@@ -3927,8 +3936,12 @@ class KinoReducer(
         0 -> 2 // RU, DE
         1 -> Layout.BUILTIN_WALLPAPERS.size
         2 -> s.activeLayout.currentProfile().hidden.size
+        7 -> 1 + utilityItems(s).size
         else -> 0
     }
+
+    fun utilityItems(s: UiState): List<Item> =
+        s.items.filter { CatalogClassifier.isUtility(it) && it.id != ItemId.LOCAL_RECOVERY }
 
     fun libraryItems(s: UiState): List<Item> {
         val profile = s.activeLayout.currentProfile()
@@ -3944,7 +3957,9 @@ class KinoReducer(
                 styleKey = "purple"
             )
         }
-        val base = s.items.filter { it.id !in hidden }
+        val base = s.items.filter {
+            it.id !in hidden && !CatalogClassifier.isSuppressed(it) && !CatalogClassifier.isUtility(it)
+        }
         val existingIds = base.map { it.id }.toSet()
         val combined = base + folderItems.filter { it.id !in hidden && it.id !in existingIds }
         val order = profile.appOrder
@@ -4022,7 +4037,7 @@ class KinoReducer(
         private const val S05C_ROW_COUNT = 2
         private const val S09_ROW_COUNT = 6
         private const val S09_VISIBLE_ROWS = 5
-        private const val S11_ROW_COUNT = 7
+        private const val S11_ROW_COUNT = 8
         private const val S12_ROW_COUNT = 6
         private const val S14_ROW_COUNT = 3
         private const val S25_ROW_COUNT = 3

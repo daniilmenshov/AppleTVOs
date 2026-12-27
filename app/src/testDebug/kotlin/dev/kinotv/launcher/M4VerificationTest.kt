@@ -404,7 +404,7 @@ class M4VerificationTest {
         val s09Overlay = s02Settled.copy(stack = s02Settled.stack + Frame(RouteId.S09, FocusId(RouteId.S09, "row0")))
         val pres = RenderModelMapper.resolveHeroShowcase(s09Overlay, emptyMap())
         assertEquals("builtin:dusk", pres.wallpaperId)
-        assertEquals("hero_netflix", pres.titleKey)
+        assertNull("M6.8 removes top-left hero title captions", pres.titleKey)
 
         // Bounded MediaWorkPool dedup + StartupGuard async exit-before-draw + crash loop
         val runs = AtomicInteger(0)

@@ -267,12 +267,12 @@ class M6AcceptanceProbeTest {
                 state = red.reduce(state, Action.Move(Direction.RIGHT)).next
             }
         }
-        // Also verify clock pill expands left for longer AM/PM format while keeping avatar pinned at x=1816
+        // Also verify clock pill expands left for longer AM/PM format while keeping avatar pinned at x=1804
         val (_, amBounds) = render("A_S02_clock_AM", state.copy(stack = listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0")))), dest, timeText = "9:41 AM")
         val amClock = amBounds["clock"]!!
         val amAvatar = amBounds["avatar"]!!
         assertEquals("Clock right edge stays anchored at 1870", 1870, amClock[0] + amClock[2])
-        assertEquals(1816, amAvatar[0])
+        assertEquals(1804, amAvatar[0])
 
         File(dest, "A_bounds_table.csv").writeText(table.toString())
     }
@@ -360,7 +360,7 @@ class M6AcceptanceProbeTest {
 
         val (_, homeBounds) = render("M63_home_no_wallpaper_heading", home, dest)
         assertFalse("Personal wallpaper must not force a title", homeBounds.containsKey("heroTitle"))
-        assertTrue("The dock keeps its real S03 upward action affordance", homeBounds.containsKey("up"))
+        assertFalse("M6.8 removes the old S03 upward chevron", homeBounds.containsKey("up"))
 
         val library = red.reduce(home, Action.Move(Direction.DOWN)).next
         val (stage, bounds) = render("M63_library_lifted_dock", library, dest)
@@ -487,15 +487,15 @@ class M6AcceptanceProbeTest {
         assertEquals("ctrl_saver", sR1.top.focus.node)
         val (_, r1Bounds) = render("D_S09_R1_saver", sR1, dest)
         assertFalse("R1 must not draw full-height slab plate", r1Bounds.containsKey("plate"))
-        assertTrue(r1Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1419, 128, 209, 208)))
-        assertTrue(r1Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1646, 128, 209, 96)))
-        assertTrue(r1Bounds["ctrl_settings"]!!.contentEquals(intArrayOf(1646, 240, 209, 96)))
-        assertTrue(r1Bounds["ctrl_all_apps"]!!.contentEquals(intArrayOf(1419, 352, 209, 96)))
-        assertTrue(r1Bounds["ctrl_manage_tiles"]!!.contentEquals(intArrayOf(1646, 352, 209, 96)))
-        assertTrue(r1Bounds["ctrl_profiles"]!!.contentEquals(intArrayOf(1419, 466, 94, 94)))
-        assertTrue(r1Bounds["ctrl_access"]!!.contentEquals(intArrayOf(1533, 466, 94, 94)))
-        assertTrue(r1Bounds["ctrl_recovery"]!!.contentEquals(intArrayOf(1647, 466, 94, 94)))
-        assertTrue(r1Bounds["ctrl_search"]!!.contentEquals(intArrayOf(1761, 466, 94, 94)))
+        assertTrue(r1Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1301, 128, 272, 248)))
+        assertTrue(r1Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1596, 128, 272, 114)))
+        assertTrue(r1Bounds["ctrl_settings"]!!.contentEquals(intArrayOf(1596, 262, 272, 114)))
+        assertTrue(r1Bounds["ctrl_all_apps"]!!.contentEquals(intArrayOf(1301, 396, 272, 114)))
+        assertTrue(r1Bounds["ctrl_manage_tiles"]!!.contentEquals(intArrayOf(1596, 396, 272, 114)))
+        assertTrue(r1Bounds["ctrl_profiles"]!!.contentEquals(intArrayOf(1301, 524, 122, 122)))
+        assertTrue(r1Bounds["ctrl_access"]!!.contentEquals(intArrayOf(1449, 524, 122, 122)))
+        assertTrue(r1Bounds["ctrl_recovery"]!!.contentEquals(intArrayOf(1597, 524, 122, 122)))
+        assertTrue(r1Bounds["ctrl_search"]!!.contentEquals(intArrayOf(1745, 524, 122, 122)))
 
         // Navigate R1 -> AirPlay pill, Settings, Manage Tiles, Circle row, then UP to tabs and RIGHT to Profiles (R2)
         val sRecv = red.reduce(sR1, Action.Move(Direction.RIGHT)).next
@@ -525,11 +525,11 @@ class M6AcceptanceProbeTest {
         assertEquals("Moving focus in R2 must not change activeProfile", "p0", sProf1.layout.activeProfile)
 
         val (r2Stage, r2Bounds) = render("D_S09_R2_profiles_4_plus_add", sProf1, dest)
-        assertTrue(r2Bounds["profile0"]!!.contentEquals(intArrayOf(1528 - 82, 212 - 82, 164, 164)))
-        assertTrue(r2Bounds["profile1"]!!.contentEquals(intArrayOf(1742 - 82, 212 - 82, 164, 164)))
-        assertTrue(r2Bounds["profile2"]!!.contentEquals(intArrayOf(1528 - 82, 434 - 82, 164, 164)))
-        assertTrue(r2Bounds["profile3"]!!.contentEquals(intArrayOf(1742 - 82, 434 - 82, 164, 164)))
-        assertTrue(r2Bounds["profile_add"]!!.contentEquals(intArrayOf(1528 - 82, 656 - 82, 164, 164)))
+        assertTrue(r2Bounds["profile0"]!!.contentEquals(intArrayOf(1456 - 84, 214 - 84, 168, 168)))
+        assertTrue(r2Bounds["profile1"]!!.contentEquals(intArrayOf(1716 - 84, 214 - 84, 168, 168)))
+        assertTrue(r2Bounds["profile2"]!!.contentEquals(intArrayOf(1456 - 84, 434 - 84, 168, 168)))
+        assertTrue(r2Bounds["profile3"]!!.contentEquals(intArrayOf(1716 - 84, 434 - 84, 168, 168)))
+        assertTrue(r2Bounds["profile_add"]!!.contentEquals(intArrayOf(1456 - 84, 654 - 84, 168, 168)))
         val addCaption = r2Bounds["profileLabel4"]!!
         assertTrue("R2 add caption clears dock", addCaption[1] + addCaption[3] < r2Bounds["bg:plate"]!![1])
 
@@ -779,6 +779,163 @@ class M6AcceptanceProbeTest {
             val (_, s17b) = render("F_S17_$tag", s17, dest, localeTag = "de", width = w, height = h)
             assertTrue("S17 fits inside ${w}x$h", s17b["plate"]!![1] + s17b["plate"]!![3] < s17b["bg:plate"]!![1])
         }
+    }
+
+    @Test
+    fun m68BugsNavigationAndCatalogCleanup() {
+        val red = KinoReducer()
+        val ctx = localizedCtx("ru")
+        val str = strFor(ctx)
+        val dest = File("build/m6_probes/m68").apply { mkdirs() }
+
+        val utilitySamples = listOf(
+            Item(ItemId.LOCAL_RECOVERY, str("tile_recovery"), null, true, "local:recovery", ItemCategory.LOCAL, "gray"),
+            Item(ItemId.app("app.airshow.tv"), "AirPlay Receiver", "app.airshow.tv", true, "app.airshow.tv", ItemCategory.APP, "purple"),
+            Item(ItemId.app("dev.kinotv.receiver.receiverlab"), "KinoTV Receiver", "dev.kinotv.receiver.receiverlab", true, "local:receiver", ItemCategory.APP, "purple"),
+            Item(ItemId.app("com.android.documentsui"), "Downloads", "com.android.documentsui", true, "downloads", ItemCategory.APP, "gray"),
+            Item(ItemId.app("com.amazon.tv.ime"), "Переключатель языка", "com.amazon.tv.ime", true, "language", ItemCategory.APP, "gray"),
+            Item(ItemId.app("com.amazon.tahoe"), "Amazon Kids", "com.amazon.tahoe", true, "kids", ItemCategory.APP, "blue"),
+            Item(ItemId.app("com.amazon.tv.screensaver"), "Bildschirmschoner", "com.amazon.tv.screensaver", true, "saver", ItemCategory.APP, "night"),
+            Item(ItemId.app("com.amazon.tv.profilepicker"), "Fire TV Profile UI", "com.amazon.tv.profilepicker", true, "profiles", ItemCategory.APP, "purple"),
+            Item(ItemId.app("com.amazon.ssm"), "System Status", "com.amazon.ssm", true, "status", ItemCategory.APP, "gray"),
+            Item(ItemId.app("com.amazon.tv.wsiw"), "What Should I Watch", "com.amazon.tv.wsiw", true, "wsiw", ItemCategory.APP, "blue"),
+            Item(ItemId.app("com.amazon.bueller.photos"), "Amazon Photos", "com.amazon.bueller.photos", true, "photos", ItemCategory.APP, "white")
+        )
+        val allItems = demoItems(str, "ru").filterNot { it.id == ItemId.LOCAL_RECOVERY } + utilitySamples
+
+        val base = UiState.initial(
+            layout = Layout.safeDefault(locale = "ru", onboarded = true),
+            capabilities = Capabilities(isDebugBuild = true, canOpenSystemSettings = true)
+        ).copy(
+            isResumed = true,
+            isVisible = true,
+            catalogLoaded = true,
+            items = allItems
+        )
+
+        // 1. Catalog cleanup: 8 utilities + duplicate AirPlay receiver excluded from Library; Amazon Photos stays
+        val libIds = red.libraryItems(base).map { it.id }.toSet()
+        assertFalse(ItemId.LOCAL_RECOVERY in libIds)
+        assertFalse(ItemId.app("app.airshow.tv") in libIds)
+        assertFalse(ItemId.app("dev.kinotv.receiver.receiverlab") in libIds)
+        assertFalse(ItemId.app("com.android.documentsui") in libIds)
+        assertFalse(ItemId.app("com.amazon.tv.ime") in libIds)
+        assertFalse(ItemId.app("com.amazon.tahoe") in libIds)
+        assertFalse(ItemId.app("com.amazon.tv.screensaver") in libIds)
+        assertFalse(ItemId.app("com.amazon.tv.profilepicker") in libIds)
+        assertFalse(ItemId.app("com.amazon.ssm") in libIds)
+        assertFalse(ItemId.app("com.amazon.tv.wsiw") in libIds)
+        assertTrue("Amazon Photos must remain visible in Library", ItemId.app("com.amazon.bueller.photos") in libIds)
+        assertTrue("Relocated utilities are exposed in Settings S11", red.utilityItems(base).size >= 7)
+
+        // 2. Enlarged clock capsule & no hero title & no S03 up chevron on Home
+        val (_, homeBounds) = render("M68_S02_enlarged_clock_no_hero", base.copy(heroKey = "app:com.netflix.ninja"), dest)
+        assertEquals(listOf(1629, 46, 241, 72), homeBounds["clock"]!!.toList())
+        assertEquals(listOf(1804, 52, 60, 60), homeBounds["avatar"]!!.toList())
+        assertFalse("Home must not show heroTitle", homeBounds.containsKey("heroTitle"))
+        assertFalse("Home must not show S03 up chevron", homeBounds.containsKey("up"))
+
+        // 3. New navigation: UP from every dock tile pin0..pin5 opens S09; Back restores that pin; LEFT from pin0 keeps clock fallback
+        var nav = base
+        for (col in 0..5) {
+            val s09 = red.reduce(nav, Action.Move(Direction.UP)).next
+            assertEquals("UP from pin$col must open S09", RouteId.S09, s09.top.id)
+            assertEquals("ctrl_saver", s09.top.focus.node)
+            val back = red.reduce(s09, Action.Back).next
+            assertEquals(RouteId.S02, back.top.id)
+            assertEquals("Back from S09 must restore pin$col", "pin$col", back.top.focus.node)
+            val lib = red.reduce(back, Action.Move(Direction.DOWN)).next
+            assertEquals(RouteId.S04, lib.top.id)
+            val backToDock = red.reduce(lib, Action.Move(Direction.UP)).next
+            assertEquals(RouteId.S02, backToDock.top.id)
+            assertEquals("UP from S04 row0 returns to pin$col", "pin$col", backToDock.top.focus.node)
+            if (col < 5) nav = red.reduce(backToDock, Action.Move(Direction.RIGHT)).next
+        }
+        val clockFocus = red.reduce(base, Action.Move(Direction.LEFT)).next
+        assertEquals("LEFT from pin0 keeps fallback clock focus", "clock", clockFocus.top.focus.node)
+        assertEquals(RouteId.S09, red.reduce(clockFocus, Action.Select).next.top.id)
+
+        // 4. Bug #1 & Bug #2 using real SceneHost across all 6 columns including repeated S04 bind (rebind=false)
+        val stage = StageLayout(ctx)
+        val scene = SceneHost(ctx, stage, str, { k, a -> String.format(str(k), *a) }, { null to false })
+        val frameDelay = org.robolectric.shadows.ShadowChoreographer.getFrameDelay()
+        val paused = org.robolectric.shadows.ShadowChoreographer.isPaused()
+        val main = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
+            fun show(st: UiState, snap: Boolean) {
+                scene.render(RenderModelMapper.map(st, red, "21:41", "27 декабря"), true, snap)
+                stage.measure(
+                    View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+                )
+                stage.layout(0, 0, 1920, 1080)
+            }
+            var cur = base
+            show(cur, true)
+            for (col in 0..5) {
+                val lib0 = red.reduce(cur, Action.Move(Direction.DOWN)).next
+                show(lib0, false)
+                main.idleFor(40, java.util.concurrent.TimeUnit.MILLISECONDS)
+                // Reverse mid-flight back to Home
+                val backHome = red.reduce(lib0, Action.Back).next
+                show(backHome, false)
+                main.idleFor(700, java.util.concurrent.TimeUnit.MILLISECONDS)
+                val plate = findViewByNodeId(stage, "plate")!!
+                assertEquals("pin$col plate.translationY resets to 0", 0f, plate.translationY, 0.01f)
+                val shadowCastCount = (0..5).count { i ->
+                    val t = findViewByNodeId(stage, "pin$i") as TileView
+                    assertEquals("pin$i translationY resets to 0", 0f, t.translationY, 0.01f)
+                    t.castsFocusShadow
+                }
+                assertTrue("At most one dock tile casts focus shadow", shadowCastCount <= 1)
+                if (col < 5) cur = red.reduce(backHome, Action.Move(Direction.RIGHT)).next
+            }
+            // Repeated S04 bind (cell0 -> cell1 hits memoized rebind=false path) must keep peek0..peek5 GONE
+            val s04a = red.reduce(base, Action.Move(Direction.DOWN)).next
+            show(s04a, true)
+            val s04b = red.reduce(s04a, Action.Move(Direction.RIGHT)).next
+            show(s04b, true)
+            for (i in 0..5) {
+                val peek = findViewByNodeId(stage, "peek$i")
+                assertTrue("S04 repeated bind keeps peek$i GONE", peek == null || peek.visibility == View.GONE)
+            }
+            // Save S04 rebind render
+            val bmp = android.graphics.Bitmap.createBitmap(1920, 1080, android.graphics.Bitmap.Config.ARGB_8888)
+            stage.draw(android.graphics.Canvas(bmp))
+            File(dest, "M68_S04_rebind_no_peeks.png").outputStream().use {
+                bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+            bmp.recycle()
+        } finally {
+            scene.cancelAnimations()
+            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(frameDelay)
+            org.robolectric.shadows.ShadowChoreographer.setPaused(paused)
+        }
+
+        // 5. Enlarged S09 567x518 screenshot
+        val s09Open = red.reduce(base, Action.Move(Direction.UP)).next
+        render("M68_S09_enlarged_567x518", s09Open, dest)
+
+        // 6. Settings S11 row 7 System Utilities (RU 100% + DE 125%)
+        val s11Base = red.reduce(base, Action.DebugOpenScenario(RouteId.S11)).next
+        val s11UtilRow = s11Base.copy(
+            settingsDetailRow = 7,
+            stack = listOf(Frame(RouteId.S11, FocusId(RouteId.S11, "row7")))
+        )
+        val s11UtilVal = red.reduce(s11UtilRow, Action.Select).next
+        assertEquals("value0", s11UtilVal.top.focus.node)
+        assertEquals(RouteId.S25, red.reduce(s11UtilVal, Action.Select).next.top.id)
+        val (_, s11RuBounds) = render("M68_S11_utilities_ru100", s11UtilVal, dest, localeTag = "ru")
+        assertTrue("row7 fits inside S11 plate", s11RuBounds["row7"]!![1] + s11RuBounds["row7"]!![3] <= 994)
+
+        val s11De125 = s11UtilRow.copy(
+            layout = s11UtilRow.layout.copy(locale = "de", appearance = Appearance(fontScale = 1.25f)),
+            capabilities = s11UtilRow.capabilities.copy(systemFontScale = 1.25f)
+        )
+        val (_, s11DeBounds) = render("M68_S11_utilities_de125", s11De125, dest, localeTag = "de")
+        assertTrue("DE 125% row7 fits inside S11 plate", s11DeBounds["row7"]!![1] + s11DeBounds["row7"]!![3] <= 994)
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

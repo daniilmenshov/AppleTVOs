@@ -101,6 +101,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
                 field = value
                 invalidateCardShader = true
                 invalidate()
+                (parent as? View)?.invalidate()
             }
         }
 
@@ -297,6 +298,9 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         rotationY = direction * 2.4f
         lightDirection = direction * 4f
         invalidate()
+        if (castsFocusShadow || castsAmbientShadow) {
+            (parent as? View)?.invalidate()
+        }
     }
 
     /** Focus is measured in virtual pixels, separately from the transient OK scale. */

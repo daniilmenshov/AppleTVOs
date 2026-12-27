@@ -209,15 +209,15 @@ internal class ControlGlassTileView(
         titlePaint.color = fg
         titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
         titlePaint.textAlign = Paint.Align.CENTER
-        titlePaint.textSize = (22f * fontScale.coerceAtMost(1.16f) * stageScale).coerceAtLeast(10f)
-        val availW = (w - 28f * stageScale).coerceAtLeast(1f)
+        titlePaint.textSize = (25f * fontScale.coerceAtMost(1.16f) * stageScale).coerceAtLeast(10f)
+        val availW = (w - 30f * stageScale).coerceAtLeast(1f)
         val drawn = Theme.ellipsizeText(title, titlePaint, availW)
         canvas.drawText(drawn, w / 2f, Theme.centeredBaseline(h * 0.70f, h * 0.22f, titlePaint), titlePaint)
     }
 
     private fun drawWidePill(canvas: Canvas, w: Float, h: Float, fg: Int, subFg: Int, iconColor: Int) {
         val padStart = 20f * stageScale
-        val badgeD = h * 0.56f
+        val badgeD = h * 0.50f
         val iconSide = (if (iconBadgeBackdrop) badgeD * 0.64f else h * 0.44f).toInt().coerceAtLeast(18)
         val iconCenterX = padStart + (if (iconBadgeBackdrop) badgeD / 2f else iconSide / 2f)
         if (iconBadgeBackdrop) {
@@ -231,12 +231,12 @@ internal class ControlGlassTileView(
             d.setBounds(il, it, il + iconSide, it + iconSide)
             d.draw(canvas)
         }
-        val textX = padStart + (if (iconBadgeBackdrop) badgeD else iconSide.toFloat()) + 13f * stageScale
+        val textX = padStart + (if (iconBadgeBackdrop) badgeD else iconSide.toFloat()) + 12f * stageScale
         val availW = (w - textX - 14f * stageScale).coerceAtLeast(1f)
         titlePaint.color = fg
         titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
         titlePaint.textAlign = Paint.Align.LEFT
-        titlePaint.textSize = (20.5f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
+        titlePaint.textSize = (22f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
         val sub = subtitle?.takeIf { it.isNotBlank() }
         if (sub != null) {
             val drawnT = Theme.ellipsizeText(title, titlePaint, availW)
@@ -244,7 +244,7 @@ internal class ControlGlassTileView(
             subPaint.color = subFg
             subPaint.typeface = Theme.typeface(400)
             subPaint.textAlign = Paint.Align.LEFT
-            subPaint.textSize = (17.5f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(9f)
+            subPaint.textSize = (19f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(9f)
             val drawnS = Theme.ellipsizeText(sub, subPaint, availW)
             canvas.drawText(drawnS, textX, Theme.centeredBaseline(h * 0.49f, h * 0.32f, subPaint), subPaint)
         } else {
@@ -262,12 +262,12 @@ internal class ControlGlassTileView(
             d.setBounds(il, it, il + iconSide, it + iconSide)
             d.draw(canvas)
         }
-        val textX = padStart + iconSide + 13f * stageScale
+        val textX = padStart + iconSide + 12f * stageScale
         val availW = (w - textX - 14f * stageScale).coerceAtLeast(1f)
         titlePaint.color = fg
         titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
         titlePaint.textAlign = Paint.Align.LEFT
-        titlePaint.textSize = (20f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
+        titlePaint.textSize = (22f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
         drawWrappedLabel(canvas, title, textX, availW, h)
     }
 
@@ -280,7 +280,7 @@ internal class ControlGlassTileView(
         }
         // Single-word labels (e.g. "Einstellungen") smoothly shrink to stay on one crisp unbroken line
         if (!text.contains(' ') && !text.contains('-')) {
-            val fittedSize = (titlePaint.textSize * (availW / measured)).coerceAtLeast(14.5f * stageScale)
+            val fittedSize = (titlePaint.textSize * (availW / measured)).coerceAtLeast(13f * stageScale)
             titlePaint.textSize = fittedSize
             val drawn = Theme.ellipsizeText(text, titlePaint, availW)
             canvas.drawText(drawn, x, Theme.centeredBaseline(0f, h, titlePaint), titlePaint)

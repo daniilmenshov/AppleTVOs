@@ -3,6 +3,7 @@ package dev.kinotv.launcher.system
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import dev.kinotv.core.model.CatalogClassifier
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.ItemCategory
 import dev.kinotv.core.model.ItemId
@@ -22,7 +23,8 @@ data class RawAppEntry(
 /**
  * Pure testable catalog deduplication & sorting helper (T16, T19).
  * Priority: Leanback entry wins over regular MAIN/LAUNCHER for the same packageName.
- * Excludes own packageName. Sorts by pinnedOrder -> localized Collator -> packageName.
+ * Excludes own packageName and duplicate AirPlay receiver packages (keeping ItemId.LOCAL_RECEIVER).
+ * Sorts by pinnedOrder -> localized Collator -> packageName.
  */
 object CatalogMerger {
     fun merge(
@@ -35,6 +37,7 @@ object CatalogMerger {
         val byPackage = LinkedHashMap<String, RawAppEntry>()
         for (entry in entries) {
             if (entry.packageName == ownPackageName) continue
+            if (CatalogClassifier.isSuppressedPackage(entry.packageName)) continue
             if (!entry.enabled || !entry.exported) continue
             val existing = byPackage[entry.packageName]
             if (existing == null || (entry.isLeanback && !existing.isLeanback)) {
@@ -98,11 +101,11 @@ class FireCatalog(
         queryIntent(pm, Intent.CATEGORY_LEANBACK_LAUNCHER, isLeanback = true, out = entries)
         queryIntent(pm, Intent.CATEGORY_LAUNCHER, isLeanback = false, out = entries)
 
+        // LOCAL_RECOVERY lives under Settings (S11 -> Recovery / System Utilities) instead of Library
         val localItems = listOf(
             Item(ItemId.LOCAL_RECEIVER, localizedLabel("tile_airplay"), null, true, "local:receiver", ItemCategory.LOCAL, "purple"),
             Item(ItemId.LOCAL_SETTINGS, localizedLabel("tile_settings"), null, true, "local:settings", ItemCategory.LOCAL, "gray"),
-            Item(ItemId.LOCAL_SEARCH, localizedLabel("tile_search"), null, true, "local:search", ItemCategory.LOCAL, "night"),
-            Item(ItemId.LOCAL_RECOVERY, localizedLabel("tile_recovery"), null, true, "local:recovery", ItemCategory.LOCAL, "gray")
+            Item(ItemId.LOCAL_SEARCH, localizedLabel("tile_search"), null, true, "local:search", ItemCategory.LOCAL, "night")
         )
 
         return CatalogMerger.merge(

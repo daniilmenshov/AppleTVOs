@@ -229,7 +229,7 @@ class AuditRegressionTest {
 
     @Test
     fun A4_unifiedFontScale125UsesFiveColumnsEverywhere() {
-        val extraItems = (0 until 6).map { index ->
+        val extraItems = (0 until 8).map { index ->
             val packageName = "com.example.access$index"
             Item(ItemId.app(packageName), "Access $index", packageName, true, "dl")
         }
@@ -421,13 +421,13 @@ class AuditRegressionTest {
         val staleIgnored = r.reduce(settled, Action.HeroReady(rev1, ItemId.app("com.amazon.firetv.youtube").raw)).next
         val model = RenderModelMapper.map(staleIgnored, r, "21:41", "24 декабря")
         assertEquals("builtin:midnight", model.wallpaperId)
-        assertEquals("hero_airplay", model.heroTitleKey)
+        assertNull("M6.8 removes top-left hero titles on S02", model.heroTitleKey)
 
         // Item without dedicated hero art (local:settings) preserves profile's wallpaper
         val settingsSettled = staleIgnored.copy(heroKey = ItemId.LOCAL_SETTINGS.raw)
         val settingsModel = RenderModelMapper.map(settingsSettled, r, "21:41", "24 декабря")
         assertEquals(staleIgnored.activeLayout.currentProfile().wallpaper, settingsModel.wallpaperId)
-        assertEquals("hero_settings", settingsModel.heroTitleKey)
+        assertNull("M6.8 removes top-left hero titles on S02", settingsModel.heroTitleKey)
     }
 
     @Test

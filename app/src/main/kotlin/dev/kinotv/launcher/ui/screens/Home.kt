@@ -114,7 +114,7 @@ class Home(
             heroBitmap = heroBitmap,
             snap = snap,
             suppressVisualFocus = suppressVisualFocus,
-            showUpChevron = !isReorder
+            showUpChevron = false
         )
 
         if (isReorder) {
@@ -138,13 +138,8 @@ class Home(
             } else {
                 reorderHint.visibility = View.GONE
             }
-            if (heroTitleText.isNotBlank()) {
-                heroTitle.visibility = View.VISIBLE
-                heroTitle.text = heroTitleText
-                heroTitle.stageScale = scale
-            } else {
-                heroTitle.visibility = View.GONE
-            }
+            // M6.8: completely remove top-left hero captions ("Кино и сериалы", etc.) on Home
+            heroTitle.visibility = View.GONE
             if (hideClock) {
                 clock.setVisible(false)
             } else {
