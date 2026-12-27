@@ -125,6 +125,60 @@ class LaunchResolver(private val context: Context) : AppOpener {
         return startSafely(intent, AppLinks.SILK_PACKAGE)
     }
 
+    fun openYouTubeMusic(strategy: YtMusicStrategy = YtMusicStrategy.AUTO): Result<Unit> {
+        val pm = context.packageManager
+        val tryAppDeepLink = {
+            if (AppLinks.isAllowedYtMusicUrl(AppLinks.YT_MUSIC_APP_URL)) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppLinks.YT_MUSIC_APP_URL)).apply {
+                    `package` = AppLinks.YOUTUBE_TV_PACKAGE
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val canResolve = try {
+                    intent.resolveActivity(pm) != null
+                } catch (_: Exception) {
+                    false
+                }
+                if (canResolve) startSafely(intent, AppLinks.YOUTUBE_TV_PACKAGE) else null
+            } else null
+        }
+        val trySilkWeb = {
+            if (AppLinks.isAllowedYtMusicUrl(AppLinks.YT_MUSIC_WEB_URL)) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppLinks.YT_MUSIC_WEB_URL)).apply {
+                    `package` = AppLinks.SILK_PACKAGE
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val canResolve = try {
+                    intent.resolveActivity(pm) != null
+                } catch (_: Exception) {
+                    false
+                }
+                if (canResolve) startSafely(intent, AppLinks.SILK_PACKAGE) else null
+            } else null
+        }
+        val steps: List<() -> Result<Unit>?> = when (strategy) {
+            YtMusicStrategy.AUTO -> listOf(
+                tryAppDeepLink,
+                trySilkWeb,
+                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE) }
+            )
+            YtMusicStrategy.YOUTUBE -> listOf(
+                tryAppDeepLink,
+                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE) }
+            )
+            YtMusicStrategy.SILK_WEB -> listOf(
+                trySilkWeb
+            )
+        }
+        var lastFailure: Result<Unit>? = null
+        for (step in steps) {
+            val res = step() ?: continue
+            if (res.isSuccess) return res
+            lastFailure = res
+        }
+        val fallbackPkg = if (strategy == YtMusicStrategy.SILK_WEB) AppLinks.SILK_PACKAGE else AppLinks.YOUTUBE_TV_PACKAGE
+        return lastFailure ?: Result.failure(LaunchFailureException(Failure.MissingApp(fallbackPkg)))
+    }
+
     fun isPackageAvailable(packageName: String): Boolean = try {
         val info = context.packageManager.getApplicationInfo(packageName, 0)
         info.enabled

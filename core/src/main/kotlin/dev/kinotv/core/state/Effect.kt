@@ -11,6 +11,11 @@ sealed interface Effect {
     data class Launch(val itemId: ItemId, val requestId: Long) : Effect
     data class LaunchPackage(val packageName: String, val requestId: Long) : Effect
     data object OpenSystemSettings : Effect
+    data object OpenWifiSettings : Effect
+    data object OpenBluetoothSettings : Effect
+    data object RefreshNetworkStatus : Effect
+    data class OpenYouTubeMusic(val requestId: Long) : Effect
+    data object CycleYtMusicStrategy : Effect
     data class OpenBootLaunchSettings(val locale: String) : Effect
     data class OpenAppInfo(val packageName: String) : Effect
     data class OpenBrowserQuery(val query: String) : Effect

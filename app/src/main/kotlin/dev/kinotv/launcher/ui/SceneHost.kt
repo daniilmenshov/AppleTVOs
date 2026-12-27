@@ -18,6 +18,7 @@ import dev.kinotv.launcher.ui.screens.Home
 import dev.kinotv.launcher.ui.screens.Library
 import dev.kinotv.launcher.ui.screens.Preferences
 import dev.kinotv.launcher.ui.screens.ProfilePicker
+import dev.kinotv.launcher.ui.screens.Recents
 import dev.kinotv.launcher.ui.screens.Recovery
 import dev.kinotv.launcher.ui.screens.Search
 import dev.kinotv.launcher.ui.screens.Setup
@@ -51,7 +52,7 @@ class SceneHost(
     iconLoader: AppIconLoader = AppIconLoader(context, imageCache, queryPackageManager = false)
 ) {
     private enum class ScreenSlot {
-        SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, SEARCH, CONTROL, PROFILE_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
+        SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, RECENTS, SEARCH, CONTROL, PROFILE_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
     }
 
     val heroView = HeroView(context, imageCache)
@@ -61,6 +62,7 @@ class SceneHost(
     private val libraryScreen = Library(context, stage, str, iconLoader, resolveDrawable, homeScreen.dock)
     private val tileMenuScreen = TileMenu(context, stage, str, iconLoader, resolveDrawable)
     private val folderScreen = Folder(context, stage, str, iconLoader, resolveDrawable)
+    private val recentsScreen = Recents(context, stage, str, iconLoader, resolveDrawable)
     private val searchScreen = Search(context, stage, str, strFmt)
     private val controlScreen = Control(context, stage, heroView.glass, str, strFmt)
     private val profilePickerScreen = ProfilePicker(context, stage, str)
@@ -136,6 +138,7 @@ class SceneHost(
         libraryScreen.attach()
         tileMenuScreen.attach()
         folderScreen.attach()
+        recentsScreen.attach()
         searchScreen.attach()
         controlScreen.attach()
         profilePickerScreen.attach()
@@ -180,6 +183,7 @@ class SceneHost(
             ScreenSlot.LIBRARY -> libraryScreen.setVisible(visible)
             ScreenSlot.TILE_MENU -> tileMenuScreen.setVisible(visible)
             ScreenSlot.FOLDER -> folderScreen.setVisible(visible)
+            ScreenSlot.RECENTS -> recentsScreen.setVisible(visible)
             ScreenSlot.SEARCH -> searchScreen.setVisible(visible)
             ScreenSlot.CONTROL -> controlScreen.setVisible(visible)
             ScreenSlot.PROFILE_PICKER -> profilePickerScreen.setVisible(visible)
@@ -203,6 +207,7 @@ class SceneHost(
         RouteId.S04 -> ScreenSlot.LIBRARY
         RouteId.S05, RouteId.S05b, RouteId.S05c -> ScreenSlot.TILE_MENU
         RouteId.S06b -> ScreenSlot.FOLDER
+        RouteId.S07 -> ScreenSlot.RECENTS
         RouteId.S08 -> ScreenSlot.SEARCH
         RouteId.S09 -> ScreenSlot.CONTROL
         RouteId.S10 -> ScreenSlot.PROFILE_PICKER
@@ -395,6 +400,7 @@ class SceneHost(
             RouteId.S05b -> tileMenuScreen.bindS05b(state, model.itemsById, app, scale, heroBmp)
             RouteId.S05c -> tileMenuScreen.bindS05c(state, app, scale, heroBmp)
             RouteId.S06b -> folderScreen.bind(state, model.itemsById, app, scale, heroBmp)
+            RouteId.S07 -> recentsScreen.bind(state, model.itemsById, app, scale, heroBmp)
             RouteId.S08 -> searchScreen.bind(state, model.searchResults, app, scale)
             RouteId.S09 -> controlScreen.bind(state, app, scale, model.timeText)
             RouteId.S10 -> profilePickerScreen.bind(state, app, scale, snap = snap)
@@ -472,6 +478,7 @@ class SceneHost(
             ScreenSlot.LIBRARY -> libraryScreen.allViews()
             ScreenSlot.TILE_MENU -> tileMenuScreen.modalViews()
             ScreenSlot.FOLDER -> folderScreen.modalViews()
+            ScreenSlot.RECENTS -> recentsScreen.modalViews()
             ScreenSlot.CONTROL -> controlScreen.panelViews()
             ScreenSlot.RECOVERY -> recoveryScreen.modalViews()
             ScreenSlot.SHEET -> sheet.modalViews()
@@ -551,6 +558,10 @@ class SceneHost(
             }
             activeRoute == RouteId.S06b -> {
                 val targets = folderScreen.modalViews().filter { it.visibility == View.VISIBLE }
+                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+            activeRoute == RouteId.S07 -> {
+                val targets = recentsScreen.modalViews().filter { it.visibility == View.VISIBLE }
                 animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
             }
             activeRoute == RouteId.S25 -> {
@@ -766,6 +777,7 @@ class SceneHost(
         RouteId.S05b,
         RouteId.S05c,
         RouteId.S06b,
+        RouteId.S07,
         RouteId.S09,
         RouteId.S13,
         RouteId.S15,

@@ -128,6 +128,13 @@ object FriendlyAppLabels {
                 iconKey = "local:recovery",
                 unavailableStyle = false
             )
+            ItemId.LOCAL_YT_MUSIC -> ResolvedFallback(
+                title = str("tile_yt_music"),
+                subtitle = null,
+                styleKey = "white",
+                iconKey = "local:yt_music",
+                unavailableStyle = false
+            )
             else -> {
                 val friendly = pkg?.substringAfterLast('.')?.replaceFirstChar { it.uppercaseChar() } ?: str("tile_empty")
                 ResolvedFallback(

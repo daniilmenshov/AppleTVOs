@@ -175,7 +175,11 @@ data class UiState(
     val receiverStopRequestedByUser: Boolean = false,
     val receiverAwaitingVisibleReturn: Boolean = false,
     val receiverReturnGraceRequestId: Long? = null,
-    val s09Tab: ControlTab = ControlTab.CONTROLS
+    val s09Tab: ControlTab = ControlTab.CONTROLS,
+    val networkConnected: Boolean? = null,
+    val networkTransport: String? = null,
+    val ytMusicStrategy: String = "auto",
+    val pendingLaunchItemId: ItemId? = null
 ) {
     val top: Frame
         get() = stack.lastOrNull() ?: Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))

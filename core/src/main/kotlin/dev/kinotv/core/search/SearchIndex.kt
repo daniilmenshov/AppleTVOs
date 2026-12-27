@@ -16,7 +16,12 @@ class SearchIndex {
         "магазин" to listOf("store", "appstore", "venezia", "com.amazon.venezia"),
         "настройки" to listOf("settings", "einstellungen", "local:settings"),
         "einstellungen" to listOf("settings", "настройки", "local:settings"),
-        "airplay" to listOf("airshow", "прием экрана", "bildschirm", "local:receiver")
+        "airplay" to listOf("airshow", "прием экрана", "bildschirm", "local:receiver"),
+        "ютуб музыка" to listOf("youtube music", "yt music", "local:yt_music"),
+        "youtube music" to listOf("yt music", "ютуб музыка", "local:yt_music"),
+        "yt music" to listOf("youtube music", "ютуб музыка", "local:yt_music"),
+        "музыка" to listOf("music", "musik", "youtube music", "local:yt_music"),
+        "musik" to listOf("music", "музыка", "youtube music", "local:yt_music")
     )
 
     fun search(

@@ -12,6 +12,7 @@ object AccessibilityLabels {
         RouteId.S05 -> "menu_move"
         RouteId.S06a -> "reorder_title"
         RouteId.S06b -> "folder_default_title"
+        RouteId.S07 -> "recents_title"
         RouteId.S08 -> "search_title"
         RouteId.S09 -> "control_title"
         RouteId.S10 -> "control_profiles"

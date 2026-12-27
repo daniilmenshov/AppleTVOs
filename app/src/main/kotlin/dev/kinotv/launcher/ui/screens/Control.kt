@@ -21,14 +21,14 @@ import dev.kinotv.launcher.ui.widgets.ControlGlassTileView
 import dev.kinotv.launcher.ui.widgets.SharedGlassBackdrop
 
 /**
- * S09 Control Center (R1) & Quick Profiles tab (R2) scaled to M6.8 567x518 geometry:
+ * S09 Control Center (R1) & Quick Profiles tab (R2) scaled to M6.8/M6.9 567x518 geometry:
  * - Zero full-height slab! Independent floating clear Liquid Glass controls share a single 480x270 blur.
  * - Header y=46..114: 32px right-aligned clock beside white 68x68 active tab pill & 48x48 profile avatar.
  * - R1 Controls (x=1301..1868, y=128..646, 567x518, clearance 138px above dock y=784):
- *   - Left big square 272x248 R=54: Заставка (S09_SAVER)
- *   - Right pills 272x114 R=54 (20px gap): AirPlay (cyan accent) & Настройки
- *   - Middle capsules 272x114 R=54 (20px gap): Все приложения & Правка
- *   - Bottom row 4 circles d=122 step 148 (y=524..646): Профили, Доступ, Восстановление, Поиск
+ *   - Left big square 272x248 R=54: AirPlay (S09_RECEIVER, cyan accent + live state)
+ *   - Right pills 272x114 R=54 (20px gap): Wi-Fi (live status) & Bluetooth
+ *   - Middle capsules 272x114 R=54 (20px gap): Недавние (S07) & Настройки (S11)
+ *   - Bottom row 4 circles d=122 step 148 (y=524..646): Профили, Поиск, Заставка, Правка
  * - R2 Profiles: 2-column 168px portrait grid clearing the dock cleanly (row3 label bottom = 780 < 784).
  */
 internal class Control(
@@ -55,24 +55,28 @@ internal class Control(
         drawSubtleBorder = true
     }
 
-    // R1 floating controls matching Apple tvOS 26 proportions in enlarged M6.8 scale
-    private val btnSaver = makeTile(ControlGlassTileView.Style.LARGE_SQUARE, 54f, R.drawable.ic_panel_saver)
-    private val btnReceiver = makeTile(ControlGlassTileView.Style.WIDE_PILL, 54f, R.drawable.ic_panel_airplay).apply {
+    // R1 floating controls — M6.9 layout in 567x518 geometry (x=1301..1868, y=128..646):
+    // Big left: AirPlay; Right top pills: Wi-Fi, Bluetooth; Middle capsules: Recents, Settings;
+    // Bottom 4 circles: Profiles, Search, Saver, Edit Tiles.
+    private val btnReceiver = makeTile(ControlGlassTileView.Style.LARGE_SQUARE, 54f, R.drawable.ic_panel_airplay).apply {
         accentIconColor = 0xFF00D4FF.toInt()
     }
-    private val btnSettings = makeTile(ControlGlassTileView.Style.WIDE_PILL, 54f, R.drawable.ic_panel_settings).apply {
+    private val btnWifi = makeTile(ControlGlassTileView.Style.WIDE_PILL, 54f, R.drawable.ic_panel_wifi).apply {
         iconBadgeBackdrop = true
     }
-    private val btnAllApps = makeTile(ControlGlassTileView.Style.CAPSULE, 54f, R.drawable.ic_panel_all_apps)
-    private val btnManageTiles = makeTile(ControlGlassTileView.Style.CAPSULE, 54f, R.drawable.ic_panel_edit)
+    private val btnBluetooth = makeTile(ControlGlassTileView.Style.WIDE_PILL, 54f, R.drawable.ic_panel_bluetooth).apply {
+        iconBadgeBackdrop = true
+    }
+    private val btnRecents = makeTile(ControlGlassTileView.Style.CAPSULE, 54f, R.drawable.ic_panel_recents)
+    private val btnSettings = makeTile(ControlGlassTileView.Style.CAPSULE, 54f, R.drawable.ic_panel_settings)
     private val btnProfiles = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_profiles)
-    private val btnAccess = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_access)
-    private val btnRecovery = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_recovery)
     private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_search)
+    private val btnSaver = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_saver)
+    private val btnManageTiles = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_edit)
 
     private val controlTiles: List<ControlGlassTileView> = listOf(
-        btnSaver, btnReceiver, btnSettings, btnAllApps, btnManageTiles,
-        btnProfiles, btnAccess, btnRecovery, btnSearch
+        btnReceiver, btnWifi, btnBluetooth, btnRecents, btnSettings,
+        btnProfiles, btnSearch, btnSaver, btnManageTiles
     )
 
     // R2 Quick Profiles pool (up to MAX_PROFILES = 6 slots)
@@ -128,15 +132,15 @@ internal class Control(
         addControl(tabProfiles, FocusGraph.S09_TAB_PROFILES, 1820, 56, 48, 48, z = 6.3f)
 
         // R1 Controls enlarged 567x518 geometry (x=1301..1868, y=128..646)
-        addControl(btnSaver, FocusGraph.S09_SAVER, 1301, 128, 272, 248)
-        addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1596, 128, 272, 114)
-        addControl(btnSettings, FocusGraph.S09_SETTINGS, 1596, 262, 272, 114)
-        addControl(btnAllApps, FocusGraph.S09_ALL_APPS, 1301, 396, 272, 114)
-        addControl(btnManageTiles, FocusGraph.S09_MANAGE_TILES, 1596, 396, 272, 114)
+        addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1301, 128, 272, 248)
+        addControl(btnWifi, FocusGraph.S09_WIFI, 1596, 128, 272, 114)
+        addControl(btnBluetooth, FocusGraph.S09_BLUETOOTH, 1596, 262, 272, 114)
+        addControl(btnRecents, FocusGraph.S09_RECENTS, 1301, 396, 272, 114)
+        addControl(btnSettings, FocusGraph.S09_SETTINGS, 1596, 396, 272, 114)
         addControl(btnProfiles, FocusGraph.S09_PROFILES, 1301, 524, 122, 122)
-        addControl(btnAccess, FocusGraph.S09_ACCESS, 1449, 524, 122, 122)
-        addControl(btnRecovery, FocusGraph.S09_RECOVERY, 1597, 524, 122, 122)
-        addControl(btnSearch, FocusGraph.S09_SEARCH, 1745, 524, 122, 122)
+        addControl(btnSearch, FocusGraph.S09_SEARCH, 1449, 524, 122, 122)
+        addControl(btnSaver, FocusGraph.S09_SAVER, 1597, 524, 122, 122)
+        addControl(btnManageTiles, FocusGraph.S09_MANAGE_TILES, 1745, 524, 122, 122)
 
         // R2 Quick Profiles: 168px circular portraits balanced inside x=1301..1868, clearing the dock (row3 label bottom = 780 < 784)
         for (i in 0 until Layout.MAX_PROFILES) {
@@ -247,16 +251,24 @@ internal class Control(
             ReceiverConnectionState.OFF -> str("receiver_state_off")
         }
 
+        val wifiSub = when {
+            state.networkConnected == false -> str("net_offline")
+            state.networkTransport == "ethernet" -> str("net_ethernet")
+            state.networkTransport == "wifi" -> str("net_wifi")
+            state.networkConnected == true -> str("net_connected")
+            else -> null
+        }
+
         val specs = listOf(
-            Triple(btnSaver, FocusGraph.S09_SAVER, str("control_saver") to null),
             Triple(btnReceiver, FocusGraph.S09_RECEIVER, str("tile_airplay") to receiverSub),
+            Triple(btnWifi, FocusGraph.S09_WIFI, str("control_wifi") to wifiSub),
+            Triple(btnBluetooth, FocusGraph.S09_BLUETOOTH, str("control_bluetooth") to str("control_bluetooth_sub")),
+            Triple(btnRecents, FocusGraph.S09_RECENTS, str("control_recents") to null),
             Triple(btnSettings, FocusGraph.S09_SETTINGS, str("control_settings") to null),
-            Triple(btnAllApps, FocusGraph.S09_ALL_APPS, str("control_all_apps") to null),
-            Triple(btnManageTiles, FocusGraph.S09_MANAGE_TILES, (if (state.tileEditMode) str("control_manage_tiles_done") else str("control_edit_short")) to null),
             Triple(btnProfiles, FocusGraph.S09_PROFILES, str("control_profiles") to null),
-            Triple(btnAccess, FocusGraph.S09_ACCESS, str("control_access") to null),
-            Triple(btnRecovery, FocusGraph.S09_RECOVERY, str("control_recovery") to null),
-            Triple(btnSearch, FocusGraph.S09_SEARCH, str("control_search") to null)
+            Triple(btnSearch, FocusGraph.S09_SEARCH, str("control_search") to null),
+            Triple(btnSaver, FocusGraph.S09_SAVER, str("control_saver") to null),
+            Triple(btnManageTiles, FocusGraph.S09_MANAGE_TILES, (if (state.tileEditMode) str("control_manage_tiles_done") else str("control_edit_short")) to null)
         )
 
         for ((tile, id, labelPair) in specs) {

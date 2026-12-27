@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp" android:height="64dp" android:viewportWidth="64" android:viewportHeight="64">
+    <!-- Stacked cards glyph matching Apple tvOS app switcher / recent apps -->
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="4.0"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12,21 H17 M12,43 H17 M12,21 V43" />
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="4.0"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M52,21 H47 M52,43 H47 M52,21 V43" />
+    <path android:strokeColor="#FFFFFFFF" android:fillColor="#00000000" android:strokeWidth="4.0"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M23,16 H41 Q45,16 45,20 V44 Q45,48 41,48 H23 Q19,48 19,44 V20 Q19,16 23,16 Z" />
+</vector>

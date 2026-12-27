@@ -101,11 +101,11 @@ class TileMenu(
         val item = itemId?.let { itemsById[it] }
         targetTile.stageScale = scale
         targetTile.tileFocused = false
-        targetTile.showTitleWithIcon = true
         val reqTag = bindSeq.incrementAndGet()
         targetTile.iconBindTag = reqTag
 
         if (item != null) {
+            targetTile.showTitleWithIcon = false
             targetTile.title = item.name
             targetTile.subtitle = null
             targetTile.isUnavailableTile = !item.available
@@ -114,6 +114,7 @@ class TileMenu(
             targetTile.bindArtwork(item, iconLoader, resolveDrawable, 360, 216, state, itemsById)
             title.text = item.name
         } else if (itemId != null) {
+            targetTile.showTitleWithIcon = true
             val resolved = FriendlyAppLabels.resolveMissing(itemId, state, str)
             targetTile.title = resolved.title
             targetTile.subtitle = resolved.subtitle
@@ -154,6 +155,14 @@ class TileMenu(
                     KinoReducer.S05Option.HIDE -> str("menu_hide")
                     KinoReducer.S05Option.REPLACE -> str("menu_replace")
                     KinoReducer.S05Option.APP_INFO -> str("menu_app_info")
+                    KinoReducer.S05Option.YT_MUSIC_MODE -> {
+                        val modeLabel = when (state.ytMusicStrategy) {
+                            "youtube" -> str("yt_music_mode_youtube")
+                            "silk" -> str("yt_music_mode_silk")
+                            else -> str("yt_music_mode_auto")
+                        }
+                        str("yt_music_mode_fmt").replace("%1\$s", modeLabel)
+                    }
                 }
                 row.bgColor = Theme.BUTTON
                 row.tileFocused = i == focusIdx

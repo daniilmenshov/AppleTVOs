@@ -484,33 +484,33 @@ class M6AcceptanceProbeTest {
         val sClock = red.reduce(base, Action.Move(Direction.LEFT)).next
         val sR1 = red.reduce(sClock, Action.Select).next
         assertEquals(RouteId.S09, sR1.top.id)
-        assertEquals("ctrl_saver", sR1.top.focus.node)
+        assertEquals("ctrl_receiver", sR1.top.focus.node)
         val (_, r1Bounds) = render("D_S09_R1_saver", sR1, dest)
         assertFalse("R1 must not draw full-height slab plate", r1Bounds.containsKey("plate"))
-        assertTrue(r1Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1301, 128, 272, 248)))
-        assertTrue(r1Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1596, 128, 272, 114)))
-        assertTrue(r1Bounds["ctrl_settings"]!!.contentEquals(intArrayOf(1596, 262, 272, 114)))
-        assertTrue(r1Bounds["ctrl_all_apps"]!!.contentEquals(intArrayOf(1301, 396, 272, 114)))
-        assertTrue(r1Bounds["ctrl_manage_tiles"]!!.contentEquals(intArrayOf(1596, 396, 272, 114)))
+        assertTrue(r1Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1301, 128, 272, 248)))
+        assertTrue(r1Bounds["ctrl_wifi"]!!.contentEquals(intArrayOf(1596, 128, 272, 114)))
+        assertTrue(r1Bounds["ctrl_bluetooth"]!!.contentEquals(intArrayOf(1596, 262, 272, 114)))
+        assertTrue(r1Bounds["ctrl_recents"]!!.contentEquals(intArrayOf(1301, 396, 272, 114)))
+        assertTrue(r1Bounds["ctrl_settings"]!!.contentEquals(intArrayOf(1596, 396, 272, 114)))
         assertTrue(r1Bounds["ctrl_profiles"]!!.contentEquals(intArrayOf(1301, 524, 122, 122)))
-        assertTrue(r1Bounds["ctrl_access"]!!.contentEquals(intArrayOf(1449, 524, 122, 122)))
-        assertTrue(r1Bounds["ctrl_recovery"]!!.contentEquals(intArrayOf(1597, 524, 122, 122)))
-        assertTrue(r1Bounds["ctrl_search"]!!.contentEquals(intArrayOf(1745, 524, 122, 122)))
+        assertTrue(r1Bounds["ctrl_search"]!!.contentEquals(intArrayOf(1449, 524, 122, 122)))
+        assertTrue(r1Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1597, 524, 122, 122)))
+        assertTrue(r1Bounds["ctrl_manage_tiles"]!!.contentEquals(intArrayOf(1745, 524, 122, 122)))
 
-        // Navigate R1 -> AirPlay pill, Settings, Manage Tiles, Circle row, then UP to tabs and RIGHT to Profiles (R2)
-        val sRecv = red.reduce(sR1, Action.Move(Direction.RIGHT)).next
-        assertEquals("ctrl_receiver", sRecv.top.focus.node)
-        render("D_S09_R1_receiver", sRecv, dest)
+        // Navigate R1 -> Wi-Fi pill, Bluetooth, Settings, Saver, Edit Tiles, then UP to tabs and RIGHT to Profiles (R2)
+        val sWifi = red.reduce(sR1, Action.Move(Direction.RIGHT)).next
+        assertEquals("ctrl_wifi", sWifi.top.focus.node)
+        render("D_S09_R1_receiver", sWifi, dest)
 
-        val sSet = red.reduce(sRecv, Action.Move(Direction.DOWN)).next
+        val sBt = red.reduce(sWifi, Action.Move(Direction.DOWN)).next
+        assertEquals("ctrl_bluetooth", sBt.top.focus.node)
+        val sSet = red.reduce(sBt, Action.Move(Direction.DOWN)).next
         assertEquals("ctrl_settings", sSet.top.focus.node)
-        val sManage = red.reduce(sSet, Action.Move(Direction.DOWN)).next
-        assertEquals("ctrl_manage_tiles", sManage.top.focus.node)
-        val sRec = red.reduce(sManage, Action.Move(Direction.DOWN)).next
-        assertEquals("ctrl_recovery", sRec.top.focus.node)
-        val sSearchBtn = red.reduce(sRec, Action.Move(Direction.RIGHT)).next
-        assertEquals("ctrl_search", sSearchBtn.top.focus.node)
-        render("D_S09_R1_circle_focus", sSearchBtn, dest)
+        val sSaver = red.reduce(sSet, Action.Move(Direction.DOWN)).next
+        assertEquals("ctrl_saver", sSaver.top.focus.node)
+        val sEditBtn = red.reduce(sSaver, Action.Move(Direction.RIGHT)).next
+        assertEquals("ctrl_manage_tiles", sEditBtn.top.focus.node)
+        render("D_S09_R1_circle_focus", sEditBtn, dest)
 
         // Toggle into R2 Quick Profiles tab via header tab navigation
         val sTabCtrl = red.reduce(sR1, Action.Move(Direction.UP)).next
@@ -764,7 +764,7 @@ class M6AcceptanceProbeTest {
             // S09 R1
             val s09 = red.reduce(base, Action.DebugOpenScenario(RouteId.S09)).next
             val (_, s09b) = render("F_S09_$tag", s09, dest, localeTag = "de", width = w, height = h)
-            val r1Right = s09b["ctrl_receiver"]!!
+            val r1Right = s09b["ctrl_wifi"]!!
             assertTrue("S09 R1 fits inside ${w}x$h", r1Right[0] + r1Right[2] <= w)
             // S10 R3
             val s10 = red.reduce(base, Action.DebugOpenScenario(RouteId.S10)).next
@@ -840,7 +840,7 @@ class M6AcceptanceProbeTest {
         for (col in 0..5) {
             val s09 = red.reduce(nav, Action.Move(Direction.UP)).next
             assertEquals("UP from pin$col must open S09", RouteId.S09, s09.top.id)
-            assertEquals("ctrl_saver", s09.top.focus.node)
+            assertEquals("ctrl_receiver", s09.top.focus.node)
             val back = red.reduce(s09, Action.Back).next
             assertEquals(RouteId.S02, back.top.id)
             assertEquals("Back from S09 must restore pin$col", "pin$col", back.top.focus.node)

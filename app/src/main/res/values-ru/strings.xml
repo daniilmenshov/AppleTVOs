@@ -304,4 +304,24 @@
     <!-- M6.8 Library Cleanup & Settings System Utilities -->
     <string name="settings_row_utilities">Системные утилиты</string>
     <string name="settings_utilities_hint">Служебные приложения, перенесённые из Библиотеки.</string>
+
+    <!-- M6.9 Control Center, Network, YouTube Music, Recents & Home Status -->
+    <string name="control_wifi">Wi-Fi</string>
+    <string name="control_bluetooth">Bluetooth</string>
+    <string name="control_bluetooth_sub">Пульт и аудио</string>
+    <string name="control_recents">Недавние</string>
+    <string name="net_wifi">Подключено</string>
+    <string name="net_ethernet">Кабель</string>
+    <string name="net_connected">В сети</string>
+    <string name="net_offline">Нет сети</string>
+    <string name="tile_yt_music">YouTube Music</string>
+    <string name="yt_music_mode_fmt">Режим: %1$s</string>
+    <string name="yt_music_mode_auto">Авто</string>
+    <string name="yt_music_mode_youtube">YouTube</string>
+    <string name="yt_music_mode_silk">Silk Web</string>
+    <string name="recents_title">Недавние приложения</string>
+    <string name="recents_empty">Недавних запусков пока нет</string>
+    <string name="recents_hint">←→ — выбор  ·  OK — открыть  ·  ☰ — убрать  ·  Назад — закрыть</string>
+    <string name="settings_home_status_default">Home: назначен KinoTV</string>
+    <string name="settings_home_status_switch">Home: через SwitchHome (алиас выкл.)</string>
 </resources>

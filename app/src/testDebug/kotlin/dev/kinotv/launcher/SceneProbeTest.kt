@@ -194,8 +194,9 @@ class SceneProbeTest {
         assertTrue("S05 must export background dock plate as bg:plate", s05Bounds["bg:plate"]!!.contentEquals(intArrayOf(39, 784, 1832, 230)))
         val s09Bounds = renderedBounds["S09"]!!
         assertFalse("S09 R1 must not render full-height slab plate", s09Bounds.containsKey("plate"))
-        assertTrue("S09 R1 must export ctrl_saver [1301,128,272,248]", s09Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1301, 128, 272, 248)))
-        assertTrue("S09 R1 must export ctrl_receiver [1596,128,272,114]", s09Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1596, 128, 272, 114)))
+        assertTrue("S09 R1 must export ctrl_receiver [1301,128,272,248]", s09Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1301, 128, 272, 248)))
+        assertTrue("S09 R1 must export ctrl_wifi [1596,128,272,114]", s09Bounds["ctrl_wifi"]!!.contentEquals(intArrayOf(1596, 128, 272, 114)))
+        assertTrue("S09 R1 must export ctrl_bluetooth [1596,262,272,114]", s09Bounds["ctrl_bluetooth"]!!.contentEquals(intArrayOf(1596, 262, 272, 114)))
         assertTrue("S09 must export background dock plate as bg:plate", s09Bounds["bg:plate"]!!.contentEquals(intArrayOf(39, 784, 1832, 230)))
 
         // 2. Render M3.1 new functional states
@@ -359,7 +360,7 @@ class SceneProbeTest {
             red.reduce(ruBase, Action.Move(Direction.RIGHT)).next.let { red.reduce(it, Action.HeroReady(it.heroRevision, ItemId.app("com.amazon.firetv.youtube").raw)).next },
             s02Hero,
             s02Clock,
-            red.reduce(s02Hero, Action.Menu).next,
+            red.reduce(s02Hero, Action.Move(Direction.UP)).next,
             s14Ru,
             s15Ru,
             s16Ru

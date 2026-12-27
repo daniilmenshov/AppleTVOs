@@ -21,7 +21,7 @@ class DemoCatalog(private val str: (String) -> String) : Catalog {
             Item(ItemId.app("com.example.photos"), if (locale == "de") "Fotos" else "Фото", "com.example.photos", true, "photos", ItemCategory.APP, "white"),
             Item(ItemId.app("local.tv.language"), if (locale == "de") "Sprache" else "Язык", "local.tv.language", true, "lang", ItemCategory.APP, "ocean"),
             Item(ItemId.app("com.example.files"), if (locale == "de") "Dateien" else "Файлы", "com.example.files", true, "files", ItemCategory.APP, "blue"),
-            Item(ItemId.app("com.example.music"), if (locale == "de") "Musik" else "Музыка", "com.example.music", true, "music", ItemCategory.APP, "night"),
+            Item(ItemId.LOCAL_YT_MUSIC, str("tile_yt_music"), null, true, "local:yt_music", ItemCategory.LOCAL, "white"),
             Item(ItemId.app("com.example.network"), if (locale == "de") "Netzwerk" else "Сеть", "com.example.network", true, "net", ItemCategory.APP, "white"),
             Item(ItemId.app("com.example.games"), if (locale == "de") "Spiele" else "Игры", "com.example.games", true, "games", ItemCategory.APP, "ocean"),
             Item(ItemId.app("com.example.downloads"), if (locale == "de") "Downloads" else "Загрузки", "com.example.downloads", true, "dl", ItemCategory.APP, "blue"),

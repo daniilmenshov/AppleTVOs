@@ -21,6 +21,7 @@ value class ItemId(val raw: String) {
         val LOCAL_RECOVERY = ItemId("local:recovery")
         val LOCAL_BROWSER = ItemId("local:browser")
         val LOCAL_STORE = ItemId("local:store")
+        val LOCAL_YT_MUSIC = ItemId("local:yt_music")
 
         val ALLOWED_LOCAL_IDS: Set<ItemId> = setOf(
             LOCAL_RECEIVER,
@@ -29,7 +30,8 @@ value class ItemId(val raw: String) {
             LOCAL_ALL_APPS,
             LOCAL_RECOVERY,
             LOCAL_BROWSER,
-            LOCAL_STORE
+            LOCAL_STORE,
+            LOCAL_YT_MUSIC
         )
 
         private val PACKAGE_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")

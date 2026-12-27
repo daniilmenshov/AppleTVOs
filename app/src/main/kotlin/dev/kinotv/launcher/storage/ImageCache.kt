@@ -303,7 +303,7 @@ class AppIconLoader(
         "photos" -> R.drawable.ic_tile_photos
         "lang" -> R.drawable.ic_tile_language
         "files" -> R.drawable.ic_tile_files
-        "music", "com.google.android.apps.youtube.music", "com.amazon.firetv.youtube.music" -> R.drawable.ic_tile_music
+        "music", "local:yt_music", "com.google.android.apps.youtube.music", "com.amazon.firetv.youtube.music" -> R.drawable.ic_tile_music
         "net" -> R.drawable.ic_tile_network
         "games" -> R.drawable.ic_tile_games
         "dl" -> R.drawable.ic_tile_downloads
@@ -330,7 +330,7 @@ class AppIconLoader(
         "com.amazon.avod", "com.amazon.firebat", "com.amazon.avod.thirdpartyclient",
         "com.spotify.tv.android", "org.videolan.vlc",
         "com.google.android.apps.youtube.music", "com.amazon.firetv.youtube.music",
-        "app.airshow.tv", "local:store", "local:browser", "local:receiver"
+        "app.airshow.tv", "local:store", "local:browser", "local:receiver", "local:yt_music"
     )
 
     fun loadBuiltInDrawable(iconKey: String): Drawable? {

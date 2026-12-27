@@ -304,4 +304,24 @@
     <!-- M6.8 Library Cleanup & Settings System Utilities -->
     <string name="settings_row_utilities">System-Hilfsprogramme</string>
     <string name="settings_utilities_hint">Aus der Bibliothek verschobene Systemwerkzeuge.</string>
+
+    <!-- M6.9 Control Center, Network, YouTube Music, Recents & Home Status -->
+    <string name="control_wifi">WLAN</string>
+    <string name="control_bluetooth">Bluetooth</string>
+    <string name="control_bluetooth_sub">Geräte &amp; Audio</string>
+    <string name="control_recents">Zuletzt</string>
+    <string name="net_wifi">Verbunden</string>
+    <string name="net_ethernet">Ethernet</string>
+    <string name="net_connected">Online</string>
+    <string name="net_offline">Offline</string>
+    <string name="tile_yt_music">YouTube Music</string>
+    <string name="yt_music_mode_fmt">Modus: %1$s</string>
+    <string name="yt_music_mode_auto">Auto</string>
+    <string name="yt_music_mode_youtube">YouTube</string>
+    <string name="yt_music_mode_silk">Silk Web</string>
+    <string name="recents_title">Zuletzt geöffnet</string>
+    <string name="recents_empty">Noch keine letzten Apps</string>
+    <string name="recents_hint">←→ — wählen  ·  OK — öffnen  ·  ☰ — entfernen  ·  Zurück — schließen</string>
+    <string name="settings_home_status_default">Home: KinoTV aktiv</string>
+    <string name="settings_home_status_switch">Home: über SwitchHome (Alias aus)</string>
 </resources>

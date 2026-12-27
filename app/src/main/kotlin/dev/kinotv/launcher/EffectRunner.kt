@@ -49,7 +49,9 @@ class EffectRunner(
     },
     private val catalogExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "kino-catalog").apply { isDaemon = true }
-    }
+    },
+    private val getYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
+    private val cycleYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO }
 ) {
     private val generation = AtomicLong(0L)
     private val receiverIntentSeq = AtomicLong(0L)
@@ -81,6 +83,27 @@ class EffectRunner(
                     if (res.isFailure) {
                         dispatch(Action.SettingsOpenFailed)
                     }
+                }
+                Effect.OpenWifiSettings -> {
+                    val res = settingsGateway.openWifiSettings()
+                    if (res.isFailure) {
+                        dispatch(Action.SettingsOpenFailed)
+                    }
+                }
+                Effect.OpenBluetoothSettings -> {
+                    val res = settingsGateway.openBluetoothSettings()
+                    if (res.isFailure) {
+                        dispatch(Action.SettingsOpenFailed)
+                    }
+                }
+                Effect.RefreshNetworkStatus -> {
+                    val status = settingsGateway.readNetworkStatus()
+                    dispatch(Action.NetworkStatusChanged(status.connected, status.transport))
+                }
+                is Effect.OpenYouTubeMusic -> runOpenYouTubeMusic(effect)
+                Effect.CycleYtMusicStrategy -> {
+                    val next = cycleYtMusicStrategy()
+                    dispatch(Action.YtMusicStrategyChanged(next.prefValue))
                 }
                 is Effect.OpenBootLaunchSettings -> {
                     if (settingsGateway.openBootLaunchSettings(effect.locale).isFailure) {
@@ -227,6 +250,18 @@ class EffectRunner(
             cancelLaunchTimeout(effect.requestId)
             val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
                 ?: Failure.MissingApp(effect.packageName)
+            dispatch(Action.LaunchFailed(effect.requestId, failure))
+        }
+    }
+
+    private fun runOpenYouTubeMusic(effect: Effect.OpenYouTubeMusic) {
+        val res = launchResolver.openYouTubeMusic(getYtMusicStrategy())
+        if (res.isSuccess) {
+            dispatch(Action.LaunchStarted(effect.requestId))
+        } else {
+            cancelLaunchTimeout(effect.requestId)
+            val failure = (res.exceptionOrNull() as? LaunchFailureException)?.failure
+                ?: Failure.MissingApp(dev.kinotv.launcher.integration.AppLinks.YOUTUBE_TV_PACKAGE)
             dispatch(Action.LaunchFailed(effect.requestId, failure))
         }
     }

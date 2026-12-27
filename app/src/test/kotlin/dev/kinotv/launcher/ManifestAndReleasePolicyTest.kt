@@ -16,15 +16,24 @@ class ManifestAndReleasePolicyTest {
         ).firstOrNull { it.exists() } ?: error("AndroidManifest.xml not found")
         val content = manifestFile.readText(Charsets.UTF_8)
 
-        assertFalse("Must not declare uses-permission", content.contains("<uses-permission"))
+        val permMatches = Regex("""<uses-permission[^>]*android:name="([^"]+)"""").findAll(content)
+            .map { it.groupValues[1] }
+            .toList()
+        assertEquals("Only ACCESS_NETWORK_STATE may be declared in main manifest", listOf("android.permission.ACCESS_NETWORK_STATE"), permMatches)
         assertFalse("Must not declare INTERNET", content.contains("android.permission.INTERNET"))
         assertFalse("Must not declare QUERY_ALL_PACKAGES", content.contains("QUERY_ALL_PACKAGES"))
         assertFalse("Must not declare DUMP", content.contains("android.permission.DUMP"))
         assertFalse("Must not declare WRITE_SECURE_SETTINGS", content.contains("WRITE_SECURE_SETTINGS"))
         assertFalse("Must not declare RECORD_AUDIO", content.contains("RECORD_AUDIO"))
         assertFalse("Must not declare CAMERA", content.contains("android.permission.CAMERA"))
-        assertFalse("Must not declare CATEGORY_HOME in P0", content.contains("CATEGORY_HOME"))
         assertFalse("Must not declare BOOT_COMPLETED", content.contains("BOOT_COMPLETED"))
+        // M6.9: HomeLauncherAlias is allowed ONLY when strictly disabled by default (opt-in via SwitchHome/ADB)
+        if (content.contains("CATEGORY_HOME")) {
+            val aliasRegex = Regex("""<activity-alias[\s\S]*?CATEGORY_HOME[\s\S]*?</activity-alias>""")
+            val aliasBlock = aliasRegex.find(content)?.value
+            assertTrue("CATEGORY_HOME must live inside a disabled activity-alias only", aliasBlock != null && aliasBlock.contains("""android:enabled="false""""))
+            assertFalse("HomeActivity itself must not declare CATEGORY_HOME", content.substringBefore("<activity-alias").contains("CATEGORY_HOME"))
+        }
         assertTrue("allowBackup must be false", content.contains("""android:allowBackup="false""""))
         assertTrue("usesCleartextTraffic must be false", content.contains("""android:usesCleartextTraffic="false""""))
     }

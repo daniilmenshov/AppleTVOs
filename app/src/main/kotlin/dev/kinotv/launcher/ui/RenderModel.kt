@@ -51,6 +51,7 @@ object RenderModelMapper {
         RouteId.S05b,
         RouteId.S05c,
         RouteId.S06b,
+        RouteId.S07,
         RouteId.S09,
         RouteId.S13,
         RouteId.S15,

@@ -104,6 +104,7 @@ class FireCatalog(
         // LOCAL_RECOVERY lives under Settings (S11 -> Recovery / System Utilities) instead of Library
         val localItems = listOf(
             Item(ItemId.LOCAL_RECEIVER, localizedLabel("tile_airplay"), null, true, "local:receiver", ItemCategory.LOCAL, "purple"),
+            Item(ItemId.LOCAL_YT_MUSIC, localizedLabel("tile_yt_music"), null, true, "local:yt_music", ItemCategory.LOCAL, "white"),
             Item(ItemId.LOCAL_SETTINGS, localizedLabel("tile_settings"), null, true, "local:settings", ItemCategory.LOCAL, "gray"),
             Item(ItemId.LOCAL_SEARCH, localizedLabel("tile_search"), null, true, "local:search", ItemCategory.LOCAL, "night")
         )

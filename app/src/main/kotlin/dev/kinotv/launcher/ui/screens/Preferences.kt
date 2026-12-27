@@ -197,7 +197,13 @@ class Preferences(
                 emptyList()
             }
             6 -> {
-                hint.text = str("settings_boot_launch_hint")
+                val gateway = dev.kinotv.launcher.system.SettingsGateway(detail.context)
+                val homeStatus = if (gateway.isDefaultHome() || gateway.isHomeAliasEnabled()) {
+                    str("settings_home_status_default")
+                } else {
+                    str("settings_home_status_switch")
+                }
+                hint.text = "${str("settings_boot_launch_hint")} · $homeStatus"
                 emptyList()
             }
             else -> {

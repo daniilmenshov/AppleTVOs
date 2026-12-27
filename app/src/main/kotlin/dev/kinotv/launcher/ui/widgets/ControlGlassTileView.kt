@@ -198,8 +198,10 @@ internal class ControlGlassTileView(
     }
 
     private fun drawLargeSquare(canvas: Canvas, w: Float, h: Float, fg: Int, iconColor: Int) {
+        val sub = subtitle?.takeIf { it.isNotBlank() }
         icon?.let { d ->
-            val side = (h * 0.54f).toInt().coerceAtLeast(24)
+            val ratio = if (sub != null) 0.44f else 0.54f
+            val side = (h * ratio).toInt().coerceAtLeast(24)
             val il = ((w - side) / 2f).toInt()
             val it = (h * 0.13f).toInt()
             d.setTint(iconColor)
@@ -212,7 +214,17 @@ internal class ControlGlassTileView(
         titlePaint.textSize = (25f * fontScale.coerceAtMost(1.16f) * stageScale).coerceAtLeast(10f)
         val availW = (w - 30f * stageScale).coerceAtLeast(1f)
         val drawn = Theme.ellipsizeText(title, titlePaint, availW)
-        canvas.drawText(drawn, w / 2f, Theme.centeredBaseline(h * 0.70f, h * 0.22f, titlePaint), titlePaint)
+        if (sub != null) {
+            canvas.drawText(drawn, w / 2f, Theme.centeredBaseline(h * 0.60f, h * 0.16f, titlePaint), titlePaint)
+            subPaint.color = if (controlFocused) 0xB8101728.toInt() else 0xC4E4ECF7.toInt()
+            subPaint.typeface = Theme.typeface(400)
+            subPaint.textAlign = Paint.Align.CENTER
+            subPaint.textSize = (18.5f * fontScale.coerceAtMost(1.12f) * stageScale).coerceAtLeast(9f)
+            val drawnS = Theme.ellipsizeText(sub, subPaint, availW)
+            canvas.drawText(drawnS, w / 2f, Theme.centeredBaseline(h * 0.76f, h * 0.14f, subPaint), subPaint)
+        } else {
+            canvas.drawText(drawn, w / 2f, Theme.centeredBaseline(h * 0.70f, h * 0.22f, titlePaint), titlePaint)
+        }
     }
 
     private fun drawWidePill(canvas: Canvas, w: Float, h: Float, fg: Int, subFg: Int, iconColor: Int) {

@@ -143,6 +143,13 @@ class KinoReducer(
                     listOf(Effect.ShowToast("settings_manual_path", 4000L))
                 )
             }
+            is Action.NetworkStatusChanged -> Transition(
+                s.copy(networkConnected = a.connected, networkTransport = a.transport)
+            )
+            is Action.YtMusicStrategyChanged -> Transition(
+                s.copy(ytMusicStrategy = a.strategy)
+            )
+            is Action.RemoveRecent -> onRemoveRecent(s, a.itemId)
             is Action.StartupFailure -> onStartupFailure(s, a.elapsedMs, a.reason)
             is Action.DebugOpenScenario -> onDebugOpenScenario(s, a.screenId)
         }
@@ -236,6 +243,7 @@ class KinoReducer(
             isResumed = false,
             pending = null,
             pendingOrigin = null,
+            pendingLaunchItemId = null,
             awaitingResumeAfterLaunch = s.pending != null,
             lastElapsedMs = a.elapsedMs
         )
@@ -253,6 +261,7 @@ class KinoReducer(
         val next = s.copy(
             stack = listOf(Frame(RouteId.S02, homeFocus)),
             pending = null,
+            pendingLaunchItemId = null,
             pinAssignSlot = null,
             folderAssignId = null,
             lastElapsedMs = a.elapsedMs
@@ -439,6 +448,7 @@ class KinoReducer(
             RouteId.S05c -> moveVerticalMenu(s, S05C_ROW_COUNT, dir)
             RouteId.S06a -> moveS06a(s, dir)
             RouteId.S06b -> moveS06b(s, dir)
+            RouteId.S07 -> moveS07(s, dir)
             RouteId.S08 -> moveS08(s, dir)
             RouteId.S09 -> moveS09(s, dir)
             RouteId.S10 -> moveS10(s, dir)
@@ -479,7 +489,7 @@ class KinoReducer(
                     ).copy(heroRevision = nextRev, userMovedHomeFocus = true)
                     Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
                 }
-                Direction.UP -> openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
+                Direction.UP -> openControlCenter(s)
                 else -> Transition(s)
             }
         }
@@ -511,9 +521,7 @@ class KinoReducer(
                 ).copy(heroRevision = nextRev, userMovedHomeFocus = true)
                 Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
             }
-            Direction.UP -> {
-                openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
-            }
+            Direction.UP -> openControlCenter(s)
             Direction.DOWN -> {
                 val libItems = s.libraryGridItems(libraryItems(s))
                 val cols = s.libraryColumns()
@@ -846,7 +854,7 @@ class KinoReducer(
             if (node == FocusGraph.S09_TAB_CONTROLS) {
                 return when (dir) {
                     Direction.RIGHT -> Transition(replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_PROFILES))))
-                    Direction.DOWN -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_SAVER))))
+                    Direction.DOWN -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_RECEIVER))))
                     else -> Transition(s)
                 }
             }
@@ -884,67 +892,67 @@ class KinoReducer(
         val nextTarget: Pair<ControlTab, String> = when (node) {
             FocusGraph.S09_TAB_CONTROLS -> when (dir) {
                 Direction.RIGHT -> ControlTab.PROFILES to FocusGraph.S09_TAB_PROFILES
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
                 else -> return Transition(s)
             }
             FocusGraph.S09_TAB_PROFILES -> when (dir) {
                 Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_TAB_CONTROLS
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
-                else -> return Transition(s)
-            }
-            FocusGraph.S09_SAVER -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_TAB_CONTROLS
-                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_WIFI
                 else -> return Transition(s)
             }
             FocusGraph.S09_RECEIVER -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_TAB_CONTROLS
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_WIFI
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECENTS
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_WIFI -> when (dir) {
                 Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_TAB_PROFILES
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_BLUETOOTH
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_BLUETOOTH -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_WIFI
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
                 Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
                 else -> return Transition(s)
             }
-            FocusGraph.S09_SETTINGS -> when (dir) {
+            FocusGraph.S09_RECENTS -> when (dir) {
                 Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
-                else -> return Transition(s)
-            }
-            FocusGraph.S09_ALL_APPS -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
-                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
                 Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_PROFILES
                 else -> return Transition(s)
             }
-            FocusGraph.S09_MANAGE_TILES -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
+            FocusGraph.S09_SETTINGS -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_BLUETOOTH
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_RECENTS
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
                 else -> return Transition(s)
             }
             FocusGraph.S09_PROFILES -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
-                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_ACCESS
-                else -> return Transition(s)
-            }
-            FocusGraph.S09_ACCESS -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_PROFILES
-                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
-                else -> return Transition(s)
-            }
-            FocusGraph.S09_RECOVERY -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ACCESS
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_RECENTS
                 Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_SEARCH
                 else -> return Transition(s)
             }
             FocusGraph.S09_SEARCH -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_RECENTS
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_PROFILES
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
                 else -> return Transition(s)
             }
-            else -> ControlTab.CONTROLS to FocusGraph.S09_SAVER.also { _ -> activeIdx }
+            FocusGraph.S09_SAVER -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SEARCH
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_MANAGE_TILES -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                else -> return Transition(s)
+            }
+            else -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER.also { _ -> activeIdx }
         }
         return Transition(replaceTop(s.copy(s09Tab = nextTarget.first), s.top.copy(focus = FocusId(RouteId.S09, nextTarget.second))))
     }
@@ -968,6 +976,7 @@ class KinoReducer(
             RouteId.S05c -> selectS05c(s)
             RouteId.S06a -> onCommitDraft(s)
             RouteId.S06b -> selectS06b(s)
+            RouteId.S07 -> selectS07(s)
             RouteId.S08 -> selectS08(s)
             RouteId.S09 -> selectS09(s)
             RouteId.S10 -> selectS10(s)
@@ -1069,7 +1078,7 @@ class KinoReducer(
 
     private fun selectS02(s: UiState): Transition {
         if (s.top.focus.node == "clock") {
-            return openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
+            return openControlCenter(s)
         }
         if (s.tileEditMode) {
             return onLongSelect(s)
@@ -1314,6 +1323,9 @@ class KinoReducer(
                 val pkg = targetItemId?.packageNameOrNull
                 val effects = if (pkg != null) listOf(Effect.OpenAppInfo(pkg)) else listOf(Effect.ShowToast("toast_local_item"))
                 Transition(s.copy(stack = s.stack.dropLast(1)), effects)
+            }
+            S05Option.YT_MUSIC_MODE -> {
+                Transition(s, listOf(Effect.CycleYtMusicStrategy))
             }
         }
     }
@@ -1634,7 +1646,7 @@ class KinoReducer(
         )
         return when (node) {
             FocusGraph.S09_TAB_CONTROLS -> Transition(
-                replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_SAVER)))
+                replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_RECEIVER)))
             )
             FocusGraph.S09_TAB_PROFILES -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
@@ -1643,6 +1655,12 @@ class KinoReducer(
                 )
             }
             FocusGraph.S09_ALL_APPS -> openRoute(withoutPanel, RouteId.S04, "cell0")
+            FocusGraph.S09_WIFI -> Transition(withoutPanel, listOf(Effect.OpenWifiSettings))
+            FocusGraph.S09_BLUETOOTH -> Transition(withoutPanel, listOf(Effect.OpenBluetoothSettings))
+            FocusGraph.S09_RECENTS -> {
+                val firstRecent = recentItems(withoutPanel).firstOrNull()?.id
+                Transition(withoutPanel.copy(stack = withoutPanel.stack + Frame(RouteId.S07, FocusId(RouteId.S07, FocusGraph.rowNode(0), firstRecent))))
+            }
             FocusGraph.S09_SEARCH -> Transition(
                 withoutPanel.copy(
                     stack = withoutPanel.stack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
@@ -2123,7 +2141,12 @@ class KinoReducer(
 
     private fun onMenu(s: UiState): Transition {
         return when (s.top.id) {
-            RouteId.S02, RouteId.S04 -> openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
+            RouteId.S02 -> if (s.top.focus.node == "clock") openControlCenter(s) else onLongSelect(s)
+            RouteId.S04 -> onLongSelect(s)
+            RouteId.S07 -> {
+                val target = recentItems(s).getOrNull(FocusGraph.rowIndex(s.top.focus.node) ?: 0)?.id ?: return Transition(s)
+                onRemoveRecent(s, target)
+            }
             RouteId.S09 -> onBack(s)
             RouteId.S06b -> {
                 val folderId = s.top.argument ?: return Transition(s)
@@ -2373,7 +2396,21 @@ class KinoReducer(
 
     private fun onLaunchStarted(s: UiState, requestId: Long): Transition {
         if (s.pending != requestId) return Transition(s)
-        return Transition(s.copy(awaitingResumeAfterLaunch = true))
+        val launchedId = s.pendingLaunchItemId
+        val base = s.copy(awaitingResumeAfterLaunch = true, pendingLaunchItemId = null)
+        if (launchedId != null && (launchedId.isApp || launchedId == ItemId.LOCAL_YT_MUSIC)) {
+            val updatedLayout = base.activeLayout.updateCurrentProfile { p ->
+                val nextRecents = (listOf(launchedId) + p.recent.filterNot { it == launchedId }).take(Profile.MAX_RECENTS)
+                p.copy(recent = nextRecents, lastFocus = launchedId)
+            }
+            return if (base.draftLayout == null && base.saveInFlightRequestId == null) {
+                val (persisting, persistReqId) = beginPersist(base, updatedLayout)
+                Transition(persisting.copy(layout = updatedLayout), listOf(Effect.Persist(updatedLayout, persistReqId)))
+            } else {
+                Transition(base.copy(layout = updatedLayout))
+            }
+        }
+        return Transition(base)
     }
 
     private fun onLaunchFailed(s: UiState, requestId: Long, failure: Failure): Transition {
@@ -2382,6 +2419,7 @@ class KinoReducer(
         val next = s.copy(
             pending = null,
             pendingOrigin = null,
+            pendingLaunchItemId = null,
             awaitingResumeAfterLaunch = false,
             error = failure,
             toast = ToastMessage(failure.userMessageKey, id = nextId),
@@ -2402,6 +2440,7 @@ class KinoReducer(
             s.copy(
                 pending = null,
                 pendingOrigin = null,
+                pendingLaunchItemId = null,
                 awaitingResumeAfterLaunch = false,
                 toast = ToastMessage("error_launch_timeout", id = nextId),
                 nextRequestId = nextId + 1
@@ -3734,8 +3773,9 @@ class KinoReducer(
             RouteId.S05 -> Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${activePins.firstOrNull()?.raw.orEmpty()}|0")
             RouteId.S06a -> Frame(RouteId.S06a, FocusId(RouteId.S06a, "pin0", activePins.firstOrNull()), argument = "S02|0")
             RouteId.S06b -> Frame(RouteId.S06b, FocusId(RouteId.S06b, "tile0"), argument = folderArg)
+            RouteId.S07 -> Frame(RouteId.S07, FocusId(RouteId.S07, FocusGraph.rowNode(0), recentItems(s).firstOrNull()?.id))
             RouteId.S08 -> Frame(RouteId.S08, FocusId(RouteId.S08, "key0"))
-            RouteId.S09 -> Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_SAVER))
+            RouteId.S09 -> Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_RECEIVER))
             "S09-Profiles" -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
                 Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx)))
@@ -3812,6 +3852,7 @@ class KinoReducer(
             itemId == ItemId.LOCAL_ALL_APPS -> openRoute(s, RouteId.S04, "cell0")
             itemId == ItemId.LOCAL_RECOVERY -> openRoute(s, RouteId.S25, "row0")
             itemId == ItemId.LOCAL_RECEIVER -> openRoute(s, RouteId.S14, "row0")
+            itemId == ItemId.LOCAL_YT_MUSIC -> launchYouTubeMusic(s)
             itemId == ItemId.LOCAL_BROWSER || itemId == ItemId.app("com.amazon.cloud9") -> {
                 val silk = ItemId.app("com.amazon.cloud9")
                 if (allowFallbackSheet && !s.capabilities.silkInstalled) {
@@ -3862,6 +3903,7 @@ class KinoReducer(
             draftLayout = if (s.draftLayout != null) updatedLayout else null,
             pending = reqId,
             pendingOrigin = s.top.focus,
+            pendingLaunchItemId = itemId,
             nextRequestId = reqId + 1
         )
         return Transition(
@@ -3871,6 +3913,77 @@ class KinoReducer(
                 Effect.ScheduleLaunchTimeout(reqId, LAUNCH_TIMEOUT_MS)
             )
         )
+    }
+
+    private fun launchYouTubeMusic(s: UiState): Transition {
+        val reqId = s.nextRequestId
+        val updatedLayout = s.activeLayout.updateCurrentProfile { it.copy(lastFocus = ItemId.LOCAL_YT_MUSIC) }
+        val next = s.copy(
+            layout = if (s.draftLayout == null) updatedLayout else s.layout,
+            draftLayout = if (s.draftLayout != null) updatedLayout else null,
+            pending = reqId,
+            pendingOrigin = s.top.focus,
+            pendingLaunchItemId = ItemId.LOCAL_YT_MUSIC,
+            nextRequestId = reqId + 1
+        )
+        return Transition(
+            next,
+            listOf(
+                Effect.OpenYouTubeMusic(reqId),
+                Effect.ScheduleLaunchTimeout(reqId, LAUNCH_TIMEOUT_MS)
+            )
+        )
+    }
+
+    private fun openControlCenter(s: UiState): Transition = Transition(
+        s.copy(
+            s09Tab = ControlTab.CONTROLS,
+            stack = s.stack + Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_RECEIVER))
+        ),
+        listOf(Effect.RefreshNetworkStatus)
+    )
+
+    private fun moveS07(s: UiState, dir: Direction): Transition {
+        val recents = recentItems(s)
+        if (recents.isEmpty()) return Transition(s)
+        val idx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val nextIdx = when (dir) {
+            Direction.LEFT, Direction.UP -> (idx - 1).coerceAtLeast(0)
+            Direction.RIGHT, Direction.DOWN -> (idx + 1).coerceAtMost(recents.lastIndex)
+        }
+        return Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S07, FocusGraph.rowNode(nextIdx), recents[nextIdx].id))))
+    }
+
+    private fun selectS07(s: UiState): Transition {
+        val recents = recentItems(s)
+        val idx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+        val target = recents.getOrNull(idx) ?: return Transition(s)
+        val base = s.stack.dropLast(1)
+        val popped = s.copy(stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base)
+        return activateItem(popped, target.id)
+    }
+
+    private fun onRemoveRecent(s: UiState, itemId: ItemId): Transition {
+        val profile = s.activeLayout.currentProfile()
+        if (itemId !in profile.recent) return Transition(s)
+        val updated = s.activeLayout.updateCurrentProfile { p ->
+            p.copy(recent = p.recent.filterNot { it == itemId })
+        }
+        val nextRecents = updated.currentProfile().recent
+        val nextStack = if (s.top.id == RouteId.S07) {
+            val curIdx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
+            val clampedIdx = curIdx.coerceIn(0, (nextRecents.size - 1).coerceAtLeast(0))
+            val nextItem = nextRecents.getOrNull(clampedIdx)
+            s.stack.dropLast(1) + s.top.copy(focus = FocusId(RouteId.S07, FocusGraph.rowNode(clampedIdx), nextItem))
+        } else s.stack
+        val base = s.copy(stack = nextStack, layout = if (s.draftLayout == null) updated else s.layout)
+        val (persisting, reqId) = beginPersist(base, updated)
+        return Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+    }
+
+    fun recentItems(s: UiState): List<Item> {
+        val byId = s.items.associateBy { it.id }
+        return s.activeLayout.currentProfile().recent.mapNotNull { byId[it] }
     }
 
     private fun beginPersist(s: UiState, updated: Layout): Pair<UiState, Long> {
@@ -3999,10 +4112,10 @@ class KinoReducer(
         val rawItem = arg.substringBefore('|')
         if (rawItem.isEmpty()) return listOf(S05Option.ADD)
         val itemId = ItemId(rawItem)
-        return if (itemId == ItemId.LOCAL_SETTINGS) {
-            listOf(S05Option.MOVE, S05Option.TO_FOLDER, S05Option.REPLACE, S05Option.APP_INFO)
-        } else {
-            listOf(S05Option.MOVE, S05Option.TO_FOLDER, S05Option.HIDE, S05Option.APP_INFO)
+        return when (itemId) {
+            ItemId.LOCAL_SETTINGS -> listOf(S05Option.MOVE, S05Option.TO_FOLDER, S05Option.REPLACE, S05Option.APP_INFO)
+            ItemId.LOCAL_YT_MUSIC -> listOf(S05Option.MOVE, S05Option.TO_FOLDER, S05Option.HIDE, S05Option.YT_MUSIC_MODE)
+            else -> listOf(S05Option.MOVE, S05Option.TO_FOLDER, S05Option.HIDE, S05Option.APP_INFO)
         }
     }
 
@@ -4012,7 +4125,8 @@ class KinoReducer(
         TO_FOLDER,
         HIDE,
         REPLACE,
-        APP_INFO
+        APP_INFO,
+        YT_MUSIC_MODE
     }
 
     private fun connectWatchdogMs(s: UiState): Long =

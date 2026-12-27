@@ -114,7 +114,9 @@ class HomeActivity : Activity() {
                 finish()
             },
             dispatch = { action -> localStore.dispatch(action) },
-            mainHandler = mainHandler
+            mainHandler = mainHandler,
+            getYtMusicStrategy = { dev.kinotv.launcher.system.YtMusicPreference.get(this) },
+            cycleYtMusicStrategy = { dev.kinotv.launcher.system.YtMusicPreference.cycle(this) }
         )
         localStore = Store(
             initialState = initialState,
@@ -177,6 +179,9 @@ class HomeActivity : Activity() {
         super.onResume()
         (application as KinoApp).imageCache.onReturnToForeground()
         stage.requestFocus()
+        val net = appGraph.settingsGateway.readNetworkStatus()
+        store.dispatch(Action.NetworkStatusChanged(net.connected, net.transport))
+        store.dispatch(Action.YtMusicStrategyChanged(dev.kinotv.launcher.system.YtMusicPreference.get(this).prefValue))
         store.dispatch(Action.Resume(appGraph.clock.elapsedMs()))
         scheduleNextMinuteTick()
     }
@@ -206,9 +211,11 @@ class HomeActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
+        overridePendingTransition(0, 0)
         store.dispatch(Action.NewIntentHome(appGraph.clock.elapsedMs()))
         captureDebugIntentScenario(intent)
         maybeDispatchPendingDebugScenario(store.state)
