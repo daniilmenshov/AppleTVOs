@@ -2,6 +2,7 @@ package dev.kinotv.launcher.ui.screens
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -20,15 +21,15 @@ import dev.kinotv.launcher.ui.StageLayout
 import dev.kinotv.launcher.ui.Theme
 import dev.kinotv.launcher.ui.widgets.AvatarCircleView
 import dev.kinotv.launcher.ui.widgets.ClockView
-import kotlin.math.roundToInt
 
 /**
- * S10 Full-screen Profile Picker (R3):
- * - Cached 480x270 RGB_565 (~259 KB) soft cool sky-blue blurred backdrop with warm peach corner top-left.
+ * S10 Full-screen Profile Picker (R3) matching Apple tvOS 26 (IMG_2595.png):
+ * - Optional bundled sunset horizon backdrop (`bg_profile_picker` in drawable-nodpi), with a wide horizontal
+ *   warm peach-to-cerulean sky fallback (~518 KB ARGB_8888 cached once, zero per-frame blur).
  * - Single horizontal row centered at Y=520 with no panel and no large header title.
- * - Step = 196px; unfocused d=172, focused d=198 (11px clearance, zero neighbor overlap); label at Y=630.
- * - For 4 profiles + Add (5 items): centers X = 566, 762, 958, 1154, 1350.
- * - Smaller counts auto-center around X=958; > 6 items scroll horizontally keeping focus visible.
+ * - Step = 196px; unfocused d=172, focused d=198 (clean scale + soft elevation shadow without thick white ring).
+ * - Light frosted Liquid Glass `+` circle with dark slate `+` icon matching IMG_2595.png.
+ * - Clean subtle dark-slate labels on the bright sky backdrop (white on highContrast/reduceTransparency).
  */
 class ProfilePicker(
     private val context: Context,
@@ -40,7 +41,9 @@ class ProfilePicker(
     private val avatars = List(poolSize) {
         AvatarCircleView(context).apply {
             showActiveBadge = false
-            drawSubtleBorder = true
+            drawSubtleBorder = false
+            showFocusRingInNormalMode = false
+            lightGlassAddButton = true
             addIcon = try { context.getDrawable(R.drawable.ic_tile_add)?.mutate() } catch (_: Exception) { null }
         }
     }
@@ -48,8 +51,9 @@ class ProfilePicker(
         ClockView.LabelView(context).apply {
             centered = true
             fontWeight = 500
-            textSizeVirtual = 28f
-            color = Theme.TEXT_PRIMARY
+            textSizeVirtual = 23f
+            textShadow = false
+            color = 0xFF1B3145.toInt()
         }
     }
 
@@ -62,7 +66,7 @@ class ProfilePicker(
         stage.addNode(backdrop, "", 0, 0, 1920, 1080, zOrder = 5.0f, fullBleed = true)
         for (i in 0 until poolSize) {
             stage.addNode(avatars[i], FocusGraph.profileNode(i), 958 - 86, CENTER_Y - 86, UNFOCUSED_D, UNFOCUSED_D, zOrder = 5.4f)
-            stage.addNode(labels[i], "profileLabel$i", 958 - 92, LABEL_Y, 184, 44, zOrder = 5.4f)
+            stage.addNode(labels[i], "profileLabel$i", 958 - 92, LABEL_Y, 184, 52, zOrder = 5.4f)
         }
     }
 
@@ -89,8 +93,9 @@ class ProfilePicker(
     }
 
     fun bind(state: UiState, appearance: Appearance, scale: Float, snap: Boolean = false) {
+        val darkSolid = appearance.highContrast || appearance.reduceTransparency
         backdrop.visibility = View.VISIBLE
-        backdrop.solidFallback = appearance.highContrast || appearance.reduceTransparency
+        backdrop.solidFallback = darkSolid
 
         val profiles = state.activeLayout.profiles
         val profileIds = profiles.map { it.id }
@@ -105,7 +110,6 @@ class ProfilePicker(
         val focusChanged = lastFocusedIndex != focusIdx
         lastFocusedIndex = focusIdx
 
-        // Horizontal centering for 1..6 items; scroll offset keeps focused avatar inside [220..1700] on overflow
         val baseFirstCenter = 958 - ((total - 1) * STEP_X) / 2
         val rawFocusCenter = baseFirstCenter + focusIdx * STEP_X
         val scrollShift = when {
@@ -145,16 +149,17 @@ class ProfilePicker(
 
             av.stageScale = scale
             av.highContrast = appearance.highContrast
+            av.reduceTransparency = appearance.reduceTransparency
             av.reduceMotion = appearance.reduceMotion
             av.avatarFocused = isFocused
-            av.focusShadowAlphaMultiplier = 0.76f
+            av.focusShadowAlphaMultiplier = 0.72f
 
             if (isAdd) {
                 av.isAddButton = true
+                av.lightGlassAddButton = true
                 av.isActiveProfile = false
                 av.profileId = null
                 av.contentDescription = str("profile_add")
-                // The plus is self-explanatory visually; retain its spoken label on the avatar.
                 lb.text = ""
             } else {
                 val p = profiles[i]
@@ -170,9 +175,14 @@ class ProfilePicker(
                 lb.text = p.title
             }
             lb.stageScale = scale
-            lb.textSizeVirtual = (28f * fontScale).coerceAtMost(35f)
-            lb.fontWeight = if (isFocused) 700 else 500
-            lb.color = if (isFocused) Theme.TEXT_PRIMARY else 0xE6FFFFFF.toInt()
+            lb.textSizeVirtual = (24.5f * fontScale).coerceAtMost(32f)
+            lb.fontWeight = if (isFocused) 600 else 500
+            lb.textShadow = darkSolid
+            lb.color = when {
+                darkSolid -> if (isFocused) Theme.TEXT_PRIMARY else 0xE0D4DCEF.toInt()
+                isFocused -> 0xF0152B3E.toInt()
+                else -> 0xB8213A50.toInt()
+            }
             lb.ellipsize = true
 
             if (snap || appearance.reduceMotion || sysScale <= 0f || !focusChanged) {
@@ -193,8 +203,8 @@ class ProfilePicker(
     }
 
     /**
-     * Generates and caches a single 480x270 ARGB_8888 (~518 KB) dithered atmospheric backdrop matching R3:
-     * serene slate/sky blues with a warm peach-cream top-left glow. Zero banding, zero per-frame blur cost.
+     * Loads optional bundled `bg_profile_picker` drawable (generated sunset sky), or builds a cached 480x270
+     * ARGB_8888 (~518 KB) atmospheric sunset-peach & cerulean horizon gradient matching Apple IMG_2595.png.
      */
     private class ProfileBackdropView(context: Context) : View(context) {
         var solidFallback: Boolean = false
@@ -207,51 +217,67 @@ class ProfilePicker(
 
         private fun ensureBitmap(): Bitmap? {
             cached?.takeIf { !it.isRecycled }?.let { return it }
+            // Check for bundled Nano Banana sunset sky backdrop first
+            val resId = context.resources.getIdentifier("bg_profile_picker", "drawable", context.packageName)
+            if (resId != 0) {
+                val decoded = try {
+                    BitmapFactory.decodeResource(context.resources, resId)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (decoded != null) {
+                    cached = decoded
+                    return decoded
+                }
+            }
             return try {
                 val w = 480
                 val h = 270
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val c = Canvas(bmp)
-                // Base cool slate-to-cerulean diagonal gradient
+                // Base atmospheric sky: soft light cyan-blue top-right to deeper ocean slate bottom
                 val basePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
                     shader = LinearGradient(
-                        0f, 0f, w.toFloat(), h.toFloat(),
-                        intArrayOf(0xFF9BB0C0.toInt(), 0xFF6D99BA.toInt(), 0xFF5C89AF.toInt()),
-                        floatArrayOf(0f, 0.48f, 1f),
+                        w * 0.25f, 0f, w * 0.78f, h.toFloat(),
+                        intArrayOf(0xFF9EB5C4.toInt(), 0xFF69A5CC.toInt(), 0xFF4A83AE.toInt(), 0xFF3E6F98.toInt()),
+                        floatArrayOf(0f, 0.34f, 0.70f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
                 c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), basePaint)
-                // A broad peach light source rolls in from the left, as in the reference frame.
-                val warmPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+                // Wide horizontal warm peach-gold sunset band rolling across top-left (matching IMG_2595.png)
+                c.save()
+                c.scale(1.95f, 0.74f)
+                val warmBand = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
                     shader = RadialGradient(
-                        w * 0.06f, h * 0.08f, w * 0.35f,
-                        intArrayOf(0xFFFFDDC5.toInt(), 0x93EBC8B3.toInt(), 0x00EAC7AE),
-                        floatArrayOf(0f, 0.20f, 0.62f),
+                        w * 0.13f, h * 0.16f, w * 0.32f,
+                        intArrayOf(0xFFF8C6A6.toInt(), 0xE2F4C0A2.toInt(), 0x6ADABAA9, 0x00C0B2B0),
+                        floatArrayOf(0f, 0.34f, 0.68f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
-                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), warmPaint)
-                // Soft lighter sky bloom on upper-right
-                val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+                c.drawRect(0f, 0f, w.toFloat(), h * 1.4f, warmBand)
+                c.restore()
+                // Bright clean sky-cyan glow on right side
+                val skyBloom = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
                     shader = RadialGradient(
-                        w * 0.78f, h * 0.16f, w * 0.42f,
-                        intArrayOf(0x9995B9DA.toInt(), 0x0095B9DA),
+                        w * 0.84f, h * 0.34f, w * 0.45f,
+                        intArrayOf(0xAA78BCE0.toInt(), 0x3365A8CF, 0x0065A8CF),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), skyBloom)
+                // Soft mist lift on lower-left horizon matching IMG_2595.png
+                val mistPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.18f, h * 0.86f, w * 0.48f,
+                        intArrayOf(0x5588A5BA, 0x0088A5BA),
                         floatArrayOf(0f, 1f),
                         Shader.TileMode.CLAMP
                     )
                 }
-                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), skyPaint)
-                // Lift the lower third so portraits sit over an open sky instead of a dark band.
-                val bottomPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
-                    shader = LinearGradient(
-                        0f, h * 0.55f, 0f, h.toFloat(),
-                        intArrayOf(0x005B85A8, 0x6688B2C7),
-                        floatArrayOf(0f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                }
-                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bottomPaint)
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), mistPaint)
                 cached = bmp
                 bmp
             } catch (_: OutOfMemoryError) {
@@ -270,14 +296,14 @@ class ProfilePicker(
                 dstRect.set(0f, 0f, width.toFloat(), height.toFloat())
                 canvas.drawBitmap(bmp, srcRect, dstRect, paint)
             } else {
-                canvas.drawColor(0xFF3E6F9E.toInt())
+                canvas.drawColor(0xFF4A83AE.toInt())
             }
         }
     }
 
     companion object {
         const val CENTER_Y = 520
-        const val LABEL_Y = 630
+        const val LABEL_Y = 620
         const val STEP_X = 196
         const val UNFOCUSED_D = 172
         const val FOCUSED_D = 198

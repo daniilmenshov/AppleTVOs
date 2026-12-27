@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.text.TextPaint
@@ -12,11 +13,14 @@ import android.view.View
 import dev.kinotv.launcher.ui.FocusShadowProvider
 import dev.kinotv.launcher.ui.Theme
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * Reusable circular profile avatar used by ClockView (R0/R4 fix), Control Center Profiles tab (R2),
- * and Full-screen Profile Picker S10 (R3). Portraits are vector drawn locally and keyed by stable ID.
- * A missing ID retains the initial fallback for non-profile uses and older call sites.
+ * Reusable circular profile avatar used by ClockView (R0), Control Center header & Quick Profiles (R2),
+ * and Full-screen Profile Picker S10 (R3).
+ * - Automatically loads optional high-res 3D Memoji/Animoji drawables (`avatar_memoji_0..N` in drawable-nodpi)
+ *   when bundled, falling back cleanly to local vector portraits (`ProfilePortraitPainter`) or initials.
+ * - Supports both dark blurred Liquid Glass `+` button (R2) and light frosted glass `+` with dark plus (S10 R3).
  */
 class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
     var initial: String = "К"
@@ -54,6 +58,23 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
             }
         }
 
+    /** When true (S10 R3), renders a light translucent Liquid Glass circle with dark slate `+`. */
+    var lightGlassAddButton: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateShader = true
+                invalidate()
+            }
+        }
+
+    /** Optional shared blurred backdrop for R2 dark Liquid Glass `+` circle. */
+    internal var sharedBackdrop: SharedGlassBackdrop? = null
+    var virtualRectX: Int = 0
+    var virtualRectY: Int = 0
+    var virtualW: Int = 0
+    var virtualH: Int = 0
+
     var isActiveProfile: Boolean = false
         set(value) {
             if (field != value) {
@@ -70,7 +91,24 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
             }
         }
 
+    /** In S10 R3 Apple uses pure scale + shadow without a thick white ring (except HC/RM). */
+    var showFocusRingInNormalMode: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var highContrast: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var reduceTransparency: Boolean = false
         set(value) {
             if (field != value) {
                 field = value
@@ -104,26 +142,28 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
 
     var drawSubtleBorder: Boolean = true
     var showActiveBadge: Boolean = true
+    var activeHeaderRing: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
 
     override val castsFocusShadow: Boolean
         get() = avatarFocused && !highContrast
+
+    override val castsAmbientShadow: Boolean
+        get() = !avatarFocused && !highContrast && width >= (64f * stageScale).toInt()
+
+    override val ambientShadowAlphaMultiplier: Float
+        get() = if (isAddButton && lightGlassAddButton) 0.24f else 0.36f
 
     override val shadowCornerRadiusVirtual: Float
         get() = 99f
 
     override val shadowCircular: Boolean
         get() = true
-
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-        color = 0xFFFFFFFF.toInt()
-    }
 
     override var focusShadowAlphaMultiplier: Float = 1f
 
@@ -134,10 +174,6 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
                 invalidate()
             }
         }
-    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        color = 0xFFFFFFFF.toInt()
-    }
 
     var profileIds: List<String> = emptyList()
         set(value) {
@@ -146,19 +182,42 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
                 invalidate()
             }
         }
+
+    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val badgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0x44000000 }
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = 0xFFFFFFFF.toInt()
+    }
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        color = 0xFFFFFFFF.toInt()
+    }
     private val checkPath = Path()
+    private val clipPath = Path()
+    private val rectF = RectF()
     private val portraitPainter = ProfilePortraitPainter()
     private var invalidateShader = true
     private var lastH = -1
+    private var cachedGlassRim: Shader? = null
 
-    private fun ensureShaders(h: Float) {
-        if (!invalidateShader && lastH == h.toInt() && bgPaint.shader != null && sheenPaint.shader != null) return
+    private fun ensureShaders(w: Float, h: Float) {
+        if (!invalidateShader && lastH == h.toInt() && sheenPaint.shader != null) return
         invalidateShader = false
         lastH = h.toInt()
-        if (h <= 0f) return
+        if (w <= 0f || h <= 0f) return
         if (isAddButton) {
             bgPaint.shader = null
-            bgPaint.color = if (highContrast) 0xE6283244.toInt() else 0x802A3446.toInt()
+            bgPaint.color = when {
+                highContrast -> 0xE6283244.toInt()
+                lightGlassAddButton -> if (reduceTransparency) 0xCC7098B5.toInt() else 0x46DCEEFB
+                else -> if (reduceTransparency) 0xCC242D3C.toInt() else 0x56161E2B
+            }
         } else {
             bgPaint.shader = LinearGradient(
                 0f, 0f, 0f, h,
@@ -167,10 +226,28 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
             )
         }
         sheenPaint.shader = LinearGradient(
-            0f, 0f, 0f, h * 0.55f,
-            0x2EFFFFFF, 0x00FFFFFF,
+            0f, 0f, w * 0.6f, h * 0.65f,
+            if (isAddButton && lightGlassAddButton) 0x36FFFFFF else 0x24FFFFFF,
+            0x00FFFFFF,
             Shader.TileMode.CLAMP
         )
+        cachedGlassRim = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(0x94FFFFFF.toInt(), 0x30FFFFFF, 0x1EFFFFFF, 0x40FFFFFF, 0x72FFFFFF),
+            floatArrayOf(0f, 0.28f, 0.52f, 0.78f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    private fun loadMemojiDrawable(variant: Int): Drawable? {
+        val ids = resolveMemojiResIds(context)
+        if (ids.isEmpty()) return null
+        val resId = ids[variant.mod(ids.size)]
+        return try {
+            context.getDrawable(resId)?.mutate()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -183,30 +260,73 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
 
         val badgeInset = if (isActiveProfile && showActiveBadge && r >= 48f * stageScale) 4f * stageScale else 0f
         val circleR = (r - badgeInset).coerceAtLeast(1f)
-        ensureShaders(h)
-
-        canvas.drawCircle(cx, cy, circleR, bgPaint)
-        if (!highContrast) {
-            canvas.drawCircle(cx, cy, circleR, sheenPaint)
-        }
+        ensureShaders(w, h)
 
         if (isAddButton) {
-            val icon = addIcon
-            if (icon != null) {
-                val side = (circleR * 0.92f).toInt().coerceAtLeast(12)
-                icon.setTint(0xF5FFFFFF.toInt())
-                icon.setBounds((cx - side / 2f).toInt(), (cy - side / 2f).toInt(), (cx + side / 2f).toInt(), (cy + side / 2f).toInt())
-                icon.draw(canvas)
+            val save = canvas.save()
+            clipPath.reset()
+            clipPath.addCircle(cx, cy, circleR, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+
+            val backdrop = sharedBackdrop
+            val useBlur = backdrop != null && !lightGlassAddButton && !highContrast && !reduceTransparency
+            if (useBlur && virtualW > 0 && virtualH > 0) {
+                rectF.set(cx - circleR, cy - circleR, cx + circleR, cy + circleR)
+                val tint = backdrop.drawSlice(
+                    canvas,
+                    virtualRectX + translationX / stageScale,
+                    virtualRectY + translationY / stageScale,
+                    virtualW,
+                    virtualH,
+                    rectF,
+                    refractScale = 1.06f,
+                    clearGlass = true
+                )
+                bgPaint.shader = null
+                bgPaint.color = tint ?: 0x48101824
+                canvas.drawCircle(cx, cy, circleR, bgPaint)
             } else {
-                val arm = circleR * 0.34f
-                checkPaint.color = 0xF5FFFFFF.toInt()
-                checkPaint.strokeWidth = (circleR * 0.085f).coerceAtLeast(2f)
-                canvas.drawLine(cx - arm, cy, cx + arm, cy, checkPaint)
-                canvas.drawLine(cx, cy - arm, cx, cy + arm, checkPaint)
+                canvas.drawCircle(cx, cy, circleR, bgPaint)
             }
+            if (!highContrast) {
+                canvas.drawCircle(cx, cy, circleR, sheenPaint)
+            }
+            canvas.restoreToCount(save)
+
+            val plusColor = when {
+                lightGlassAddButton && !highContrast && !reduceTransparency -> 0xE01A3348.toInt()
+                else -> 0xF5FFFFFF.toInt()
+            }
+            val arm = circleR * if (lightGlassAddButton) 0.22f else 0.26f
+            checkPaint.color = plusColor
+            checkPaint.strokeWidth = (circleR * if (lightGlassAddButton) 0.056f else 0.074f).coerceAtLeast(2.2f)
+            canvas.drawLine(cx - arm, cy, cx + arm, cy, checkPaint)
+            canvas.drawLine(cx, cy - arm, cx, cy + arm, checkPaint)
         } else if (!profileId.isNullOrBlank()) {
-            portraitPainter.draw(canvas, cx, cy, circleR, profileId!!, profileIds.ifEmpty { listOf(profileId!!) }, highContrast)
+            val ids = profileIds.ifEmpty { listOf(profileId!!) }
+            val variant = Theme.avatarVariant(profileId!!, ids)
+            val memoji = loadMemojiDrawable(variant)
+            if (memoji != null) {
+                val save = canvas.save()
+                clipPath.reset()
+                clipPath.addCircle(cx, cy, circleR, Path.Direction.CW)
+                canvas.clipPath(clipPath)
+                memoji.setBounds(
+                    (cx - circleR).roundToInt(),
+                    (cy - circleR).roundToInt(),
+                    (cx + circleR).roundToInt(),
+                    (cy + circleR).roundToInt()
+                )
+                memoji.draw(canvas)
+                canvas.restoreToCount(save)
+            } else {
+                canvas.drawCircle(cx, cy, circleR, bgPaint)
+                if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
+                portraitPainter.draw(canvas, cx, cy, circleR, profileId!!, ids, highContrast)
+            }
         } else {
+            canvas.drawCircle(cx, cy, circleR, bgPaint)
+            if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
             val label = initial.trim().take(2).ifEmpty { "К" }
             val scaleFactor = if (label.length > 1) 0.36f else 0.44f
             textPaint.typeface = Theme.typeface(600)
@@ -218,39 +338,71 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         }
 
         // Border / focus ring
+        val drawFocusRing = avatarFocused && (showFocusRingInNormalMode || highContrast || reduceMotion || isAddButton)
         when {
-            avatarFocused -> {
-                val sw = ((if (highContrast || reduceMotion) 4f else 2.6f) * stageScale).coerceAtLeast(1.5f)
+            drawFocusRing -> {
+                val sw = ((if (highContrast || reduceMotion) 4f else 2.2f) * stageScale).coerceAtLeast(1.5f)
+                strokePaint.shader = null
                 strokePaint.strokeWidth = sw
                 strokePaint.color = Theme.FOCUS_STROKE
                 canvas.drawCircle(cx, cy, (circleR - sw / 2f).coerceAtLeast(1f), strokePaint)
             }
-            drawSubtleBorder -> {
-                val sw = (1.2f * stageScale).coerceAtLeast(1f)
+            activeHeaderRing -> {
+                val sw = (2.6f * stageScale).coerceAtLeast(1.8f)
+                strokePaint.shader = null
                 strokePaint.strokeWidth = sw
-                strokePaint.color = if (highContrast) 0x99FFFFFF.toInt() else 0x40FFFFFF
+                strokePaint.color = 0xFFFFFFFF.toInt()
+                canvas.drawCircle(cx, cy, (circleR - sw / 2f).coerceAtLeast(1f), strokePaint)
+            }
+            isAddButton && !highContrast -> {
+                val sw = (1.35f * stageScale).coerceAtLeast(1f)
+                strokePaint.strokeWidth = sw
+                strokePaint.shader = cachedGlassRim
+                canvas.drawCircle(cx, cy, (circleR - sw / 2f).coerceAtLeast(1f), strokePaint)
+                strokePaint.shader = null
+            }
+            drawSubtleBorder -> {
+                val sw = (1.1f * stageScale).coerceAtLeast(1f)
+                strokePaint.shader = null
+                strokePaint.strokeWidth = sw
+                strokePaint.color = if (highContrast) 0x99FFFFFF.toInt() else 0x36FFFFFF
                 canvas.drawCircle(cx, cy, (circleR - sw / 2f).coerceAtLeast(1f), strokePaint)
             }
         }
 
-        // Green active profile checkmark badge (#30D158) at top-right of large avatars (R2 & R3)
+        // Crisp borderless Apple green checkmark badge (#34C759) at top-right of active profile in R2
         if (isActiveProfile && showActiveBadge && !isAddButton && circleR >= 36f * stageScale) {
-            val badgeR = (circleR * 0.24f).coerceIn(14f * stageScale, 24f * stageScale)
-            val bx = cx + circleR * 0.68f
-            val by = cy - circleR * 0.68f
-            badgePaint.color = 0xFF30D158.toInt()
+            val badgeR = (circleR * 0.22f).coerceIn(14f * stageScale, 21f * stageScale)
+            val bx = cx + circleR * 0.69f
+            val by = cy - circleR * 0.69f
+            canvas.drawCircle(bx, by + 2f * stageScale, badgeR + 1.5f * stageScale, badgeShadowPaint)
+            badgePaint.color = 0xFF34C759.toInt()
             canvas.drawCircle(bx, by, badgeR, badgePaint)
-            strokePaint.strokeWidth = (2.2f * stageScale).coerceAtLeast(1.5f)
-            strokePaint.color = 0xFFFFFFFF.toInt()
-            canvas.drawCircle(bx, by, badgeR, strokePaint)
 
             checkPaint.color = 0xFFFFFFFF.toInt()
-            checkPaint.strokeWidth = (badgeR * 0.22f).coerceAtLeast(1.8f)
+            checkPaint.strokeWidth = (badgeR * 0.23f).coerceAtLeast(1.8f)
             checkPath.reset()
-            checkPath.moveTo(bx - badgeR * 0.42f, by + badgeR * 0.02f)
-            checkPath.lineTo(bx - badgeR * 0.12f, by + badgeR * 0.34f)
-            checkPath.lineTo(bx + badgeR * 0.46f, by - badgeR * 0.30f)
+            checkPath.moveTo(bx - badgeR * 0.40f, by + badgeR * 0.03f)
+            checkPath.lineTo(bx - badgeR * 0.10f, by + badgeR * 0.34f)
+            checkPath.lineTo(bx + badgeR * 0.44f, by - badgeR * 0.28f)
             canvas.drawPath(checkPath, checkPaint)
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var memojiResIds: IntArray? = null
+
+        private fun resolveMemojiResIds(context: Context): IntArray {
+            memojiResIds?.let { return it }
+            val pkg = context.packageName
+            val res = context.resources
+            val found = mutableListOf<Int>()
+            for (i in 0..9) {
+                val id = res.getIdentifier("avatar_memoji_$i", "drawable", pkg)
+                if (id != 0) found.add(id)
+            }
+            return found.toIntArray().also { memojiResIds = it }
         }
     }
 }

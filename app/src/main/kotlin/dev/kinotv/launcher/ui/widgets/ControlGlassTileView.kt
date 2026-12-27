@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.text.Layout
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
@@ -16,9 +18,12 @@ import dev.kinotv.launcher.ui.Theme
 import kotlin.math.min
 
 /**
- * Independent floating Liquid Glass control used in Control Center S09 (R1).
- * Unfocused: slices SharedGlassBackdrop + adaptive #10141C tint + specular sheen <= 14% + white rim 22-38%.
- * Focused: luminous frosted light glass (0xC7E4F6FF, or solid highContrast white) with dark icon and text.
+ * Independent floating Apple tvOS 26 Liquid Glass control used in Control Center S09 (R1).
+ * - Unfocused: clear refracted SharedGlassBackdrop slice (1.04x lens magnification) + vivid light tint +
+ *   diagonal 45-deg specular rim + soft ambient drop shadow.
+ * - Active header tab: luminous pure white circle with crisp dark glyph (matches Apple tvOS 26).
+ * - Focused: pure luminous frosted white glass with crisp dark icon/text and smooth elevation shadow.
+ * - Supports 2-line StaticLayout text wrapping in pills and capsules so RU/DE titles never truncate harshly.
  */
 internal class ControlGlassTileView(
     context: Context,
@@ -39,7 +44,7 @@ internal class ControlGlassTileView(
         set(value) { if (field != value) { field = value; invalidate() } }
     var icon: Drawable? = null
         set(value) { if (field !== value) { field = value; invalidate() } }
-    var cornerRadiusVirtual: Float = 46f
+    var cornerRadiusVirtual: Float = 48f
     var virtualRectX: Int = 0
     var virtualRectY: Int = 0
     var virtualW: Int = 0
@@ -47,6 +52,8 @@ internal class ControlGlassTileView(
     var controlFocused: Boolean = false
         set(value) { if (field != value) { field = value; invalidate() } }
     var activeTab: Boolean = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var iconBadgeBackdrop: Boolean = false
         set(value) { if (field != value) { field = value; invalidate() } }
     var reduceTransparency: Boolean = false
         set(value) { if (field != value) { field = value; invalidate() } }
@@ -63,6 +70,12 @@ internal class ControlGlassTileView(
     override val castsFocusShadow: Boolean
         get() = controlFocused && !highContrast
 
+    override val castsAmbientShadow: Boolean
+        get() = !controlFocused && !highContrast
+
+    override val ambientShadowAlphaMultiplier: Float
+        get() = if (activeTab) 0.50f else 0.44f
+
     override val shadowCornerRadiusVirtual: Float
         get() = cornerRadiusVirtual
 
@@ -73,25 +86,32 @@ internal class ControlGlassTileView(
     private val rectF = RectF()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private var lastShaderW = -1
     private var lastShaderH = -1
     private var cachedRim: Shader? = null
 
-    private fun ensureShaders(h: Int) {
-        if (h <= 0 || h == lastShaderH) return
+    private fun ensureShaders(w: Int, h: Int) {
+        if (w <= 0 || h <= 0 || (w == lastShaderW && h == lastShaderH)) return
+        lastShaderW = w
         lastShaderH = h
+        val wf = w.toFloat()
+        val hf = h.toFloat()
+        // Subtle Apple Liquid Glass inner sheen (delicate top-left highlight + faint bottom reflection)
         sheenPaint.shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            intArrayOf(0x24FFFFFF, 0x08FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x10FFFFFF),
-            floatArrayOf(0f, 0.2f, 0.42f, 0.85f, 1f),
+            0f, 0f, wf * 0.65f, hf,
+            intArrayOf(0x1CFFFFFF, 0x05FFFFFF, 0x00FFFFFF, 0x00FFFFFF, 0x0FFFFFFF),
+            floatArrayOf(0f, 0.24f, 0.50f, 0.84f, 1f),
             Shader.TileMode.CLAMP
         )
+        // Diagonal 45-degree specular rim light (bright top-left & bottom-right catch-lights, quiet mid-edges)
         cachedRim = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            intArrayOf(0x61FFFFFF, 0x45FFFFFF, 0x38FFFFFF),
-            floatArrayOf(0f, 0.45f, 1f),
+            0f, 0f, wf, hf,
+            intArrayOf(0xAAFFFFFF.toInt(), 0x34FFFFFF, 0x1CFFFFFF, 0x40FFFFFF, 0x86FFFFFF.toInt()),
+            floatArrayOf(0f, 0.25f, 0.50f, 0.77f, 1f),
             Shader.TileMode.CLAMP
         )
     }
@@ -100,7 +120,7 @@ internal class ControlGlassTileView(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        ensureShaders(height)
+        ensureShaders(width, height)
         val r = if (style == Style.CIRCLE) min(w, h) / 2f else (cornerRadiusVirtual * stageScale).coerceAtMost(min(w, h) / 2f)
         rectF.set(0f, 0f, w, h)
 
@@ -110,31 +130,41 @@ internal class ControlGlassTileView(
         canvas.clipPath(clipPath)
 
         val useBlur = !reduceTransparency && !highContrast
-        val sampledTint = if (useBlur) {
-            sharedBackdrop.drawSlice(canvas, virtualRectX + translationX / stageScale, virtualRectY + translationY / stageScale, virtualW, virtualH, rectF)
+        val isLuminousLight = controlFocused || activeTab
+        val sampledTint = if (useBlur && !isLuminousLight) {
+            sharedBackdrop.drawSlice(
+                canvas,
+                virtualRectX + translationX / stageScale,
+                virtualRectY + translationY / stageScale,
+                virtualW,
+                virtualH,
+                rectF,
+                refractScale = 1.06f,
+                clearGlass = true
+            )
         } else null
 
         if (controlFocused) {
-            fillPaint.color = if (highContrast || reduceTransparency) Theme.BUTTON_FOCUSED else 0xC7E4F6FF.toInt()
+            fillPaint.color = if (highContrast || reduceTransparency) Theme.BUTTON_FOCUSED else 0xECFFFFFF.toInt()
             canvas.drawRect(rectF, fillPaint)
         } else if (activeTab) {
-            fillPaint.color = if (highContrast || reduceTransparency) 0xCC4B5568.toInt() else 0x44FFFFFF
+            // Apple tvOS 26 active Control Center tab in header: crisp bright white circle with dark glyph
+            fillPaint.color = 0xF5FFFFFF.toInt()
             canvas.drawRect(rectF, fillPaint)
-            if (useBlur) canvas.drawRect(rectF, sheenPaint)
         } else {
             fillPaint.color = when {
                 highContrast -> Theme.GLASS_HIGH_CONTRAST
                 reduceTransparency -> Theme.GLASS_SOLID
                 sampledTint != null -> sampledTint
-                else -> Theme.glassTintForLuminance(0.35f)
+                else -> 0x3A0C141E
             }
             canvas.drawRect(rectF, fillPaint)
             if (useBlur) canvas.drawRect(rectF, sheenPaint)
         }
 
-        val fg = if (controlFocused) Theme.TEXT_ON_LIGHT else Theme.TEXT_PRIMARY
-        val subFg = if (controlFocused) 0xCC101728.toInt() else 0xCCD8E2F4.toInt()
-        val iconColor = if (controlFocused) Theme.TEXT_ON_LIGHT else (accentIconColor ?: fg)
+        val fg = if (isLuminousLight) Theme.TEXT_ON_LIGHT else Theme.TEXT_PRIMARY
+        val subFg = if (isLuminousLight) 0xB8101728.toInt() else 0xC4E4ECF7.toInt()
+        val iconColor = if (isLuminousLight) Theme.TEXT_ON_LIGHT else (accentIconColor ?: fg)
 
         when (style) {
             Style.LARGE_SQUARE -> drawLargeSquare(canvas, w, h, fg, iconColor)
@@ -145,11 +175,11 @@ internal class ControlGlassTileView(
 
         canvas.restoreToCount(save)
 
-        // Rim / Focus ring
+        // Specular Rim / Focus ring
         val sw = when {
-            controlFocused -> (if (highContrast || reduceMotion) 4f else 2f) * stageScale
-            activeTab -> 2f * stageScale
-            else -> (if (highContrast) 2f else 1.4f) * stageScale
+            controlFocused -> (if (highContrast || reduceMotion) 4f else 1.8f) * stageScale
+            activeTab -> (if (highContrast) 2.5f else 1.2f) * stageScale
+            else -> (if (highContrast) 2f else 1.35f) * stageScale
         }.coerceAtLeast(1f)
         val half = sw / 2f
         rimPaint.strokeWidth = sw
@@ -157,7 +187,7 @@ internal class ControlGlassTileView(
             rimPaint.shader = null
             rimPaint.color = when {
                 controlFocused -> Theme.FOCUS_STROKE
-                activeTab -> 0xB8FFFFFF.toInt()
+                activeTab -> 0xFFFFFFFF.toInt()
                 else -> 0xA8FFFFFF.toInt()
             }
         } else {
@@ -169,58 +199,62 @@ internal class ControlGlassTileView(
 
     private fun drawLargeSquare(canvas: Canvas, w: Float, h: Float, fg: Int, iconColor: Int) {
         icon?.let { d ->
-            // The all-apps mark is the panel's primary action; give it a little more visual weight.
-            val side = (h * 0.43f).toInt().coerceAtLeast(24)
+            val side = (h * 0.54f).toInt().coerceAtLeast(24)
             val il = ((w - side) / 2f).toInt()
-            val it = (h * 0.19f).toInt()
+            val it = (h * 0.13f).toInt()
             d.setTint(iconColor)
             d.setBounds(il, it, il + side, it + side)
             d.draw(canvas)
         }
         titlePaint.color = fg
-        titlePaint.typeface = Theme.typeface(if (controlFocused) 700 else 500)
+        titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
         titlePaint.textAlign = Paint.Align.CENTER
-        titlePaint.textSize = (22f * fontScale.coerceAtMost(1.18f) * stageScale).coerceAtLeast(10f)
+        titlePaint.textSize = (22f * fontScale.coerceAtMost(1.16f) * stageScale).coerceAtLeast(10f)
         val availW = (w - 28f * stageScale).coerceAtLeast(1f)
         val drawn = Theme.ellipsizeText(title, titlePaint, availW)
-        canvas.drawText(drawn, w / 2f, Theme.centeredBaseline(h * 0.65f, h * 0.24f, titlePaint), titlePaint)
+        canvas.drawText(drawn, w / 2f, Theme.centeredBaseline(h * 0.70f, h * 0.22f, titlePaint), titlePaint)
     }
 
     private fun drawWidePill(canvas: Canvas, w: Float, h: Float, fg: Int, subFg: Int, iconColor: Int) {
         val padStart = 20f * stageScale
-        val iconSide = (h * 0.44f).toInt().coerceAtLeast(18)
+        val badgeD = h * 0.56f
+        val iconSide = (if (iconBadgeBackdrop) badgeD * 0.64f else h * 0.44f).toInt().coerceAtLeast(18)
+        val iconCenterX = padStart + (if (iconBadgeBackdrop) badgeD / 2f else iconSide / 2f)
+        if (iconBadgeBackdrop) {
+            badgePaint.color = if (controlFocused) 0x1A101728 else 0x33FFFFFF
+            canvas.drawCircle(iconCenterX, h / 2f, badgeD / 2f, badgePaint)
+        }
         icon?.let { d ->
             d.setTint(iconColor)
-            val il = padStart.toInt()
+            val il = (iconCenterX - iconSide / 2f).toInt()
             val it = ((h - iconSide) / 2f).toInt()
             d.setBounds(il, it, il + iconSide, it + iconSide)
             d.draw(canvas)
         }
-        val textX = padStart + iconSide + 14f * stageScale
-        val availW = (w - textX - 18f * stageScale).coerceAtLeast(1f)
+        val textX = padStart + (if (iconBadgeBackdrop) badgeD else iconSide.toFloat()) + 13f * stageScale
+        val availW = (w - textX - 14f * stageScale).coerceAtLeast(1f)
         titlePaint.color = fg
-        titlePaint.typeface = Theme.typeface(if (controlFocused) 700 else 500)
+        titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
         titlePaint.textAlign = Paint.Align.LEFT
-        titlePaint.textSize = (21f * fontScale.coerceAtMost(1.15f) * stageScale).coerceAtLeast(10f)
+        titlePaint.textSize = (20.5f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
         val sub = subtitle?.takeIf { it.isNotBlank() }
         if (sub != null) {
             val drawnT = Theme.ellipsizeText(title, titlePaint, availW)
-            canvas.drawText(drawnT, textX, Theme.centeredBaseline(h * 0.16f, h * 0.36f, titlePaint), titlePaint)
+            canvas.drawText(drawnT, textX, Theme.centeredBaseline(h * 0.17f, h * 0.34f, titlePaint), titlePaint)
             subPaint.color = subFg
             subPaint.typeface = Theme.typeface(400)
             subPaint.textAlign = Paint.Align.LEFT
-            subPaint.textSize = (17f * fontScale.coerceAtMost(1.15f) * stageScale).coerceAtLeast(9f)
+            subPaint.textSize = (17.5f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(9f)
             val drawnS = Theme.ellipsizeText(sub, subPaint, availW)
-            canvas.drawText(drawnS, textX, Theme.centeredBaseline(h * 0.50f, h * 0.32f, subPaint), subPaint)
+            canvas.drawText(drawnS, textX, Theme.centeredBaseline(h * 0.49f, h * 0.32f, subPaint), subPaint)
         } else {
-            val drawnT = Theme.ellipsizeText(title, titlePaint, availW)
-            canvas.drawText(drawnT, textX, Theme.centeredBaseline(0f, h, titlePaint), titlePaint)
+            drawWrappedLabel(canvas, title, textX, availW, h)
         }
     }
 
     private fun drawCapsule(canvas: Canvas, w: Float, h: Float, fg: Int, iconColor: Int) {
         val padStart = 20f * stageScale
-        val iconSide = (h * 0.42f).toInt().coerceAtLeast(18)
+        val iconSide = (h * 0.43f).toInt().coerceAtLeast(18)
         icon?.let { d ->
             d.setTint(iconColor)
             val il = padStart.toInt()
@@ -228,19 +262,49 @@ internal class ControlGlassTileView(
             d.setBounds(il, it, il + iconSide, it + iconSide)
             d.draw(canvas)
         }
-        val textX = padStart + iconSide + 14f * stageScale
-        val availW = (w - textX - 18f * stageScale).coerceAtLeast(1f)
+        val textX = padStart + iconSide + 13f * stageScale
+        val availW = (w - textX - 14f * stageScale).coerceAtLeast(1f)
         titlePaint.color = fg
-        titlePaint.typeface = Theme.typeface(if (controlFocused) 700 else 500)
+        titlePaint.typeface = Theme.typeface(if (controlFocused) 600 else 500)
         titlePaint.textAlign = Paint.Align.LEFT
-        titlePaint.textSize = (21f * fontScale.coerceAtMost(1.15f) * stageScale).coerceAtLeast(10f)
-        val drawnT = Theme.ellipsizeText(title, titlePaint, availW)
-        canvas.drawText(drawnT, textX, Theme.centeredBaseline(0f, h, titlePaint), titlePaint)
+        titlePaint.textSize = (20f * fontScale.coerceAtMost(1.14f) * stageScale).coerceAtLeast(10f)
+        drawWrappedLabel(canvas, title, textX, availW, h)
+    }
+
+    private fun drawWrappedLabel(canvas: Canvas, text: String, x: Float, availW: Float, h: Float) {
+        if (text.isEmpty()) return
+        val measured = titlePaint.measureText(text)
+        if (measured <= availW) {
+            canvas.drawText(text, x, Theme.centeredBaseline(0f, h, titlePaint), titlePaint)
+            return
+        }
+        // Single-word labels (e.g. "Einstellungen") smoothly shrink to stay on one crisp unbroken line
+        if (!text.contains(' ') && !text.contains('-')) {
+            val fittedSize = (titlePaint.textSize * (availW / measured)).coerceAtLeast(14.5f * stageScale)
+            titlePaint.textSize = fittedSize
+            val drawn = Theme.ellipsizeText(text, titlePaint, availW)
+            canvas.drawText(drawn, x, Theme.centeredBaseline(0f, h, titlePaint), titlePaint)
+            return
+        }
+        val layout = StaticLayout.Builder
+            .obtain(text, 0, text.length, titlePaint, availW.toInt().coerceAtLeast(1))
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.06f)
+            .setIncludePad(false)
+            .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+        val dy = ((h - layout.height) / 2f).coerceAtLeast(2f * stageScale)
+        val save = canvas.save()
+        canvas.translate(x, dy)
+        layout.draw(canvas)
+        canvas.restoreToCount(save)
     }
 
     private fun drawCircle(canvas: Canvas, w: Float, h: Float, iconColor: Int) {
         icon?.let { d ->
-            val side = (min(w, h) * 0.48f).toInt().coerceAtLeast(16)
+            val ratio = if (activeTab) 0.54f else 0.48f
+            val side = (min(w, h) * ratio).toInt().coerceAtLeast(16)
             val il = ((w - side) / 2f).toInt()
             val it = ((h - side) / 2f).toInt()
             d.setTint(iconColor)

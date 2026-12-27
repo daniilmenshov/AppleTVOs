@@ -21,11 +21,15 @@ import dev.kinotv.launcher.ui.widgets.ControlGlassTileView
 import dev.kinotv.launcher.ui.widgets.SharedGlassBackdrop
 
 /**
- * S09 Control Center (R1) & Quick Profiles tab (R2) per DESIGN.md M6.1:
- * - Zero full-height slab! Independent floating Liquid Glass buttons share a single 480x270 blur.
- * - Header y=68: local clock left (x=1422), controls & profiles tab buttons right (x=1736, 1804).
- * - R1 Controls (x=1422..1856, y=130..558): big square 210x210, two pills 206x94, capsule pair h=92, 4 circles d=94 step 112.
- * - R2 Profiles: compact 2-column portrait grid above the dock, with active checkmark & "+" Add.
+ * S09 Control Center (R1) & Quick Profiles tab (R2) matching Apple tvOS 26 1-to-1:
+ * - Zero full-height slab! Independent floating clear Liquid Glass controls share a single 480x270 blur.
+ * - Header y=52..108: compact 26px right-aligned clock beside pure white 56x56 active tab pill & 40x40 profile avatar.
+ * - R1 Controls (x=1419..1855, y=128..560):
+ *   - Left big square 209x208 R=48: Заставка (S09_SAVER)
+ *   - Right pills 209x96 R=48 (16px vertical gap): AirPlay (cyan accent) & Настройки
+ *   - Second row capsules 209x96 R=48 (16px gap): Все приложения & Правка
+ *   - Bottom row 4 circles d=94 step 114 (20px gap, flush edges 1419..1855): Профили, Доступ, Восстановление, Поиск
+ * - R2 Profiles: 2-column 164px portrait grid with borderless green checkmark & blurred Liquid Glass "+ Добавить".
  */
 internal class Control(
     private val context: Context,
@@ -36,13 +40,14 @@ internal class Control(
 ) {
     private val edgeScrim = RightEdgeScrimView(context)
     private val clockLabel = ClockView.LabelView(context).apply {
-        fontWeight = 600
-        textSizeVirtual = 38f
-        color = Theme.TEXT_PRIMARY
+        fontWeight = 500
+        textSizeVirtual = 26f
+        alignEnd = true
+        color = 0xEBFFFFFF.toInt()
     }
     private val tabControls: ControlGlassTileView = ControlGlassTileView(context, sharedBackdrop).apply {
         style = ControlGlassTileView.Style.CIRCLE
-        cornerRadiusVirtual = 26f
+        cornerRadiusVirtual = 28f
         icon = loadIcon(R.drawable.ic_panel_controls)
     }
     private val tabProfiles = AvatarCircleView(context).apply {
@@ -50,29 +55,32 @@ internal class Control(
         drawSubtleBorder = true
     }
 
-    // R1 floating controls
-    private val btnAllApps = makeTile(ControlGlassTileView.Style.LARGE_SQUARE, 38f, R.drawable.ic_tile_launcher)
-    private val btnReceiver = makeTile(ControlGlassTileView.Style.WIDE_PILL, 47f, R.drawable.ic_panel_airplay).apply {
-        accentIconColor = 0xFF4CA5F5.toInt()
+    // R1 floating controls matching Apple tvOS 26 proportions & sleek SF-weight glyphs
+    private val btnSaver = makeTile(ControlGlassTileView.Style.LARGE_SQUARE, 48f, R.drawable.ic_panel_saver)
+    private val btnReceiver = makeTile(ControlGlassTileView.Style.WIDE_PILL, 48f, R.drawable.ic_panel_airplay).apply {
+        accentIconColor = 0xFF00D4FF.toInt()
     }
-    private val btnSettings = makeTile(ControlGlassTileView.Style.WIDE_PILL, 47f, R.drawable.ic_panel_settings)
-    private val btnManageTiles = makeTile(ControlGlassTileView.Style.CAPSULE, 46f, R.drawable.ic_tile_edit)
-    private val btnSaver = makeTile(ControlGlassTileView.Style.CAPSULE, 46f, R.drawable.ic_panel_saver)
-    private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_search)
-    private val btnAccess = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_tile_access)
+    private val btnSettings = makeTile(ControlGlassTileView.Style.WIDE_PILL, 48f, R.drawable.ic_panel_settings).apply {
+        iconBadgeBackdrop = true
+    }
+    private val btnAllApps = makeTile(ControlGlassTileView.Style.CAPSULE, 48f, R.drawable.ic_panel_all_apps)
+    private val btnManageTiles = makeTile(ControlGlassTileView.Style.CAPSULE, 48f, R.drawable.ic_panel_edit)
+    private val btnProfiles = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_profiles)
+    private val btnAccess = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_access)
     private val btnRecovery = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_recovery)
-    private val btnProfiles = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_tile_profiles)
+    private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 47f, R.drawable.ic_panel_search)
 
     private val controlTiles: List<ControlGlassTileView> = listOf(
-        btnAllApps, btnReceiver, btnSettings, btnManageTiles, btnSaver,
-        btnSearch, btnAccess, btnRecovery, btnProfiles
+        btnSaver, btnReceiver, btnSettings, btnAllApps, btnManageTiles,
+        btnProfiles, btnAccess, btnRecovery, btnSearch
     )
 
     // R2 Quick Profiles pool (up to MAX_PROFILES = 6 slots)
     private val profileAvatars = List(Layout.MAX_PROFILES) {
         AvatarCircleView(context).apply {
             showActiveBadge = true
-            drawSubtleBorder = true
+            drawSubtleBorder = false
+            sharedBackdrop = this@Control.sharedBackdrop
             addIcon = loadIcon(R.drawable.ic_tile_add)
         }
     }
@@ -80,7 +88,7 @@ internal class Control(
         ClockView.LabelView(context).apply {
             centered = true
             fontWeight = 500
-            textSizeVirtual = 25f
+            textSizeVirtual = 23f
             color = Theme.TEXT_PRIMARY
         }
     }
@@ -104,6 +112,8 @@ internal class Control(
     private fun addControl(v: View, nodeId: String, x: Int, y: Int, w: Int, h: Int, z: Float = 6.2f) {
         if (v is ControlGlassTileView) {
             v.virtualRectX = x; v.virtualRectY = y; v.virtualW = w; v.virtualH = h
+        } else if (v is AvatarCircleView) {
+            v.virtualRectX = x; v.virtualRectY = y; v.virtualW = w; v.virtualH = h
         }
         stage.addNode(v, nodeId, x, y, w, h, zOrder = z)
     }
@@ -112,27 +122,29 @@ internal class Control(
         if (attached) return
         attached = true
         stage.addNode(edgeScrim, "", 0, 0, 1920, 1080, zOrder = 5.5f, fullBleed = true)
-        stage.addNode(clockLabel, "ctrlClock", 1422, 68, 280, 52, zOrder = 6.2f)
-        addControl(tabControls, FocusGraph.S09_TAB_CONTROLS, 1736, 68, 52, 52, z = 6.3f)
-        stage.addNode(tabProfiles, FocusGraph.S09_TAB_PROFILES, 1804, 68, 52, 52, zOrder = 6.3f)
+        // Compact Apple tvOS 26 header: right-aligned 26px clock beside white 56x56 active tab & 40x40 avatar
+        stage.addNode(clockLabel, "ctrlClock", 1506, 62, 218, 36, zOrder = 6.2f)
+        addControl(tabControls, FocusGraph.S09_TAB_CONTROLS, 1746, 52, 56, 56, z = 6.3f)
+        addControl(tabProfiles, FocusGraph.S09_TAB_PROFILES, 1816, 60, 40, 40, z = 6.3f)
 
-        // R1 Controls exact DESIGN.md geometry (x=1422..1856, y=130..558)
-        addControl(btnAllApps, FocusGraph.S09_ALL_APPS, 1422, 130, 210, 210)
-        addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1650, 130, 206, 94)
-        addControl(btnSettings, FocusGraph.S09_SETTINGS, 1650, 246, 206, 94)
-        addControl(btnManageTiles, FocusGraph.S09_MANAGE_TILES, 1422, 356, 210, 92)
-        addControl(btnSaver, FocusGraph.S09_SAVER, 1650, 356, 206, 92)
-        addControl(btnSearch, FocusGraph.S09_SEARCH, 1422, 464, 94, 94)
-        addControl(btnAccess, FocusGraph.S09_ACCESS, 1534, 464, 94, 94)
-        addControl(btnRecovery, FocusGraph.S09_RECOVERY, 1646, 464, 94, 94)
-        addControl(btnProfiles, FocusGraph.S09_PROFILES, 1758, 464, 94, 94)
+        // R1 Controls exact Apple tvOS 26 geometry (x=1419..1855, y=128..560)
+        addControl(btnSaver, FocusGraph.S09_SAVER, 1419, 128, 209, 208)
+        addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1646, 128, 209, 96)
+        addControl(btnSettings, FocusGraph.S09_SETTINGS, 1646, 240, 209, 96)
+        addControl(btnAllApps, FocusGraph.S09_ALL_APPS, 1419, 352, 209, 96)
+        addControl(btnManageTiles, FocusGraph.S09_MANAGE_TILES, 1646, 352, 209, 96)
+        addControl(btnProfiles, FocusGraph.S09_PROFILES, 1419, 466, 94, 94)
+        addControl(btnAccess, FocusGraph.S09_ACCESS, 1533, 466, 94, 94)
+        addControl(btnRecovery, FocusGraph.S09_RECOVERY, 1647, 466, 94, 94)
+        addControl(btnSearch, FocusGraph.S09_SEARCH, 1761, 466, 94, 94)
 
-        // R2 portrait grid clears the dock and leaves the header row unobstructed.
+        // R2 Quick Profiles: 164px circular portraits aligned with R1 top=130 and clearing the dock (row3 label bottom = 780 < 784)
         for (i in 0 until Layout.MAX_PROFILES) {
-            val cx = if (i % 2 == 0) 1530 else 1735
-            val cy = 205 + (i / 2) * 195
-            stage.addNode(profileAvatars[i], FocusGraph.profileNode(i), cx - 72, cy - 72, 144, 144, zOrder = 6.2f)
-            stage.addNode(profileLabels[i], "profileLabel$i", cx - 95, cy + 81, 190, 32, zOrder = 6.2f)
+            val cx = if (i % 2 == 0) 1528 else 1742
+            val cy = 212 + (i / 2) * 222
+            val d = 164
+            addControl(profileAvatars[i], FocusGraph.profileNode(i), cx - d / 2, cy - d / 2, d, d, z = 6.2f)
+            stage.addNode(profileLabels[i], "profileLabel$i", cx - 102, cy + d / 2 + 6, 204, 36, zOrder = 6.2f)
         }
     }
 
@@ -179,7 +191,7 @@ internal class Control(
         clockLabel.text = timeText
         clockLabel.stageScale = scale
 
-        // Header tab buttons (y=68)
+        // Header tab buttons
         tabControls.visibility = View.VISIBLE
         tabControls.activeTab = !onProfilesTab
         tabControls.controlFocused = focusNode == FocusGraph.S09_TAB_CONTROLS
@@ -200,6 +212,7 @@ internal class Control(
         tabProfiles.gradientBottom = activePalette.bottom
         tabProfiles.stageScale = scale
         tabProfiles.avatarFocused = focusNode == FocusGraph.S09_TAB_PROFILES
+        tabProfiles.activeHeaderRing = onProfilesTab
         tabProfiles.highContrast = appearance.highContrast
         tabProfiles.reduceMotion = appearance.reduceMotion
         tabProfiles.contentDescription = "${str("control_profiles")}, ${activeProfile.title}"
@@ -235,15 +248,15 @@ internal class Control(
         }
 
         val specs = listOf(
-            Triple(btnAllApps, FocusGraph.S09_ALL_APPS, str("control_all_apps") to null),
+            Triple(btnSaver, FocusGraph.S09_SAVER, str("control_saver") to null),
             Triple(btnReceiver, FocusGraph.S09_RECEIVER, str("tile_airplay") to receiverSub),
             Triple(btnSettings, FocusGraph.S09_SETTINGS, str("control_settings") to null),
+            Triple(btnAllApps, FocusGraph.S09_ALL_APPS, str("control_all_apps") to null),
             Triple(btnManageTiles, FocusGraph.S09_MANAGE_TILES, (if (state.tileEditMode) str("control_manage_tiles_done") else str("control_edit_short")) to null),
-            Triple(btnSaver, FocusGraph.S09_SAVER, str("control_saver") to null),
-            Triple(btnSearch, FocusGraph.S09_SEARCH, str("control_search") to null),
+            Triple(btnProfiles, FocusGraph.S09_PROFILES, str("control_profiles") to null),
             Triple(btnAccess, FocusGraph.S09_ACCESS, str("control_access") to null),
             Triple(btnRecovery, FocusGraph.S09_RECOVERY, str("control_recovery") to null),
-            Triple(btnProfiles, FocusGraph.S09_PROFILES, str("control_profiles") to null)
+            Triple(btnSearch, FocusGraph.S09_SEARCH, str("control_search") to null)
         )
 
         for ((tile, id, labelPair) in specs) {
@@ -303,11 +316,14 @@ internal class Control(
 
             avatar.stageScale = scale
             avatar.highContrast = appearance.highContrast
+            avatar.reduceTransparency = appearance.reduceTransparency
             avatar.reduceMotion = appearance.reduceMotion
             avatar.avatarFocused = isFocused
+            avatar.showFocusRingInNormalMode = isAdd
 
             if (isAdd) {
                 avatar.isAddButton = true
+                avatar.lightGlassAddButton = false
                 avatar.isActiveProfile = false
                 avatar.profileId = null
                 avatar.contentDescription = str("profile_add")
@@ -326,11 +342,11 @@ internal class Control(
                 label.text = p.title
             }
             label.stageScale = scale
-            label.textSizeVirtual = 23f * fontScale.coerceAtMost(1.18f)
-            label.fontWeight = if (isFocused) 700 else 500
-            label.color = if (isFocused) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY
+            label.textSizeVirtual = (22.5f * fontScale).coerceAtMost(29f)
+            label.fontWeight = if (isFocused) 600 else 400
+            label.color = if (isFocused) Theme.TEXT_PRIMARY else 0xD4E2ECF8.toInt()
 
-            val targetScale = if (isFocused && !appearance.reduceMotion) 1.06f else 1f
+            val targetScale = if (isFocused && !appearance.reduceMotion) 1.07f else 1f
             avatar.scaleX = targetScale
             avatar.scaleY = targetScale
         }
@@ -348,13 +364,14 @@ internal class Control(
             if (width <= 0 || height <= 0) return
             if (width != lastW) {
                 lastW = width
+                // Restrained right vignette so vivid wallpaper colors shine richly through Liquid Glass
                 val edgeAlpha = when {
                     highContrast -> 0xA8
-                    profilesMode -> 0x7A
-                    else -> 0x48
+                    profilesMode -> 0x52
+                    else -> 0x1E
                 }
                 paint.shader = LinearGradient(
-                    width * 0.56f, 0f, width.toFloat(), 0f,
+                    width * 0.58f, 0f, width.toFloat(), 0f,
                     intArrayOf(0x00060B14, (edgeAlpha shl 24) or 0x060B14),
                     floatArrayOf(0f, 1f),
                     Shader.TileMode.CLAMP

@@ -138,6 +138,13 @@ class ClockView(context: Context, private val stage: StageLayout) {
                     invalidate()
                 }
             }
+        var alignEnd: Boolean = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
         var stageScale: Float = 1f
             set(value) {
                 if (field != value) {
@@ -175,7 +182,11 @@ class ClockView(context: Context, private val stage: StageLayout) {
 
             if (multiline && maxLines > 1) {
                 paint.textAlign = Paint.Align.LEFT
-                val align = if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+                val align = when {
+                    centered -> Layout.Alignment.ALIGN_CENTER
+                    alignEnd -> Layout.Alignment.ALIGN_OPPOSITE
+                    else -> Layout.Alignment.ALIGN_NORMAL
+                }
                 val layout = StaticLayout.Builder
                     .obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
                     .setAlignment(align)
@@ -195,8 +206,16 @@ class ClockView(context: Context, private val stage: StageLayout) {
             val drawn = if (ellipsize) {
                 Theme.ellipsizeText(text, paint, width.toFloat())
             } else text
-            paint.textAlign = if (centered) Paint.Align.CENTER else Paint.Align.LEFT
-            val x = if (centered) width / 2f else 0f
+            paint.textAlign = when {
+                centered -> Paint.Align.CENTER
+                alignEnd -> Paint.Align.RIGHT
+                else -> Paint.Align.LEFT
+            }
+            val x = when {
+                centered -> width / 2f
+                alignEnd -> width.toFloat()
+                else -> 0f
+            }
             val y = Theme.centeredBaseline(0f, height.toFloat(), paint)
             canvas.drawText(drawn, x, y, paint)
         }

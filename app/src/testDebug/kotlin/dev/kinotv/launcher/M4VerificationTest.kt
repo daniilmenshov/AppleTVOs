@@ -112,14 +112,16 @@ class M4VerificationTest {
                 val hiddenPins = s.layout.currentProfile().pins.map { if (it == ItemId.LOCAL_RECEIVER) null else it }
                 s = s.copy(layout = s.layout.updateCurrentProfile { it.copy(pins = hiddenPins) })
 
-                // pin0 -> LEFT -> clock -> OK -> S09 (ctrl_all_apps) -> DOWN -> ctrl_manage_tiles -> OK
+                // pin0 -> LEFT -> clock -> OK -> S09 (ctrl_saver) -> DOWN -> ctrl_all_apps -> RIGHT -> ctrl_manage_tiles -> OK
                 s = apply(s, Action.Move(Direction.LEFT))
                 assertEquals("clock", s.top.focus.node)
                 s = apply(s, Action.Select)
                 assertEquals(RouteId.S09, s.top.id)
-                assertEquals("ctrl_all_apps", s.top.focus.node)
+                assertEquals("ctrl_saver", s.top.focus.node)
 
                 s = apply(s, Action.Move(Direction.DOWN))
+                assertEquals("ctrl_all_apps", s.top.focus.node)
+                s = apply(s, Action.Move(Direction.RIGHT))
                 assertEquals("ctrl_manage_tiles", s.top.focus.node)
                 s = apply(s, Action.Select)
                 assertEquals(RouteId.S02, s.top.id)
@@ -136,7 +138,7 @@ class M4VerificationTest {
                 assertFalse(exitEdit.next.tileEditMode)
                 assertTrue(exitEdit.effects.none { it is Effect.FinishActivity })
 
-                // S14 reachable from S09 (ctrl_all_apps -> RIGHT -> ctrl_receiver -> OK) even when removed from dock
+                // S14 reachable from S09 (ctrl_saver -> RIGHT -> ctrl_receiver -> OK) even when removed from dock
                 s = apply(exitEdit.next, Action.Move(Direction.LEFT), Action.Select, Action.Move(Direction.RIGHT), Action.Select)
                 assertEquals(RouteId.S14, s.top.id)
                 // S14 mode picker opens on same right panel, Back preserves old mode

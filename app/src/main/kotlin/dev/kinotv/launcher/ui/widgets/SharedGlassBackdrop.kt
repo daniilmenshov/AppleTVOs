@@ -35,14 +35,26 @@ internal class SharedGlassBackdrop {
         }
     }
 
-    fun drawSlice(canvas: Canvas, x: Float, y: Float, w: Int, h: Int, rect: RectF): Int? {
+    fun drawSlice(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        w: Int,
+        h: Int,
+        rect: RectF,
+        refractScale: Float = 1.0f,
+        clearGlass: Boolean = false
+    ): Int? {
         val current = texture?.takeUnless { it.isRecycled }
         val old = previous?.takeUnless { it.isRecycled }
         if (current == null && old == null) return null
-        val sx = rect.width() / w.coerceAtLeast(1)
-        val sy = rect.height() / h.coerceAtLeast(1)
-        val left = rect.left - x * sx
-        val top = rect.top - y * sy
+        val lens = refractScale.coerceIn(1.0f, 1.12f)
+        val sx = (rect.width() / w.coerceAtLeast(1)) * lens
+        val sy = (rect.height() / h.coerceAtLeast(1)) * lens
+        val cxVirtual = x + w / 2f
+        val cyVirtual = y + h / 2f
+        val left = rect.centerX() - cxVirtual * sx
+        val top = rect.centerY() - cyVirtual * sy
         target.set(left, top, left + 1920f * sx, top + 1080f * sy)
         if (old != null && mix < 1f) {
             paint.alpha = 255
@@ -63,6 +75,12 @@ internal class SharedGlassBackdrop {
                 peak = maxOf(peak, value)
             }
         }
-        return Theme.glassTintForLuminance(if (current == null) .5f else total / 12f + peak * .25f)
+        val lum = if (current == null) 0.5f else (total / 12f + peak * 0.25f).coerceIn(0f, 1f)
+        if (clearGlass) {
+            // Vivid Apple tvOS 26 clear Liquid Glass: lets underlying wallpaper color shine richly through
+            val alphaFrac = (0.14f + lum * 0.16f + if (lum > 0.65f) (lum - 0.65f) * 0.24f else 0f).coerceIn(0.12f, 0.38f)
+            return Color.argb((alphaFrac * 255f).roundToInt(), 0x0A, 0x12, 0x1B)
+        }
+        return Theme.glassTintForLuminance(lum)
     }
 }

@@ -484,37 +484,38 @@ class M6AcceptanceProbeTest {
         val sClock = red.reduce(base, Action.Move(Direction.LEFT)).next
         val sR1 = red.reduce(sClock, Action.Select).next
         assertEquals(RouteId.S09, sR1.top.id)
-        assertEquals("ctrl_all_apps", sR1.top.focus.node)
-        val (_, r1Bounds) = render("D_S09_R1_all_apps", sR1, dest)
+        assertEquals("ctrl_saver", sR1.top.focus.node)
+        val (_, r1Bounds) = render("D_S09_R1_saver", sR1, dest)
         assertFalse("R1 must not draw full-height slab plate", r1Bounds.containsKey("plate"))
-        assertTrue(r1Bounds["ctrl_all_apps"]!!.contentEquals(intArrayOf(1422, 130, 210, 210)))
-        assertTrue(r1Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1650, 130, 206, 94)))
-        assertTrue(r1Bounds["ctrl_settings"]!!.contentEquals(intArrayOf(1650, 246, 206, 94)))
-        assertTrue(r1Bounds["ctrl_manage_tiles"]!!.contentEquals(intArrayOf(1422, 356, 210, 92)))
-        assertTrue(r1Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1650, 356, 206, 92)))
-        assertTrue(r1Bounds["ctrl_search"]!!.contentEquals(intArrayOf(1422, 464, 94, 94)))
-        assertTrue(r1Bounds["ctrl_access"]!!.contentEquals(intArrayOf(1534, 464, 94, 94)))
-        assertTrue(r1Bounds["ctrl_recovery"]!!.contentEquals(intArrayOf(1646, 464, 94, 94)))
-        assertTrue(r1Bounds["ctrl_profiles"]!!.contentEquals(intArrayOf(1758, 464, 94, 94)))
+        assertTrue(r1Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1419, 128, 209, 208)))
+        assertTrue(r1Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1646, 128, 209, 96)))
+        assertTrue(r1Bounds["ctrl_settings"]!!.contentEquals(intArrayOf(1646, 240, 209, 96)))
+        assertTrue(r1Bounds["ctrl_all_apps"]!!.contentEquals(intArrayOf(1419, 352, 209, 96)))
+        assertTrue(r1Bounds["ctrl_manage_tiles"]!!.contentEquals(intArrayOf(1646, 352, 209, 96)))
+        assertTrue(r1Bounds["ctrl_profiles"]!!.contentEquals(intArrayOf(1419, 466, 94, 94)))
+        assertTrue(r1Bounds["ctrl_access"]!!.contentEquals(intArrayOf(1533, 466, 94, 94)))
+        assertTrue(r1Bounds["ctrl_recovery"]!!.contentEquals(intArrayOf(1647, 466, 94, 94)))
+        assertTrue(r1Bounds["ctrl_search"]!!.contentEquals(intArrayOf(1761, 466, 94, 94)))
 
-        // Navigate R1 -> AirPlay pill, Settings, Circle row, then UP to tabs and RIGHT to Profiles (R2)
+        // Navigate R1 -> AirPlay pill, Settings, Manage Tiles, Circle row, then UP to tabs and RIGHT to Profiles (R2)
         val sRecv = red.reduce(sR1, Action.Move(Direction.RIGHT)).next
         assertEquals("ctrl_receiver", sRecv.top.focus.node)
         render("D_S09_R1_receiver", sRecv, dest)
 
         val sSet = red.reduce(sRecv, Action.Move(Direction.DOWN)).next
         assertEquals("ctrl_settings", sSet.top.focus.node)
-        val sSaver = red.reduce(sSet, Action.Move(Direction.DOWN)).next
-        assertEquals("ctrl_saver", sSaver.top.focus.node)
-        val sRec = red.reduce(sSaver, Action.Move(Direction.DOWN)).next
+        val sManage = red.reduce(sSet, Action.Move(Direction.DOWN)).next
+        assertEquals("ctrl_manage_tiles", sManage.top.focus.node)
+        val sRec = red.reduce(sManage, Action.Move(Direction.DOWN)).next
         assertEquals("ctrl_recovery", sRec.top.focus.node)
-        val sProfBtn = red.reduce(sRec, Action.Move(Direction.RIGHT)).next
-        assertEquals("ctrl_profiles", sProfBtn.top.focus.node)
-        render("D_S09_R1_circle_focus", sProfBtn, dest)
+        val sSearchBtn = red.reduce(sRec, Action.Move(Direction.RIGHT)).next
+        assertEquals("ctrl_search", sSearchBtn.top.focus.node)
+        render("D_S09_R1_circle_focus", sSearchBtn, dest)
 
         // Toggle into R2 Quick Profiles tab via header tab navigation
         val sTabCtrl = red.reduce(sR1, Action.Move(Direction.UP)).next
         assertEquals("tab_controls", sTabCtrl.top.focus.node)
+        render("D_S09_R1_tab_focus", sTabCtrl, dest)
         val sTabProf = red.reduce(sTabCtrl, Action.Move(Direction.RIGHT)).next
         assertEquals(dev.kinotv.core.model.ControlTab.PROFILES, sTabProf.s09Tab)
         val sProf0 = red.reduce(sTabProf, Action.Move(Direction.DOWN)).next
@@ -524,11 +525,11 @@ class M6AcceptanceProbeTest {
         assertEquals("Moving focus in R2 must not change activeProfile", "p0", sProf1.layout.activeProfile)
 
         val (r2Stage, r2Bounds) = render("D_S09_R2_profiles_4_plus_add", sProf1, dest)
-        assertTrue(r2Bounds["profile0"]!!.contentEquals(intArrayOf(1530 - 72, 205 - 72, 144, 144)))
-        assertTrue(r2Bounds["profile1"]!!.contentEquals(intArrayOf(1735 - 72, 205 - 72, 144, 144)))
-        assertTrue(r2Bounds["profile2"]!!.contentEquals(intArrayOf(1530 - 72, 400 - 72, 144, 144)))
-        assertTrue(r2Bounds["profile3"]!!.contentEquals(intArrayOf(1735 - 72, 400 - 72, 144, 144)))
-        assertTrue(r2Bounds["profile_add"]!!.contentEquals(intArrayOf(1530 - 72, 595 - 72, 144, 144)))
+        assertTrue(r2Bounds["profile0"]!!.contentEquals(intArrayOf(1528 - 82, 212 - 82, 164, 164)))
+        assertTrue(r2Bounds["profile1"]!!.contentEquals(intArrayOf(1742 - 82, 212 - 82, 164, 164)))
+        assertTrue(r2Bounds["profile2"]!!.contentEquals(intArrayOf(1528 - 82, 434 - 82, 164, 164)))
+        assertTrue(r2Bounds["profile3"]!!.contentEquals(intArrayOf(1742 - 82, 434 - 82, 164, 164)))
+        assertTrue(r2Bounds["profile_add"]!!.contentEquals(intArrayOf(1528 - 82, 656 - 82, 164, 164)))
         val addCaption = r2Bounds["profileLabel4"]!!
         assertTrue("R2 add caption clears dock", addCaption[1] + addCaption[3] < r2Bounds["bg:plate"]!![1])
 

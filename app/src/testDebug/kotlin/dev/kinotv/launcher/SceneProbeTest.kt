@@ -185,8 +185,8 @@ class SceneProbeTest {
         assertTrue("S05 must export background dock plate as bg:plate", s05Bounds["bg:plate"]!!.contentEquals(intArrayOf(39, 784, 1832, 230)))
         val s09Bounds = renderedBounds["S09"]!!
         assertFalse("S09 R1 must not render full-height slab plate", s09Bounds.containsKey("plate"))
-        assertTrue("S09 R1 must export ctrl_all_apps [1422,130,210,210]", s09Bounds["ctrl_all_apps"]!!.contentEquals(intArrayOf(1422, 130, 210, 210)))
-        assertTrue("S09 R1 must export ctrl_receiver [1650,130,206,94]", s09Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1650, 130, 206, 94)))
+        assertTrue("S09 R1 must export ctrl_saver [1419,128,209,208]", s09Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1419, 128, 209, 208)))
+        assertTrue("S09 R1 must export ctrl_receiver [1646,128,209,96]", s09Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1646, 128, 209, 96)))
         assertTrue("S09 must export background dock plate as bg:plate", s09Bounds["bg:plate"]!!.contentEquals(intArrayOf(39, 784, 1832, 230)))
 
         // 2. Render M3.1 new functional states
@@ -257,6 +257,8 @@ class SceneProbeTest {
 
         val s09Manage = red.reduce(s02Clock, Action.Select).next.let { st0 ->
             red.reduce(st0, Action.Move(Direction.DOWN)).next
+        }.let { st1 ->
+            red.reduce(st1, Action.Move(Direction.RIGHT)).next
         }
         val s09ManageBounds = renderAndSave("S09-ManageTiles", s09Manage, localeTag = "ru", destDir = dest)
         assertTrue("S09 ManageTiles must render ctrl_manage_tiles", s09ManageBounds.containsKey("ctrl_manage_tiles"))

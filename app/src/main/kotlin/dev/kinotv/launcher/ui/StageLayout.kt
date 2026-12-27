@@ -269,7 +269,9 @@ class StageLayout(context: Context) : ViewGroup(context) {
     private val focusRing = FocusRing()
 
     override fun drawChild(canvas: android.graphics.Canvas, child: View, drawingTime: Long): Boolean {
-        if (child is FocusShadowProvider && child.visibility == View.VISIBLE && child.castsFocusShadow && child.alpha > 0.01f) {
+        if (child is FocusShadowProvider && child.visibility == View.VISIBLE && child.alpha > 0.01f &&
+            (child.castsFocusShadow || child.castsAmbientShadow)
+        ) {
             val w = child.right - child.left
             val h = child.bottom - child.top
             if (w > 0 && h > 0) {
@@ -280,17 +282,32 @@ class StageLayout(context: Context) : ViewGroup(context) {
                 val hw = w * sx / 2f
                 val hh = h * sy / 2f
                 val scale = currentTransform.scale.toFloat().coerceAtLeast(0.1f)
-                focusRing.drawShadow(
-                    canvas = canvas,
-                    left = cx - hw,
-                    top = cy - hh,
-                    right = cx + hw,
-                    bottom = cy + hh,
-                    radius = child.shadowCornerRadiusVirtual * scale * minOf(sx, sy),
-                    scale = scale,
-                    alphaMultiplier = child.alpha * child.focusShadowAlphaMultiplier.coerceIn(0f, 1f),
-                    circular = child.shadowCircular
-                )
+                val rad = child.shadowCornerRadiusVirtual * scale * minOf(sx, sy)
+                if (child.castsFocusShadow) {
+                    focusRing.drawShadow(
+                        canvas = canvas,
+                        left = cx - hw,
+                        top = cy - hh,
+                        right = cx + hw,
+                        bottom = cy + hh,
+                        radius = rad,
+                        scale = scale,
+                        alphaMultiplier = child.alpha * child.focusShadowAlphaMultiplier.coerceIn(0f, 1f),
+                        circular = child.shadowCircular
+                    )
+                } else {
+                    focusRing.drawAmbientShadow(
+                        canvas = canvas,
+                        left = cx - hw,
+                        top = cy - hh,
+                        right = cx + hw,
+                        bottom = cy + hh,
+                        radius = rad,
+                        scale = scale,
+                        alphaMultiplier = child.alpha * child.ambientShadowAlphaMultiplier.coerceIn(0f, 1f),
+                        circular = child.shadowCircular
+                    )
+                }
             }
         }
         return super.drawChild(canvas, child, drawingTime)

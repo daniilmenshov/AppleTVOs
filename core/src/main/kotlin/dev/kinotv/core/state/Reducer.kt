@@ -845,7 +845,7 @@ class KinoReducer(
             if (node == FocusGraph.S09_TAB_CONTROLS) {
                 return when (dir) {
                     Direction.RIGHT -> Transition(replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_PROFILES))))
-                    Direction.DOWN -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_ALL_APPS))))
+                    Direction.DOWN -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_SAVER))))
                     else -> Transition(s)
                 }
             }
@@ -883,7 +883,7 @@ class KinoReducer(
         val nextTarget: Pair<ControlTab, String> = when (node) {
             FocusGraph.S09_TAB_CONTROLS -> when (dir) {
                 Direction.RIGHT -> ControlTab.PROFILES to FocusGraph.S09_TAB_PROFILES
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
                 else -> return Transition(s)
             }
             FocusGraph.S09_TAB_PROFILES -> when (dir) {
@@ -891,59 +891,59 @@ class KinoReducer(
                 Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
                 else -> return Transition(s)
             }
-            FocusGraph.S09_ALL_APPS -> when (dir) {
+            FocusGraph.S09_SAVER -> when (dir) {
                 Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_TAB_CONTROLS
                 Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
                 else -> return Transition(s)
             }
             FocusGraph.S09_RECEIVER -> when (dir) {
                 Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_TAB_PROFILES
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
                 Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
                 else -> return Transition(s)
             }
             FocusGraph.S09_SETTINGS -> when (dir) {
                 Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                else -> return Transition(s)
+            }
+            FocusGraph.S09_ALL_APPS -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_PROFILES
                 else -> return Transition(s)
             }
             FocusGraph.S09_MANAGE_TILES -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
-                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_SEARCH
-                else -> return Transition(s)
-            }
-            FocusGraph.S09_SAVER -> when (dir) {
                 Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SETTINGS
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
                 Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
                 else -> return Transition(s)
             }
-            FocusGraph.S09_SEARCH -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
+            FocusGraph.S09_PROFILES -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
                 Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_ACCESS
                 else -> return Transition(s)
             }
             FocusGraph.S09_ACCESS -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SEARCH
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS
+                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_PROFILES
                 Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
                 else -> return Transition(s)
             }
             FocusGraph.S09_RECOVERY -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
                 Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_ACCESS
-                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_PROFILES
+                Direction.RIGHT -> ControlTab.CONTROLS to FocusGraph.S09_SEARCH
                 else -> return Transition(s)
             }
-            FocusGraph.S09_PROFILES -> when (dir) {
-                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
+            FocusGraph.S09_SEARCH -> when (dir) {
+                Direction.UP -> ControlTab.CONTROLS to FocusGraph.S09_MANAGE_TILES
                 Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_RECOVERY
                 else -> return Transition(s)
             }
-            else -> ControlTab.CONTROLS to FocusGraph.S09_ALL_APPS.also { _ -> activeIdx }
+            else -> ControlTab.CONTROLS to FocusGraph.S09_SAVER.also { _ -> activeIdx }
         }
         return Transition(replaceTop(s.copy(s09Tab = nextTarget.first), s.top.copy(focus = FocusId(RouteId.S09, nextTarget.second))))
     }
@@ -1068,7 +1068,7 @@ class KinoReducer(
 
     private fun selectS02(s: UiState): Transition {
         if (s.top.focus.node == "clock") {
-            return openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_ALL_APPS)
+            return openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
         }
         if (s.tileEditMode) {
             return onLongSelect(s)
@@ -1633,7 +1633,7 @@ class KinoReducer(
         )
         return when (node) {
             FocusGraph.S09_TAB_CONTROLS -> Transition(
-                replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_ALL_APPS)))
+                replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_SAVER)))
             )
             FocusGraph.S09_TAB_PROFILES -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
@@ -2114,7 +2114,7 @@ class KinoReducer(
 
     private fun onMenu(s: UiState): Transition {
         return when (s.top.id) {
-            RouteId.S02, RouteId.S04 -> openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_ALL_APPS)
+            RouteId.S02, RouteId.S04 -> openRoute(s.copy(s09Tab = ControlTab.CONTROLS), RouteId.S09, FocusGraph.S09_SAVER)
             RouteId.S09 -> onBack(s)
             RouteId.S06b -> {
                 val folderId = s.top.argument ?: return Transition(s)
@@ -3726,7 +3726,7 @@ class KinoReducer(
             RouteId.S06a -> Frame(RouteId.S06a, FocusId(RouteId.S06a, "pin0", activePins.firstOrNull()), argument = "S02|0")
             RouteId.S06b -> Frame(RouteId.S06b, FocusId(RouteId.S06b, "tile0"), argument = folderArg)
             RouteId.S08 -> Frame(RouteId.S08, FocusId(RouteId.S08, "key0"))
-            RouteId.S09 -> Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_ALL_APPS))
+            RouteId.S09 -> Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_SAVER))
             "S09-Profiles" -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
                 Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx)))
