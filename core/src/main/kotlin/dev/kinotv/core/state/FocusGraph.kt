@@ -30,6 +30,10 @@ object FocusGraph {
     fun valueNode(index: Int): String = "value$index"
     fun valueIndex(node: String): Int? = node.removePrefix("value").toIntOrNull()?.takeIf { node.startsWith("value") && it >= 0 }
 
+    const val CAPSULE_CONTROLS = "capsule_controls"
+    const val CAPSULE_AVATAR = "capsule_avatar"
+    fun isCapsuleNode(node: String): Boolean = node == CAPSULE_CONTROLS || node == CAPSULE_AVATAR
+
     const val S09_TAB_CONTROLS = "tab_controls"
     const val S09_TAB_PROFILES = "tab_profiles"
     const val S09_ALL_APPS = "ctrl_all_apps"

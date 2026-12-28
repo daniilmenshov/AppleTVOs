@@ -10,7 +10,9 @@ import android.view.View
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.UiState
+import dev.kinotv.core.state.FocusGraph
 import dev.kinotv.launcher.input.AccessibilityLabels
+import kotlin.math.roundToLong
 import dev.kinotv.launcher.integration.ReceiverStatus
 import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.storage.ImageCache
@@ -94,6 +96,10 @@ class SceneHost(
     private var lastDisableBlur: Boolean? = null
     private var lastModel: RenderModel? = null
     private var transitionAnimator: ValueAnimator? = null
+    private var controlPanelAnimator: ValueAnimator? = null
+    var controlRevealProgress: Float = 0f
+        private set
+    private var controlClosing: Boolean = false
     private val dockMotion = SpringValue(0f)
     private var movingDock: List<View> = emptyList()
     private var movingLibrary: List<View> = emptyList()
@@ -153,11 +159,11 @@ class SceneHost(
         recoveryScreen.attach()
         receiverScreen.attach()
         sheet.attach()
-        stage.addNode(launchMorphOverlay, "", 0, 0, 1920, 1080, zOrder = 7.6f, fullBleed = true)
+        stage.addNode(launchMorphOverlay, "", 0, 0, 1920, 1080, zOrder = 8.20f, fullBleed = true)
 
         stage.addNode(saverClock, "clock", 106, 794, 650, 138, zOrder = 3f)
         stage.addNode(saverDate, "date", 116, 944, 830, 60, zOrder = 3f)
-        stage.addNode(toastPill, "", 460, 48, 1000, 68, zOrder = 8f)
+        stage.addNode(toastPill, "", 460, 48, 1000, 68, zOrder = 8.50f)
 
         for (i in 0 until stage.childCount) {
             (stage.getChildAt(i) as? GlassPlate)?.backdrop = heroView.glass
@@ -276,9 +282,36 @@ class SceneHost(
         stage.overscanPercent = app.overscan
         val scale = stage.currentTransform.scale.toFloat().coerceAtLeast(0.1f)
         val activeRoute = state.top.id
-        val backdropRoute = if (state.stack.size >= 2 && isOverlayRoute(activeRoute)) {
-            state.stack[state.stack.lastIndex - 1].id
-        } else activeRoute
+        val prevRoute = lastRouteId
+        lastRouteId = activeRoute
+
+        val sysScale = state.capabilities.systemAnimatorScale
+        val animateControlClose = routeChanged && prevRoute == RouteId.S09 && activeRoute != RouteId.S09 &&
+            !snapAnimations && !app.reduceMotion && sysScale > 0f && controlRevealProgress > 0.01f
+        if (animateControlClose) {
+            controlClosing = true
+        } else if (activeRoute == RouteId.S09 && !snapAnimations && !app.reduceMotion && sysScale > 0f) {
+            if (controlClosing) {
+                controlPanelAnimator?.cancel()
+                controlPanelAnimator = null
+                controlClosing = false
+            }
+        } else if (snapAnimations || app.reduceMotion || sysScale <= 0f) {
+            if (controlClosing) {
+                controlPanelAnimator?.cancel()
+                controlPanelAnimator = null
+                controlClosing = false
+                controlRevealProgress = 0f
+                controlScreen.resetRevealVisuals()
+            }
+        }
+
+        // Walk down the stack to include all stacked overlay layers (e.g. [S02, S06b, S09] or [S02, S04, S07, S09]).
+        var baseIdx = state.stack.lastIndex.coerceAtLeast(0)
+        while (baseIdx > 0 && isOverlayRoute(state.stack[baseIdx].id)) {
+            baseIdx--
+        }
+        val backdropRoute = state.stack.getOrNull(baseIdx)?.id ?: activeRoute
         val libraryBackdrop = backdropRoute == RouteId.S04 ||
             (backdropRoute == RouteId.S06a && (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView))
 
@@ -290,7 +323,7 @@ class SceneHost(
         heroView.setWallpaper(
             wallpaperId = model.wallpaperId,
             reduceMotion = app.reduceMotion,
-            systemAnimatorScale = state.capabilities.systemAnimatorScale,
+            systemAnimatorScale = sysScale,
             forceImmediate = snapAnimations
         )
         val heroBmp = heroView.currentBackdropBitmap()
@@ -306,18 +339,13 @@ class SceneHost(
             }
         }
 
-        val prevRoute = lastRouteId
-        lastRouteId = activeRoute
-
-        val underlyingRoute = if (state.stack.size >= 2 && isOverlayRoute(activeRoute)) {
-            state.stack[state.stack.lastIndex - 1].id
-        } else null
-
-        val desiredSlots = LinkedHashSet<ScreenSlot>(2)
-        if (underlyingRoute != null) {
-            screenSlotFor(underlyingRoute, state)?.let { desiredSlots.add(it) }
+        val desiredSlots = LinkedHashSet<ScreenSlot>(4)
+        for (idx in baseIdx..state.stack.lastIndex) {
+            screenSlotFor(state.stack[idx].id, state)?.let { desiredSlots.add(it) }
         }
-        screenSlotFor(activeRoute, state)?.let { desiredSlots.add(it) }
+        if (controlClosing) {
+            desiredSlots.add(ScreenSlot.CONTROL)
+        }
 
         // Differential visibility: only hide screens no longer needed
         for (slot in activeSlots) {
@@ -339,12 +367,19 @@ class SceneHost(
         // A personal wallpaper remains clean unless a locally supplied hero title exists.
         val heroTitleText = model.heroTitleKey?.let(str) ?: model.heroTitleFallback.orEmpty()
 
-        if (underlyingRoute != null) {
-            val underState = state.copy(stack = state.stack.dropLast(1))
-            bindRoute(
-                underlyingRoute, underState, model, heroTitleText, app, scale, heroBmp,
-                snap = true, suppressVisualFocus = true, hideHomeClock = (activeRoute == RouteId.S09)
-            )
+        val hasBackgroundLayers = baseIdx < state.stack.lastIndex
+        if (hasBackgroundLayers) {
+            val s09OnTop = activeRoute == RouteId.S09
+            for (idx in baseIdx until state.stack.lastIndex) {
+                val layerRoute = state.stack[idx].id
+                val underState = state.copy(stack = state.stack.take(idx + 1))
+                bindRoute(
+                    layerRoute, underState, model, heroTitleText, app, scale, heroBmp,
+                    snap = true,
+                    suppressVisualFocus = true,
+                    hideHomeClock = (s09OnTop && layerRoute == RouteId.S02)
+                )
+            }
             // Tag all currently visible background screen views so overlay bounds export prefixes them with "bg:"
             for (i in 0 until stage.childCount) {
                 val child = stage.getChildAt(i)
@@ -359,13 +394,21 @@ class SceneHost(
 
         bindRoute(activeRoute, state, model, heroTitleText, app, scale, heroBmp, snap = snapAnimations, suppressVisualFocus = false)
 
-        // Ensure active route views are NOT marked as background layer
+        // Ensure active route (and closing S09) views are NOT marked as background layer
         clearBackgroundFlagForSlot(screenSlotFor(activeRoute, state))
+        if (controlClosing) {
+            clearBackgroundFlagForSlot(ScreenSlot.CONTROL)
+        }
+
+        // Re-apply reveal progress when focus updates inside S09 mid-animation
+        if (activeRoute == RouteId.S09 && !routeChanged && controlRevealProgress < 0.999f) {
+            controlScreen.applyRevealProgress(controlRevealProgress, scale)
+        }
 
         // Drive a single shared wiggle clock strictly while actively reordering with motion enabled
-        if (activeRoute == RouteId.S06a && !snapAnimations && !app.reduceMotion && state.capabilities.systemAnimatorScale > 0f) {
-            wiggleClock.start(app.reduceMotion, state.capabilities.systemAnimatorScale)
-        } else if (activeRoute != RouteId.S06a || app.reduceMotion || state.capabilities.systemAnimatorScale <= 0f) {
+        if (activeRoute == RouteId.S06a && !snapAnimations && !app.reduceMotion && sysScale > 0f) {
+            wiggleClock.start(app.reduceMotion, sysScale)
+        } else if (activeRoute != RouteId.S06a || app.reduceMotion || sysScale <= 0f) {
             wiggleClock.stop()
             clearWiggleRotations()
         }
@@ -383,6 +426,11 @@ class SceneHost(
 
         if (routeChanged) {
             runRouteTransition(prevRoute, activeRoute, state, scale, snapAnimations, previousModel?.state)
+            stage.announceForAccessibility(AccessibilityLabels.activeDescription(state, str))
+        } else if (activeRoute == RouteId.S02 &&
+            state.top.focus.node != previousModel?.state?.top?.focus?.node &&
+            FocusGraph.isCapsuleNode(state.top.focus.node)
+        ) {
             stage.announceForAccessibility(AccessibilityLabels.activeDescription(state, str))
         }
 
@@ -419,8 +467,8 @@ class SceneHost(
             RouteId.S05 -> tileMenuScreen.bind(state, model.itemsById, model.s05Options, app, scale, heroBmp)
             RouteId.S05b -> tileMenuScreen.bindS05b(state, model.itemsById, app, scale, heroBmp)
             RouteId.S05c -> tileMenuScreen.bindS05c(state, app, scale, heroBmp)
-            RouteId.S06b -> folderScreen.bind(state, model.itemsById, app, scale, heroBmp)
-            RouteId.S07 -> recentsScreen.bind(state, model.itemsById, app, scale, heroBmp)
+            RouteId.S06b -> folderScreen.bind(state, model.itemsById, app, scale, heroBmp, suppressVisualFocus = suppressVisualFocus)
+            RouteId.S07 -> recentsScreen.bind(state, model.itemsById, app, scale, heroBmp, suppressVisualFocus = suppressVisualFocus)
             RouteId.S08 -> searchScreen.bind(state, model.searchResults, app, scale)
             RouteId.S09 -> controlScreen.bind(state, app, scale, model.timeText)
             RouteId.S10 -> profilePickerScreen.bind(state, app, scale, snap = snap)
@@ -565,8 +613,10 @@ class SceneHost(
                 }
             }
             activeRoute == RouteId.S09 -> {
-                val targets = controlScreen.panelViews().filter { it.visibility == View.VISIBLE }
-                animateTranslateXAlpha(targets, 56f * scale, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+                animateControlReveal(opening = true, scale = scale, reduceMotion = reduceMotion, sysScale = sysScale)
+            }
+            prevRoute == RouteId.S09 && activeRoute != RouteId.S09 -> {
+                animateControlReveal(opening = false, scale = scale, reduceMotion = reduceMotion, sysScale = sysScale)
             }
             activeRoute == RouteId.S10 -> {
                 val targets = profilePickerScreen.contentViews().filter { it.visibility == View.VISIBLE }
@@ -849,7 +899,91 @@ class SceneHost(
         libraryScreen.allCells().forEach { it.applyWiggleRotation(0f) }
     }
 
+    private fun animateControlReveal(
+        opening: Boolean,
+        scale: Float,
+        reduceMotion: Boolean,
+        sysScale: Float
+    ) {
+        controlPanelAnimator?.cancel()
+        controlPanelAnimator = null
+        if (reduceMotion || sysScale <= 0f) {
+            controlClosing = false
+            controlRevealProgress = if (opening) 1f else 0f
+            controlScreen.resetRevealVisuals()
+            if (!opening) {
+                controlScreen.setVisible(false)
+                activeSlots = activeSlots - ScreenSlot.CONTROL
+            }
+            stage.invalidate()
+            return
+        }
+
+        val startP = controlRevealProgress.coerceIn(0f, 1f)
+        val endP = if (opening) 1f else 0f
+        val baseDur = if (opening) Motion.CONTROL_OPEN_MS else Motion.CONTROL_CLOSE_MS
+        val delta = kotlin.math.abs(endP - startP)
+        val durMs = (delta * baseDur).roundToLong().coerceAtLeast(1L)
+        controlClosing = !opening
+        controlScreen.applyRevealProgress(startP, scale)
+        stage.invalidate()
+
+        val interpolator = if (opening) Motion.controlOpenInterpolator else Motion.controlCloseInterpolator
+        var canceled = false
+        controlPanelAnimator = ValueAnimator.ofFloat(startP, endP).apply {
+            duration = durMs
+            this.interpolator = interpolator
+            addUpdateListener { anim ->
+                val p = anim.animatedValue as Float
+                controlRevealProgress = p
+                controlScreen.applyRevealProgress(p, scale)
+                stage.invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: android.animation.Animator) {
+                    canceled = true
+                }
+
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (canceled) return
+                    controlPanelAnimator = null
+                    controlClosing = false
+                    controlRevealProgress = endP
+                    controlScreen.resetRevealVisuals()
+                    if (!opening) {
+                        controlScreen.setVisible(false)
+                        activeSlots = activeSlots - ScreenSlot.CONTROL
+                    }
+                    stage.invalidate()
+                }
+            })
+            start()
+        }
+    }
+
+    /** Deterministic reveal progress preview for visual screenshot checks. */
+    fun previewControlReveal(
+        progress: Float,
+        scale: Float = stage.currentTransform.scale.toFloat().coerceAtLeast(0.1f)
+    ) {
+        controlPanelAnimator?.cancel()
+        controlPanelAnimator = null
+        controlClosing = false
+        controlRevealProgress = progress.coerceIn(0f, 1f)
+        controlScreen.applyRevealProgress(controlRevealProgress, scale)
+        stage.invalidate()
+    }
+
     fun cancelAnimations() {
+        controlPanelAnimator?.cancel()
+        controlPanelAnimator = null
+        controlClosing = false
+        controlRevealProgress = 0f
+        controlScreen.resetRevealVisuals()
+        if (lastRouteId != RouteId.S09) {
+            controlScreen.setVisible(false)
+            activeSlots = activeSlots - ScreenSlot.CONTROL
+        }
         wiggleClock.stop()
         clearWiggleRotations()
         launchMorphOverlay.resetImmediate()

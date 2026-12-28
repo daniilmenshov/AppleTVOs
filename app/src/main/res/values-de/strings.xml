@@ -321,7 +321,7 @@
     <string name="yt_music_mode_silk">Silk Web</string>
     <string name="recents_title">Zuletzt geöffnet</string>
     <string name="recents_empty">Noch keine letzten Apps</string>
-    <string name="recents_hint">←→ — wählen  ·  OK — öffnen  ·  ☰ — entfernen  ·  Zurück — schließen</string>
+    <string name="recents_hint">←→ — wählen  ·  OK — öffnen  ·  ☰ — Steuerung  ·  Zurück — schließen</string>
     <string name="settings_home_status_default">Home: KinoTV aktiv</string>
     <string name="settings_home_status_switch">Home: über SwitchHome (Alias aus)</string>
 
@@ -329,4 +329,8 @@
     <string name="default_avatar_initial">K</string>
     <string name="debug_folder_movies">Kino &amp; Video</string>
     <string name="reorder_hint_unified">Pfeile — verschieben (↑↓ Dock ↔ Bibliothek)  ·  OK — speichern  ·  Zurück — abbrechen</string>
+
+    <!-- M6.10.1 Capsule two-node accessibility -->
+    <string name="a11y_capsule_controls">Kontrollzentrum</string>
+    <string name="a11y_capsule_avatar_fmt">Profile, %1$s</string>
 </resources>

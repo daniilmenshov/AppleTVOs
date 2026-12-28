@@ -108,7 +108,8 @@ class Recents(
         itemsById: Map<ItemId, Item>,
         appearance: Appearance,
         scale: Float,
-        heroBitmap: Bitmap?
+        heroBitmap: Bitmap?,
+        suppressVisualFocus: Boolean = false
     ) {
         setVisible(true)
         plate.stageScale = scale
@@ -155,7 +156,7 @@ class Recents(
                 continue
             }
             val actualIdx = firstVisible + slot
-            val isFocused = actualIdx == focusIdx
+            val isFocused = !suppressVisualFocus && actualIdx == focusIdx
             val x = TILE_START_X + slot * TILE_STEP_X
             tile.visibility = View.VISIBLE
             label.visibility = View.VISIBLE

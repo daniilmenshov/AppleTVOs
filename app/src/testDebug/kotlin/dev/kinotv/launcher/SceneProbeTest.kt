@@ -177,7 +177,7 @@ class SceneProbeTest {
             }
             val expected = when (nid) {
                 "clock" -> listOf(1629, 46, 241, 72)
-                "time" -> listOf(1645, 52, 150, 60)
+                "time" -> listOf(1641, 52, 92, 60)
                 "avatar" -> listOf(1804, 52, 60, 60)
                 else -> (node["rect"] as List<Number>).map { it.toInt() }
             }
@@ -187,6 +187,10 @@ class SceneProbeTest {
             assertEquals("S02 $nid w", expected[2], actual[2])
             assertEquals("S02 $nid h", expected[3], actual[3])
         }
+        assertTrue(
+            "S02 capsule_controls must be [1740,54,56,56]",
+            actualS02["capsule_controls"]!!.contentEquals(intArrayOf(1740, 54, 56, 56))
+        )
 
         // Verify overlay ID disambiguation: S05 & S09 expose foreground "plate" AND background "bg:plate" without collision
         val s05Bounds = renderedBounds["S05"]!!
@@ -262,13 +266,17 @@ class SceneProbeTest {
         assertEquals(3664, b4k["plate"]!![2])
 
         // 3b. Render M4 screens (RU + DE, 100% + 125%, zero real PINs)
-        val s02Clock = red.reduce(ruBase, Action.Move(Direction.LEFT)).next
-        renderAndSave("S02-ClockFocus", s02Clock, localeTag = "ru", destDir = dest)
+        val s02Capsule = red.reduce(ruBase, Action.Move(Direction.UP)).next
+        renderAndSave("S02-ClockFocus", s02Capsule, localeTag = "ru", destDir = dest)
 
-        val s09Manage = red.reduce(s02Clock, Action.Select).next.let { st0 ->
+        val s09Manage = red.reduce(s02Capsule, Action.Select).next.let { st0 ->
             red.reduce(st0, Action.Move(Direction.DOWN)).next
         }.let { st1 ->
-            red.reduce(st1, Action.Move(Direction.RIGHT)).next
+            red.reduce(st1, Action.Move(Direction.DOWN)).next
+        }.let { st2 ->
+            red.reduce(st2, Action.Move(Direction.DOWN)).next
+        }.let { st3 ->
+            red.reduce(st3, Action.Move(Direction.RIGHT)).next
         }
         val s09ManageBounds = renderAndSave("S09-ManageTiles", s09Manage, localeTag = "ru", destDir = dest)
         assertTrue("S09 ManageTiles must render ctrl_manage_tiles", s09ManageBounds.containsKey("ctrl_manage_tiles"))
@@ -359,8 +367,8 @@ class SceneProbeTest {
             ruBase,
             red.reduce(ruBase, Action.Move(Direction.RIGHT)).next.let { red.reduce(it, Action.HeroReady(it.heroRevision, ItemId.app("com.amazon.firetv.youtube").raw)).next },
             s02Hero,
-            s02Clock,
-            red.reduce(s02Hero, Action.Move(Direction.UP)).next,
+            s02Capsule,
+            red.reduce(s02Hero, Action.Menu).next,
             s14Ru,
             s15Ru,
             s16Ru

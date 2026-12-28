@@ -432,7 +432,7 @@ class KinoReducer(
             RouteId.S01 -> moveS01(s, dir)
             RouteId.S02 -> moveS02(s, dir, isRepeat)
             RouteId.S03 -> moveS03(s, dir)
-            RouteId.S04 -> moveS04(s, dir)
+            RouteId.S04 -> moveS04(s, dir, isRepeat)
             RouteId.S05 -> moveVerticalMenu(s, menuOptionsForS05(s).size, dir)
             RouteId.S05b -> moveS05b(s, dir)
             RouteId.S05c -> moveVerticalMenu(s, S05C_ROW_COUNT, dir)
@@ -465,39 +465,36 @@ class KinoReducer(
 
     private fun moveS02(s: UiState, dir: Direction, isRepeat: Boolean = false): Transition {
         val pins = s.activeLayout.currentProfile().pins
-        if (s.top.focus.node == "clock") {
+        val node = s.top.focus.node
+        if (FocusGraph.isCapsuleNode(node)) {
             return when (dir) {
-                Direction.DOWN, Direction.RIGHT -> {
-                    val targetItem = pins.getOrNull(0)
-                    val nextRev = s.heroRevision + 1
-                    val updated = replaceTop(
-                        s,
-                        s.top.copy(
-                            focus = FocusId(RouteId.S02, FocusGraph.dockNode(0), targetItem),
-                            preferredCol = 0
-                        )
-                    ).copy(heroRevision = nextRev, userMovedHomeFocus = true)
-                    Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
+                Direction.RIGHT -> if (node == FocusGraph.CAPSULE_CONTROLS) {
+                    Transition(
+                        replaceTop(
+                            s,
+                            s.top.copy(focus = FocusId(RouteId.S02, FocusGraph.CAPSULE_AVATAR, null))
+                        ).copy(userMovedHomeFocus = true)
+                    )
+                } else {
+                    Transition(s)
                 }
-                Direction.UP -> openControlCenter(s)
-                else -> Transition(s)
+                Direction.LEFT -> if (node == FocusGraph.CAPSULE_AVATAR) {
+                    Transition(
+                        replaceTop(
+                            s,
+                            s.top.copy(focus = FocusId(RouteId.S02, FocusGraph.CAPSULE_CONTROLS, null))
+                        ).copy(userMovedHomeFocus = true)
+                    )
+                } else {
+                    Transition(s)
+                }
+                Direction.DOWN -> if (isRepeat) Transition(s) else restoreDockFromCapsule(s)
+                Direction.UP -> Transition(s)
             }
         }
-        val currentIdx = FocusGraph.dockIndex(s.top.focus.node) ?: 0
+        val currentIdx = FocusGraph.dockIndex(node) ?: 0
         return when (dir) {
             Direction.LEFT, Direction.RIGHT -> {
-                if (dir == Direction.LEFT && currentIdx == 0) {
-                    // Auto-repeat never jumps past pin0 onto clock; only a fresh press enters clock (fallback entry to S09)
-                    if (isRepeat) return Transition(s)
-                    val updated = replaceTop(
-                        s,
-                        s.top.copy(
-                            focus = FocusId(RouteId.S02, "clock"),
-                            preferredCol = 0
-                        )
-                    ).copy(userMovedHomeFocus = true)
-                    return Transition(updated)
-                }
                 val res = GridMath.move(currentIdx, currentIdx, Profile.PIN_COUNT, Profile.PIN_COUNT, dir)
                 if (res.index == currentIdx) return Transition(s)
                 val targetItem = pins.getOrNull(res.index)
@@ -511,7 +508,21 @@ class KinoReducer(
                 ).copy(heroRevision = nextRev, userMovedHomeFocus = true)
                 Transition(updated, listOf(Effect.ScheduleHero(targetItem, nextRev, HERO_SETTLE_MS)))
             }
-            Direction.UP -> openControlCenter(s)
+            Direction.UP -> {
+                if (isRepeat) return Transition(s)
+                val safeCol = currentIdx.coerceIn(0, Profile.PIN_COUNT - 1)
+                val curItem = pins.getOrNull(safeCol)
+                val avail = availableItemIdsOrNull(s)
+                val wasAvail = avail != null && curItem != null && (curItem.isLocal || curItem in avail)
+                val updated = replaceTop(
+                    s,
+                    s.top.copy(
+                        focus = FocusId(RouteId.S02, FocusGraph.CAPSULE_CONTROLS, null),
+                        preferredCol = safeCol
+                    )
+                ).copy(userMovedHomeFocus = true, originDockItemAvailable = wasAvail)
+                Transition(updated)
+            }
             Direction.DOWN -> {
                 val libItems = s.libraryGridItems(libraryItems(s))
                 val cols = s.libraryColumns()
@@ -531,6 +542,40 @@ class KinoReducer(
                 )
                 Transition(s.copy(stack = s.stack + frame))
             }
+        }
+    }
+
+    private fun restoreDockFromCapsule(s: UiState): Transition {
+        val pins = s.activeLayout.currentProfile().pins
+        val col = s.top.preferredCol.coerceIn(0, Profile.PIN_COUNT - 1)
+        val itemAtCol = pins.getOrNull(col)
+        val availableIds = availableItemIdsOrNull(s)
+        val itemMissing = s.originDockItemAvailable && availableIds != null && itemAtCol != null && !itemAtCol.isLocal && itemAtCol !in availableIds
+        return if (itemMissing) {
+            val recovered = FocusGraph.recoverDockFocus(pins, null, col, availableIds)
+            val recCol = FocusGraph.dockIndex(recovered.node) ?: col
+            val updated = replaceTop(
+                s,
+                s.top.copy(focus = recovered, preferredCol = recCol)
+            ).copy(userMovedHomeFocus = true, originDockItemAvailable = false)
+            if (recovered.item != itemAtCol) {
+                val nextRev = s.heroRevision + 1
+                Transition(
+                    updated.copy(heroRevision = nextRev),
+                    listOf(Effect.ScheduleHero(recovered.item, nextRev, HERO_SETTLE_MS))
+                )
+            } else {
+                Transition(updated)
+            }
+        } else {
+            val updated = replaceTop(
+                s,
+                s.top.copy(
+                    focus = FocusId(RouteId.S02, FocusGraph.dockNode(col), itemAtCol),
+                    preferredCol = col
+                )
+            ).copy(userMovedHomeFocus = true, originDockItemAvailable = false)
+            Transition(updated)
         }
     }
 
@@ -568,13 +613,14 @@ class KinoReducer(
         }
     }
 
-    private fun moveS04(s: UiState, dir: Direction): Transition {
+    private fun moveS04(s: UiState, dir: Direction, isRepeat: Boolean = false): Transition {
         val libItems = s.libraryGridItems(libraryItems(s))
         if (libItems.isEmpty()) return Transition(s)
         val cols = s.libraryColumns()
         val currentIdx = FocusGraph.cellIndex(s.top.focus.node) ?: 0
         val currentRow = currentIdx / cols
         if (dir == Direction.UP && currentRow == 0) {
+            if (isRepeat) return Transition(s)
             val isPicker = s.pinAssignSlot != null || s.folderAssignId != null
             return if (!isPicker && s.stack.size > 1 && s.stack[s.stack.lastIndex - 1].id == RouteId.S02) {
                 // Return to S02 in same column (SPEC S04)
@@ -901,14 +947,17 @@ class KinoReducer(
 
             if (node == FocusGraph.S09_TAB_CONTROLS) {
                 return when (dir) {
-                    Direction.RIGHT -> Transition(replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_PROFILES))))
-                    Direction.DOWN -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_RECEIVER))))
+                    Direction.RIGHT -> {
+                        val nextArg = if (s.top.argument == "root:controls") "sub:${FocusGraph.S09_TAB_CONTROLS}" else s.top.argument
+                        Transition(replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_PROFILES), argument = nextArg)))
+                    }
+                    Direction.DOWN -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_WIFI), argument = "root:controls")))
                     else -> Transition(s)
                 }
             }
             if (node == FocusGraph.S09_TAB_PROFILES) {
                 return when (dir) {
-                    Direction.LEFT -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_CONTROLS))))
+                    Direction.LEFT -> Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_CONTROLS), argument = "root:controls")))
                     Direction.DOWN -> if (totalCells > 0) {
                         Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S09, cellNodeAt(0)))))
                     } else Transition(s)
@@ -939,12 +988,15 @@ class KinoReducer(
 
         val nextTarget: Pair<ControlTab, String> = when (node) {
             FocusGraph.S09_TAB_CONTROLS -> when (dir) {
-                Direction.RIGHT -> ControlTab.PROFILES to FocusGraph.S09_TAB_PROFILES
-                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER
+                Direction.RIGHT -> {
+                    val nextArg = if (s.top.argument == "root:controls") "sub:${FocusGraph.S09_TAB_CONTROLS}" else s.top.argument
+                    return Transition(replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_PROFILES), argument = nextArg)))
+                }
+                Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_WIFI
                 else -> return Transition(s)
             }
             FocusGraph.S09_TAB_PROFILES -> when (dir) {
-                Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_TAB_CONTROLS
+                Direction.LEFT -> return Transition(replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_TAB_CONTROLS), argument = "root:controls")))
                 Direction.DOWN -> ControlTab.CONTROLS to FocusGraph.S09_WIFI
                 else -> return Transition(s)
             }
@@ -1000,7 +1052,7 @@ class KinoReducer(
                 Direction.LEFT -> ControlTab.CONTROLS to FocusGraph.S09_SAVER
                 else -> return Transition(s)
             }
-            else -> ControlTab.CONTROLS to FocusGraph.S09_RECEIVER.also { _ -> activeIdx }
+            else -> ControlTab.CONTROLS to FocusGraph.S09_WIFI.also { _ -> activeIdx }
         }
         return Transition(replaceTop(s.copy(s09Tab = nextTarget.first), s.top.copy(focus = FocusId(RouteId.S09, nextTarget.second))))
     }
@@ -1127,8 +1179,11 @@ class KinoReducer(
     }
 
     private fun selectS02(s: UiState): Transition {
-        if (s.top.focus.node == "clock") {
-            return openControlCenter(s)
+        if (s.top.focus.node == FocusGraph.CAPSULE_CONTROLS) {
+            return openControlCenter(s, ControlTab.CONTROLS)
+        }
+        if (s.top.focus.node == FocusGraph.CAPSULE_AVATAR) {
+            return openControlCenter(s, ControlTab.PROFILES)
         }
         if (s.tileEditMode) {
             return onLongSelect(s)
@@ -1704,12 +1759,13 @@ class KinoReducer(
         )
         return when (node) {
             FocusGraph.S09_TAB_CONTROLS -> Transition(
-                replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_RECEIVER)))
+                replaceTop(s.copy(s09Tab = ControlTab.CONTROLS), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.S09_WIFI), argument = "root:controls"))
             )
             FocusGraph.S09_TAB_PROFILES -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
+                val nextArg = if (s.top.argument == "root:controls") "sub:${FocusGraph.S09_TAB_CONTROLS}" else s.top.argument
                 Transition(
-                    replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx))))
+                    replaceTop(s.copy(s09Tab = ControlTab.PROFILES), s.top.copy(focus = FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx)), argument = nextArg))
                 )
             }
             FocusGraph.S09_ALL_APPS -> openRoute(withoutPanel, RouteId.S04, "cell0")
@@ -1733,13 +1789,22 @@ class KinoReducer(
             FocusGraph.S09_RECOVERY -> openRoute(withoutPanel, RouteId.S25, "row0")
             FocusGraph.S09_PROFILES -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
-                openRoute(withoutPanel, RouteId.S10, FocusGraph.profileNode(activeIdx))
+                Transition(
+                    replaceTop(
+                        s.copy(s09Tab = ControlTab.PROFILES),
+                        s.top.copy(
+                            focus = FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx)),
+                            argument = "sub:${FocusGraph.S09_PROFILES}"
+                        )
+                    )
+                )
             }
             FocusGraph.S09_MANAGE_TILES -> {
                 val enabled = !withoutPanel.tileEditMode
-                val fixedStack = if (enabled && withoutPanel.top.id == RouteId.S02 && withoutPanel.top.focus.node == "clock") {
-                    val pin0 = withoutPanel.activeLayout.currentProfile().pins.getOrNull(0)
-                    withoutPanel.stack.dropLast(1) + withoutPanel.top.copy(focus = FocusId(RouteId.S02, "pin0", pin0), preferredCol = 0)
+                val fixedStack = if (enabled && withoutPanel.top.id == RouteId.S02 && FocusGraph.isCapsuleNode(withoutPanel.top.focus.node)) {
+                    val col = withoutPanel.top.preferredCol.coerceIn(0, Profile.PIN_COUNT - 1)
+                    val pinItem = withoutPanel.activeLayout.currentProfile().pins.getOrNull(col)
+                    withoutPanel.stack.dropLast(1) + withoutPanel.top.copy(focus = FocusId(RouteId.S02, FocusGraph.dockNode(col), pinItem), preferredCol = col)
                 } else withoutPanel.stack
                 val reqId = withoutPanel.nextRequestId
                 val toastKey = if (enabled) "tile_edit_mode_on" else "tile_edit_mode_off"
@@ -1780,31 +1845,46 @@ class KinoReducer(
 
     private fun applySelectedProfile(s: UiState, targetProfileId: String): Transition {
         val target = s.activeLayout.profiles.firstOrNull { it.id == targetProfileId } ?: return onBack(s)
-        val base = s.stack.dropLast(1)
-        val nextStack = if (base.isEmpty()) {
-            listOf(Frame(RouteId.S02, FocusGraph.recoverDockFocus(target.pins, target.lastFocus)))
-        } else {
-            base.map { frame ->
-                if (frame.id == RouteId.S02) {
-                    val recovered = FocusGraph.recoverDockFocus(target.pins, target.lastFocus)
-                    val col = FocusGraph.dockIndex(recovered.node) ?: 0
-                    frame.copy(focus = recovered, preferredCol = col)
-                } else frame
+        if (target.id == s.activeLayout.activeProfile) {
+            return if (s.top.id == RouteId.S09) {
+                closeControlCenter(s)
+            } else {
+                val popped = s.stack.dropLast(1)
+                Transition(
+                    s.copy(
+                        stack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusGraph.recoverDockFocus(target.pins, target.lastFocus, availableIds = availableItemIdsOrNull(s)))) else popped,
+                        s09Tab = ControlTab.CONTROLS
+                    )
+                )
             }
         }
+        val availableIds = availableItemIdsOrNull(s)
+        val recovered = FocusGraph.recoverDockFocus(target.pins, target.lastFocus, availableIds = availableIds)
+        val col = FocusGraph.dockIndex(recovered.node) ?: 0
+        val nextStack = listOf(Frame(RouteId.S02, recovered, preferredCol = col))
+        val nextRev = s.heroRevision + 1
         val reqToastId = s.nextRequestId
         val updated = s.activeLayout.copy(activeProfile = target.id)
         val (persisting, reqId) = beginPersist(
             s.copy(
                 stack = nextStack,
                 heroKey = null,
+                heroRevision = nextRev,
                 s09Tab = ControlTab.CONTROLS,
+                tileEditMode = false,
                 toast = ToastMessage("profile_switched", arg = target.title, id = reqToastId),
                 nextRequestId = reqToastId + 1
             ),
             updated
         )
-        return Transition(persisting, listOf(Effect.Persist(updated, reqId), Effect.ShowToast("profile_switched")))
+        return Transition(
+            persisting,
+            listOf(
+                Effect.Persist(updated, reqId),
+                Effect.ScheduleHero(recovered.item, nextRev, HERO_SETTLE_MS),
+                Effect.ShowToast("profile_switched")
+            )
+        )
     }
 
     private fun moveS10(s: UiState, dir: Direction): Transition {
@@ -2164,6 +2244,7 @@ class KinoReducer(
     private fun onLongSelect(s: UiState): Transition {
         return when (s.top.id) {
             RouteId.S02 -> {
+                if (FocusGraph.isCapsuleNode(s.top.focus.node)) return Transition(s)
                 val slot = FocusGraph.dockIndex(s.top.focus.node) ?: 0
                 val itemId = s.activeLayout.currentProfile().pins.getOrNull(slot)
                 val frame = Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${itemId?.raw.orEmpty()}|$slot")
@@ -2198,25 +2279,20 @@ class KinoReducer(
 
     private fun onMenu(s: UiState): Transition {
         return when (s.top.id) {
-            RouteId.S02 -> if (s.top.focus.node == "clock") openControlCenter(s) else onLongSelect(s)
-            RouteId.S04 -> onLongSelect(s)
-            RouteId.S07 -> {
-                val target = recentItems(s).getOrNull(FocusGraph.rowIndex(s.top.focus.node) ?: 0)?.id ?: return Transition(s)
-                onRemoveRecent(s, target)
+            RouteId.S09 -> closeControlCenter(s)
+            RouteId.S02,
+            RouteId.S04,
+            RouteId.S06b,
+            RouteId.S07,
+            RouteId.S11,
+            RouteId.S12,
+            RouteId.S14 -> openControlCenter(s, ControlTab.CONTROLS)
+            RouteId.S08 -> if (s.searchMode == SearchMode.SEARCH) {
+                openControlCenter(s, ControlTab.CONTROLS)
+            } else {
+                Transition(s)
             }
-            RouteId.S09 -> onBack(s)
-            RouteId.S06b -> {
-                val folderId = s.top.argument ?: return Transition(s)
-                val folder = s.activeLayout.currentProfile().folders.firstOrNull { it.id == folderId } ?: return Transition(s)
-                Transition(
-                    s.copy(
-                        stack = s.stack + Frame(RouteId.S08, FocusId(RouteId.S08, "key0")),
-                        searchMode = SearchMode.RENAME_FOLDER,
-                        searchQuery = folder.title,
-                        searchTargetFolderId = folder.id
-                    )
-                )
-            }
+            // Explicitly blocked: S01, S05/S05b/S05c, S06a (draft preserved), S08 non-search, S10, S13, S15-S17, S19, S25/S25b
             else -> Transition(s)
         }
     }
@@ -2240,14 +2316,30 @@ class KinoReducer(
                 }
             }
             RouteId.S02 -> {
-                if (s.top.focus.node == "clock") {
-                    val pin0 = s.activeLayout.currentProfile().pins.getOrNull(0)
-                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S02, "pin0", pin0), preferredCol = 0)))
+                if (FocusGraph.isCapsuleNode(s.top.focus.node)) {
+                    restoreDockFromCapsule(s)
                 } else if (s.tileEditMode) {
                     Transition(s.copy(tileEditMode = false))
                 } else {
                     // In manual build on root, FinishActivity; Home routing mode would absorb Back
                     Transition(s, listOf(Effect.FinishActivity))
+                }
+            }
+            RouteId.S09 -> {
+                val arg = s.top.argument
+                if (s.s09Tab == ControlTab.PROFILES && arg?.startsWith("sub:") == true) {
+                    val returnNode = arg.removePrefix("sub:").ifBlank { FocusGraph.S09_PROFILES }
+                    Transition(
+                        replaceTop(
+                            s.copy(s09Tab = ControlTab.CONTROLS),
+                            s.top.copy(
+                                focus = FocusId(RouteId.S09, returnNode),
+                                argument = "root:controls"
+                            )
+                        )
+                    )
+                } else {
+                    closeControlCenter(s)
                 }
             }
             RouteId.S06a -> {
@@ -3832,10 +3924,10 @@ class KinoReducer(
             RouteId.S06b -> Frame(RouteId.S06b, FocusId(RouteId.S06b, "tile0"), argument = folderArg)
             RouteId.S07 -> Frame(RouteId.S07, FocusId(RouteId.S07, FocusGraph.rowNode(0), recentItems(s).firstOrNull()?.id))
             RouteId.S08 -> Frame(RouteId.S08, FocusId(RouteId.S08, "key0"))
-            RouteId.S09 -> Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_RECEIVER))
+            RouteId.S09 -> Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_WIFI), argument = "root:controls")
             "S09-Profiles" -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
-                Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx)))
+                Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.profileNode(activeIdx)), argument = "root:profiles")
             }
             RouteId.S10 -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
@@ -3993,13 +4085,101 @@ class KinoReducer(
         )
     }
 
-    private fun openControlCenter(s: UiState): Transition = Transition(
-        s.copy(
+    private fun openControlCenter(s: UiState, initialTab: ControlTab = ControlTab.CONTROLS): Transition {
+        val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
+        val focusNode = if (initialTab == ControlTab.PROFILES) FocusGraph.profileNode(activeIdx) else FocusGraph.S09_WIFI
+        val arg = if (initialTab == ControlTab.PROFILES) "root:profiles" else "root:controls"
+        val originAvail = when {
+            s.top.id == RouteId.S02 && FocusGraph.isCapsuleNode(s.top.focus.node) -> s.originDockItemAvailable
+            s.top.id == RouteId.S02 -> {
+                val slot = FocusGraph.dockIndex(s.top.focus.node)
+                val avail = availableItemIdsOrNull(s)
+                val item = slot?.let { s.activeLayout.currentProfile().pins.getOrNull(it) }
+                avail != null && item != null && (item.isLocal || item in avail)
+            }
+            else -> false
+        }
+        return Transition(
+            s.copy(
+                s09Tab = initialTab,
+                originDockItemAvailable = originAvail,
+                stack = s.stack + Frame(RouteId.S09, FocusId(RouteId.S09, focusNode), argument = arg)
+            ),
+            listOf(Effect.RefreshNetworkStatus)
+        )
+    }
+
+    private fun closeControlCenter(s: UiState): Transition {
+        val popped = s.stack.dropLast(1)
+        val baseStack = if (popped.isEmpty()) {
+            listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0")))
+        } else popped
+        val revealedTop = baseStack.last()
+        val keepOriginFlag = revealedTop.id == RouteId.S02 && FocusGraph.isCapsuleNode(revealedTop.focus.node)
+        val baseState = s.copy(
+            stack = baseStack,
             s09Tab = ControlTab.CONTROLS,
-            stack = s.stack + Frame(RouteId.S09, FocusId(RouteId.S09, FocusGraph.S09_RECEIVER))
-        ),
-        listOf(Effect.RefreshNetworkStatus)
-    )
+            originDockItemAvailable = if (keepOriginFlag) s.originDockItemAvailable else false
+        )
+        val revealed = baseState.top
+        val availableIds = availableItemIdsOrNull(baseState)
+        val recoveredState = when (revealed.id) {
+            RouteId.S02 -> {
+                val slot = FocusGraph.dockIndex(revealed.focus.node)
+                if (slot != null && availableIds != null && s.originDockItemAvailable) {
+                    val slotItem = baseState.activeLayout.currentProfile().pins.getOrNull(slot)
+                    val missing = slotItem != null && !slotItem.isLocal && slotItem !in availableIds
+                    if (missing) {
+                        val recovered = FocusGraph.recoverDockFocus(baseState.activeLayout.currentProfile().pins, null, slot, availableIds)
+                        val recCol = FocusGraph.dockIndex(recovered.node) ?: slot
+                        replaceTop(baseState, revealed.copy(focus = recovered, preferredCol = recCol))
+                    } else baseState
+                } else baseState
+            }
+            RouteId.S04 -> {
+                val libItems = baseState.libraryGridItems(libraryItems(baseState))
+                val idx = FocusGraph.cellIndex(revealed.focus.node) ?: 0
+                val currentItem = revealed.focus.item
+                val stillValid = currentItem != null && libItems.any { it.id == currentItem } && idx in libItems.indices
+                if (!stillValid) {
+                    val recovered = FocusGraph.recoverLibraryFocus(libItems, currentItem, idx)
+                    val cols = baseState.libraryColumns()
+                    val newIdx = FocusGraph.cellIndex(recovered.node) ?: 0
+                    val firstRow = GridMath.firstRowForFocus(newIdx, cols, revealed.firstRow, 3)
+                    replaceTop(baseState, revealed.copy(focus = recovered, firstRow = firstRow))
+                } else baseState
+            }
+            RouteId.S06b -> {
+                val folder = revealed.argument?.let { fid -> baseState.activeLayout.currentProfile().folders.firstOrNull { it.id == fid } }
+                if (folder == null) {
+                    val withoutFolder = baseState.stack.dropLast(1)
+                    baseState.copy(stack = if (withoutFolder.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else withoutFolder)
+                } else if (revealed.focus.node == "actions") {
+                    baseState
+                } else {
+                    val total = if (folder.items.size < Profile.MAX_FOLDER_ITEMS) folder.items.size + 1 else Profile.MAX_FOLDER_ITEMS
+                    val curIdx = FocusGraph.tileIndex(revealed.focus.node) ?: 0
+                    val safeIdx = curIdx.coerceIn(0, (total - 1).coerceAtLeast(0))
+                    val safeItem = folder.items.getOrNull(safeIdx)
+                    if (safeIdx != curIdx || safeItem != revealed.focus.item) {
+                        val firstRow = GridMath.firstRowForFocus(safeIdx, 3, revealed.firstRow, 2)
+                        replaceTop(baseState, revealed.copy(focus = FocusId(RouteId.S06b, FocusGraph.tileNode(safeIdx), safeItem), firstRow = firstRow))
+                    } else baseState
+                }
+            }
+            RouteId.S07 -> {
+                val recents = recentItems(baseState)
+                val curIdx = FocusGraph.rowIndex(revealed.focus.node) ?: 0
+                val safeIdx = curIdx.coerceIn(0, (recents.size - 1).coerceAtLeast(0))
+                val safeItem = recents.getOrNull(safeIdx)?.id
+                if (safeIdx != curIdx || safeItem != revealed.focus.item) {
+                    replaceTop(baseState, revealed.copy(focus = FocusId(RouteId.S07, FocusGraph.rowNode(safeIdx), safeItem)))
+                } else baseState
+            }
+            else -> baseState
+        }
+        return Transition(recoveredState)
+    }
 
     private fun moveS07(s: UiState, dir: Direction): Transition {
         val recents = recentItems(s)

@@ -98,7 +98,8 @@ class Folder(
         itemsById: Map<ItemId, Item>,
         appearance: Appearance,
         scale: Float,
-        heroBitmap: Bitmap?
+        heroBitmap: Bitmap?,
+        suppressVisualFocus: Boolean = false
     ) {
         setVisible(true)
         plate.stageScale = scale
@@ -111,7 +112,7 @@ class Folder(
         title.text = folder?.title ?: str("folder_default_title")
         title.stageScale = scale
 
-        val actionsFocused = state.top.focus.node == "actions"
+        val actionsFocused = !suppressVisualFocus && state.top.focus.node == "actions"
         actionsBtn.title = str("folder_actions_btn")
         actionsBtn.bgColor = Theme.BUTTON
         actionsBtn.tileFocused = actionsFocused
@@ -132,7 +133,7 @@ class Folder(
         val members = folder?.items.orEmpty()
         val firstRow = state.top.firstRow.coerceAtLeast(0)
         val startIdx = firstRow * 3
-        val focusIdx = if (actionsFocused) -1 else (FocusGraph.tileIndex(state.top.focus.node) ?: 0)
+        val focusIdx = if (suppressVisualFocus || actionsFocused) -1 else (FocusGraph.tileIndex(state.top.focus.node) ?: 0)
 
         for (slot in 0 until 6) {
             val memberIdx = startIdx + slot

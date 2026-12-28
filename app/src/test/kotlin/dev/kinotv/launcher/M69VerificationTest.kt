@@ -278,7 +278,7 @@ class M69VerificationTest {
     }
 
     @Test
-    fun m69_menuOpensS05OnDockAndLibraryAndKeepsClockS09() {
+    fun m69_menuOpensS09GloballyAndClosesFromPanel() {
         val red = KinoReducer()
         val ctx = appContext()
         val items = catalog(makeStr(ctx))
@@ -288,27 +288,30 @@ class M69VerificationTest {
             catalogLoaded = true
         )
 
-        // S02 dock tile Menu -> S05
-        val s05FromHome = red.reduce(home, Action.Menu).next
-        assertEquals(RouteId.S05, s05FromHome.top.id)
-        assertTrue(s05FromHome.top.argument.orEmpty().startsWith("app:com.netflix.ninja|0"))
+        // S02 dock tile Menu -> global S09 on Wi-Fi
+        val s09FromHome = red.reduce(home, Action.Menu).next
+        assertEquals(RouteId.S09, s09FromHome.top.id)
+        assertEquals(FocusGraph.S09_WIFI, s09FromHome.top.focus.node)
+        assertEquals(RouteId.S02, red.reduce(s09FromHome, Action.Menu).next.top.id)
 
-        // S02 clock Menu -> S09
-        val clock = red.reduce(home, Action.Move(Direction.LEFT)).next
-        assertEquals("clock", clock.top.focus.node)
-        val s09FromClock = red.reduce(clock, Action.Menu).next
-        assertEquals(RouteId.S09, s09FromClock.top.id)
-        assertEquals(FocusGraph.S09_RECEIVER, s09FromClock.top.focus.node)
+        // S02 UP -> capsule_controls -> OK -> S09 on Wi-Fi (no LEFT clock fallback)
+        val capsule = red.reduce(home, Action.Move(Direction.UP)).next
+        assertEquals(FocusGraph.CAPSULE_CONTROLS, capsule.top.focus.node)
+        val s09FromCapsule = red.reduce(capsule, Action.Select).next
+        assertEquals(RouteId.S09, s09FromCapsule.top.id)
+        assertEquals(FocusGraph.S09_WIFI, s09FromCapsule.top.focus.node)
 
-        // S04 library Menu -> S05
+        // S04 library Menu -> global S09 on top of S04
         val lib = red.reduce(home, Action.Move(Direction.DOWN)).next
         assertEquals(RouteId.S04, lib.top.id)
-        val s05FromLib = red.reduce(lib, Action.Menu).next
-        assertEquals(RouteId.S05, s05FromLib.top.id)
+        val s09FromLib = red.reduce(lib, Action.Menu).next
+        assertEquals(RouteId.S09, s09FromLib.top.id)
+        assertEquals(RouteId.S04, red.reduce(s09FromLib, Action.Menu).next.top.id)
 
-        // S09 Menu -> Back closes
-        val closed = red.reduce(s09FromClock, Action.Menu).next
+        // S09 Menu closes cleanly
+        val closed = red.reduce(s09FromCapsule, Action.Menu).next
         assertEquals(RouteId.S02, closed.top.id)
+        assertEquals(FocusGraph.CAPSULE_CONTROLS, closed.top.focus.node)
     }
 
     @Test
@@ -417,9 +420,10 @@ class M69VerificationTest {
         assertTrue(started.effects.any { it is Effect.Persist })
 
         // Render S09 RU 100% with AirPlay subtitle + Wi-Fi Подключено + Bluetooth + Recents + Settings
-        val s09OpenTr = red.reduce(s, Action.Move(Direction.UP))
+        val s09OpenTr = red.reduce(s, Action.Move(Direction.UP)).next
+            .let { red.reduce(it, Action.Select) }
         assertTrue(s09OpenTr.effects.contains(Effect.RefreshNetworkStatus))
-        assertEquals(FocusGraph.S09_RECEIVER, s09OpenTr.next.top.focus.node)
+        assertEquals(FocusGraph.S09_WIFI, s09OpenTr.next.top.focus.node)
         render("M69_S09_RU_100", s09OpenTr.next, dest, localeTag = "ru")
 
         // Render S09 DE 125% High Contrast (check WLAN / Bluetooth / Geräte & Audio / Zuletzt / Einstellungen)
@@ -433,17 +437,18 @@ class M69VerificationTest {
             networkConnected = true,
             networkTransport = SettingsGateway.TRANSPORT_WIFI,
             receiverStatus = ReceiverSnapshot(state = ReceiverConnectionState.ADVERTISED, installed = true, registered = true)
-        ).let { red.reduce(it, Action.Move(Direction.UP)).next }
+        ).let { red.reduce(it, Action.Menu).next }
         render("M69_S09_DE_125_HC", s09De, dest, localeTag = "de")
 
-        // Render S07 Recents empty
-        val s07Empty = red.reduce(s09OpenTr.next, Action.Move(Direction.DOWN)).next
+        // Render S07 Recents empty (Wi-Fi -> LEFT AirPlay -> DOWN Recents)
+        val s07Empty = red.reduce(s09OpenTr.next, Action.Move(Direction.LEFT)).next
+            .let { red.reduce(it, Action.Move(Direction.DOWN)).next }
         assertEquals(FocusGraph.S09_RECENTS, s07Empty.top.focus.node)
         val s07EmptyOpen = red.reduce(s07Empty, Action.Select).next
         assertEquals(RouteId.S07, s07EmptyOpen.top.id)
         render("M69_S07_recents_empty", s07EmptyOpen, dest, localeTag = "ru")
 
-        // Render S07 Recents populated + Menu removes item
+        // Render S07 Recents populated + Menu opens global S09, Action.RemoveRecent removes item
         val withRecents = s.copy(
             layout = s.layout.updateCurrentProfile {
                 it.copy(
@@ -456,13 +461,18 @@ class M69VerificationTest {
                 )
             }
         )
-        val s07Pop = red.reduce(withRecents, Action.Move(Direction.UP)).next
+        val s07Pop = red.reduce(withRecents, Action.Menu).next
+            .let { red.reduce(it, Action.Move(Direction.LEFT)).next }
             .let { red.reduce(it, Action.Move(Direction.DOWN)).next }
             .let { red.reduce(it, Action.Select).next }
         assertEquals(RouteId.S07, s07Pop.top.id)
         render("M69_S07_recents_populated", s07Pop, dest, localeTag = "ru")
 
-        val afterRemove = red.reduce(s07Pop, Action.Menu)
+        val s09OverRecents = red.reduce(s07Pop, Action.Menu).next
+        assertEquals(RouteId.S09, s09OverRecents.top.id)
+        assertEquals(RouteId.S07, red.reduce(s09OverRecents, Action.Back).next.top.id)
+
+        val afterRemove = red.reduce(s07Pop, Action.RemoveRecent(ItemId.app("com.netflix.ninja")))
         assertEquals(3, afterRemove.next.activeLayout.currentProfile().recent.size)
         assertFalse(ItemId.app("com.netflix.ninja") in afterRemove.next.activeLayout.currentProfile().recent)
 

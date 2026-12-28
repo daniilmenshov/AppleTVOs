@@ -112,16 +112,16 @@ class M4VerificationTest {
                 val hiddenPins = s.layout.currentProfile().pins.map { if (it == ItemId.LOCAL_RECEIVER) null else it }
                 s = s.copy(layout = s.layout.updateCurrentProfile { it.copy(pins = hiddenPins) })
 
-                // pin0 -> LEFT -> clock -> OK -> S09 (ctrl_receiver) -> DOWN -> ctrl_recents -> RIGHT -> ctrl_settings -> DOWN -> ctrl_saver -> RIGHT -> ctrl_manage_tiles -> OK
-                s = apply(s, Action.Move(Direction.LEFT))
-                assertEquals("clock", s.top.focus.node)
+                // pin0 -> UP -> capsule_controls -> OK -> S09 (ctrl_wifi) -> DOWN -> ctrl_bluetooth -> DOWN -> ctrl_settings -> DOWN -> ctrl_saver -> RIGHT -> ctrl_manage_tiles -> OK
+                s = apply(s, Action.Move(Direction.UP))
+                assertEquals(dev.kinotv.core.state.FocusGraph.CAPSULE_CONTROLS, s.top.focus.node)
                 s = apply(s, Action.Select)
                 assertEquals(RouteId.S09, s.top.id)
-                assertEquals("ctrl_receiver", s.top.focus.node)
+                assertEquals("ctrl_wifi", s.top.focus.node)
 
                 s = apply(s, Action.Move(Direction.DOWN))
-                assertEquals("ctrl_recents", s.top.focus.node)
-                s = apply(s, Action.Move(Direction.RIGHT))
+                assertEquals("ctrl_bluetooth", s.top.focus.node)
+                s = apply(s, Action.Move(Direction.DOWN))
                 assertEquals("ctrl_settings", s.top.focus.node)
                 s = apply(s, Action.Move(Direction.DOWN))
                 assertEquals("ctrl_saver", s.top.focus.node)
@@ -142,8 +142,8 @@ class M4VerificationTest {
                 assertFalse(exitEdit.next.tileEditMode)
                 assertTrue(exitEdit.effects.none { it is Effect.FinishActivity })
 
-                // S14 reachable from S09 default focus (ctrl_receiver -> OK) even when removed from dock
-                s = apply(exitEdit.next, Action.Move(Direction.LEFT), Action.Select, Action.Select)
+                // S14 reachable from S09 (UP -> OK -> LEFT to ctrl_receiver -> OK) even when removed from dock
+                s = apply(exitEdit.next, Action.Move(Direction.UP), Action.Select, Action.Move(Direction.LEFT), Action.Select)
                 assertEquals(RouteId.S14, s.top.id)
                 // S14 mode picker opens on same right panel, Back preserves old mode
                 s = apply(s, Action.Select)

@@ -98,6 +98,8 @@ internal class Control(
         }
     }
 
+    private val baseScales = HashMap<View, Float>(24)
+    private var isProfilesMode = false
     private var attached = false
     private var visible = false
 
@@ -114,7 +116,7 @@ internal class Control(
             this.icon = loadIcon(iconRes)
         }
 
-    private fun addControl(v: View, nodeId: String, x: Int, y: Int, w: Int, h: Int, z: Float = 6.2f) {
+    private fun addControl(v: View, nodeId: String, x: Int, y: Int, w: Int, h: Int, z: Float = Z_ITEM) {
         if (v is ControlGlassTileView) {
             v.virtualRectX = x; v.virtualRectY = y; v.virtualW = w; v.virtualH = h
         } else if (v is AvatarCircleView) {
@@ -126,11 +128,11 @@ internal class Control(
     fun attach() {
         if (attached) return
         attached = true
-        stage.addNode(edgeScrim, "", 0, 0, 1920, 1080, zOrder = 5.5f, fullBleed = true)
+        stage.addNode(edgeScrim, "", 0, 0, 1920, 1080, zOrder = Z_SCRIM, fullBleed = true)
         // Enlarged header: right-aligned 32px clock beside white 68x68 active tab & 48x48 avatar
-        stage.addNode(clockLabel, "ctrlClock", 1480, 58, 238, 44, zOrder = 6.2f)
-        addControl(tabControls, FocusGraph.S09_TAB_CONTROLS, 1738, 46, 68, 68, z = 6.3f)
-        addControl(tabProfiles, FocusGraph.S09_TAB_PROFILES, 1820, 56, 48, 48, z = 6.3f)
+        stage.addNode(clockLabel, "ctrlClock", 1480, 58, 238, 44, zOrder = Z_ITEM)
+        addControl(tabControls, FocusGraph.S09_TAB_CONTROLS, 1738, 46, 68, 68, z = Z_HEADER)
+        addControl(tabProfiles, FocusGraph.S09_TAB_PROFILES, 1820, 56, 48, 48, z = Z_HEADER)
 
         // R1 Controls enlarged 567x518 geometry (x=1301..1868, y=128..646)
         addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1301, 128, 272, 248)
@@ -148,8 +150,8 @@ internal class Control(
             val cx = if (i % 2 == 0) 1456 else 1716
             val cy = 214 + (i / 2) * 220
             val d = 168
-            addControl(profileAvatars[i], FocusGraph.profileNode(i), cx - d / 2, cy - d / 2, d, d, z = 6.2f)
-            stage.addNode(profileLabels[i], "profileLabel$i", cx - 112, cy + d / 2 + 6, 224, 36, zOrder = 6.2f)
+            addControl(profileAvatars[i], FocusGraph.profileNode(i), cx - d / 2, cy - d / 2, d, d, z = Z_ITEM)
+            stage.addNode(profileLabels[i], "profileLabel$i", cx - 112, cy + d / 2 + 6, 224, 36, zOrder = Z_ITEM)
         }
     }
 
@@ -161,6 +163,7 @@ internal class Control(
         tabControls.visibility = vis
         tabProfiles.visibility = vis
         if (!v) {
+            resetRevealVisuals()
             controlTiles.forEach { it.visibility = View.GONE; it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
             profileAvatars.forEach { it.visibility = View.GONE; it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
             profileLabels.forEach { it.visibility = View.GONE }
@@ -176,6 +179,54 @@ internal class Control(
         addAll(profileLabels)
     }
 
+    fun rowIndexFor(v: View): Int = when (v) {
+        clockLabel, tabControls, tabProfiles -> 0
+        btnReceiver, btnWifi, profileAvatars[0], profileAvatars[1], profileLabels[0], profileLabels[1] -> 1
+        btnBluetooth, profileAvatars[2], profileAvatars[3], profileLabels[2], profileLabels[3] -> 2
+        btnRecents, btnSettings, profileAvatars[4], profileAvatars[5], profileLabels[4], profileLabels[5] -> 3
+        else -> 4
+    }
+
+    /** Applies downward clip-reveal + uniform scale (never stretches text) with 20ms per-row stagger. */
+    fun applyRevealProgress(progress: Float, stageScale: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        edgeScrim.alpha = p
+        val panelBottomV = if (isProfilesMode) 784f else 660f
+        val clipBottomPx = if (p >= 0.999f) Float.POSITIVE_INFINITY else (118f + (panelBottomV - 118f) * p) * stageScale
+        for (v in panelViews()) {
+            if (v.visibility != View.VISIBLE) continue
+            val row = rowIndexFor(v)
+            val start = (row * dev.kinotv.launcher.ui.Motion.CONTROL_ROW_STAGGER_MS.toFloat() /
+                dev.kinotv.launcher.ui.Motion.CONTROL_OPEN_MS.toFloat()).coerceAtMost(0.45f)
+            val rowP = ((p - start) / (1f - start)).coerceIn(0f, 1f)
+            val revealScale = dev.kinotv.launcher.ui.Motion.CONTROL_REVEAL_MIN_SCALE +
+                (1f - dev.kinotv.launcher.ui.Motion.CONTROL_REVEAL_MIN_SCALE) * rowP
+            val baseScale = baseScales[v] ?: 1f
+            v.scaleX = baseScale * revealScale
+            v.scaleY = baseScale * revealScale
+            val lp = v.layoutParams as? StageLayout.LayoutParams
+            val topV = lp?.virtualRect?.y?.toFloat() ?: 46f
+            v.translationY = ((topV - 46f) * stageScale) * (revealScale - 1f)
+            v.alpha = rowP
+            lp?.clipBottomStagePx = clipBottomPx
+            if (v is ControlGlassTileView) v.invalidate()
+        }
+    }
+
+    fun resetRevealVisuals() {
+        edgeScrim.alpha = 1f
+        for (v in panelViews()) {
+            val lp = v.layoutParams as? StageLayout.LayoutParams
+            lp?.clipBottomStagePx = Float.POSITIVE_INFINITY
+            v.translationY = 0f
+            v.translationX = 0f
+            v.alpha = 1f
+            val baseScale = baseScales[v] ?: 1f
+            v.scaleX = baseScale
+            v.scaleY = baseScale
+        }
+    }
+
     fun updateClockOnly(timeText: String) {
         if (visible && clockLabel.visibility == View.VISIBLE) {
             clockLabel.text = timeText
@@ -186,15 +237,17 @@ internal class Control(
         visible = true
         edgeScrim.visibility = View.VISIBLE
         edgeScrim.highContrast = appearance.highContrast
-        edgeScrim.profilesMode = state.s09Tab == ControlTab.PROFILES
+        isProfilesMode = state.s09Tab == ControlTab.PROFILES
+        edgeScrim.profilesMode = isProfilesMode
 
         val focusNode = state.top.focus.node
-        val onProfilesTab = state.s09Tab == ControlTab.PROFILES
+        val onProfilesTab = isProfilesMode
         val fontScale = appearance.effectiveFontScale
 
         clockLabel.visibility = View.VISIBLE
         clockLabel.text = timeText
         clockLabel.stageScale = scale
+        baseScales[clockLabel] = 1f
 
         // Header tab buttons
         tabControls.visibility = View.VISIBLE
@@ -205,6 +258,7 @@ internal class Control(
         tabControls.reduceMotion = appearance.reduceMotion
         tabControls.stageScale = scale
         tabControls.contentDescription = str("control_title")
+        baseScales[tabControls] = 1f
 
         val activeProfile = state.activeLayout.currentProfile()
         val profileIds = state.activeLayout.profiles.map { it.id }
@@ -221,6 +275,7 @@ internal class Control(
         tabProfiles.highContrast = appearance.highContrast
         tabProfiles.reduceMotion = appearance.reduceMotion
         tabProfiles.contentDescription = "${str("control_profiles")}, ${activeProfile.title}"
+        baseScales[tabProfiles] = 1f
 
         if (!onProfilesTab) {
             profileAvatars.forEach { it.visibility = View.GONE }
@@ -285,12 +340,13 @@ internal class Control(
             tile.fontScale = fontScale
             tile.contentDescription = if (labelPair.second != null) "${labelPair.first}, ${labelPair.second}" else labelPair.first
             val lp = tile.layoutParams as? StageLayout.LayoutParams
-            val targetZ = if (isFocused) 6.6f else 6.2f
+            val targetZ = if (isFocused) Z_FOCUSED else Z_ITEM
             if (lp != null && lp.zOrder != targetZ) {
                 lp.zOrder = targetZ
                 stage.invalidateDrawingOrder()
             }
             val targetScale = if (isFocused && !appearance.reduceMotion) 1.04f else 1f
+            baseScales[tile] = targetScale
             tile.scaleX = targetScale
             tile.scaleY = targetScale
         }
@@ -324,7 +380,7 @@ internal class Control(
             avatar.visibility = View.VISIBLE
             label.visibility = View.VISIBLE
             (avatar.layoutParams as StageLayout.LayoutParams).nodeId = nodeId
-            (avatar.layoutParams as StageLayout.LayoutParams).zOrder = if (isFocused) 6.6f else 6.2f
+            (avatar.layoutParams as StageLayout.LayoutParams).zOrder = if (isFocused) Z_FOCUSED else Z_ITEM
             stage.invalidateDrawingOrder()
 
             avatar.stageScale = scale
@@ -358,8 +414,10 @@ internal class Control(
             label.textSizeVirtual = (22.5f * fontScale).coerceAtMost(29f)
             label.fontWeight = if (isFocused) 600 else 400
             label.color = if (isFocused) Theme.TEXT_PRIMARY else 0xD4E2ECF8.toInt()
+            baseScales[label] = 1f
 
             val targetScale = if (isFocused && !appearance.reduceMotion) 1.07f else 1f
+            baseScales[avatar] = targetScale
             avatar.scaleX = targetScale
             avatar.scaleY = targetScale
         }
@@ -392,5 +450,12 @@ internal class Control(
             }
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         }
+    }
+
+    companion object {
+        const val Z_SCRIM = 7.60f
+        const val Z_ITEM = 7.75f
+        const val Z_HEADER = 7.80f
+        const val Z_FOCUSED = 7.90f
     }
 }

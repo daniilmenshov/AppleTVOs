@@ -480,11 +480,11 @@ class M6AcceptanceProbeTest {
             receiverStatus = ReceiverSnapshot(state = ReceiverConnectionState.ADVERTISED, installed = true, registered = true)
         )
 
-        // Open S09 from Home clock
-        val sClock = red.reduce(base, Action.Move(Direction.LEFT)).next
-        val sR1 = red.reduce(sClock, Action.Select).next
+        // Open S09 from Home capsule_controls
+        val sCapsule = red.reduce(base, Action.Move(Direction.UP)).next
+        val sR1 = red.reduce(sCapsule, Action.Select).next
         assertEquals(RouteId.S09, sR1.top.id)
-        assertEquals("ctrl_receiver", sR1.top.focus.node)
+        assertEquals("ctrl_wifi", sR1.top.focus.node)
         val (_, r1Bounds) = render("D_S09_R1_saver", sR1, dest)
         assertFalse("R1 must not draw full-height slab plate", r1Bounds.containsKey("plate"))
         assertTrue(r1Bounds["ctrl_receiver"]!!.contentEquals(intArrayOf(1301, 128, 272, 248)))
@@ -497,12 +497,12 @@ class M6AcceptanceProbeTest {
         assertTrue(r1Bounds["ctrl_saver"]!!.contentEquals(intArrayOf(1597, 524, 122, 122)))
         assertTrue(r1Bounds["ctrl_manage_tiles"]!!.contentEquals(intArrayOf(1745, 524, 122, 122)))
 
-        // Navigate R1 -> Wi-Fi pill, Bluetooth, Settings, Saver, Edit Tiles, then UP to tabs and RIGHT to Profiles (R2)
-        val sWifi = red.reduce(sR1, Action.Move(Direction.RIGHT)).next
-        assertEquals("ctrl_wifi", sWifi.top.focus.node)
-        render("D_S09_R1_receiver", sWifi, dest)
+        // Navigate R1 -> AirPlay (LEFT), then from Wi-Fi -> Bluetooth, Settings, Saver, Edit Tiles
+        val sRecv = red.reduce(sR1, Action.Move(Direction.LEFT)).next
+        assertEquals("ctrl_receiver", sRecv.top.focus.node)
+        render("D_S09_R1_receiver", sR1, dest)
 
-        val sBt = red.reduce(sWifi, Action.Move(Direction.DOWN)).next
+        val sBt = red.reduce(sR1, Action.Move(Direction.DOWN)).next
         assertEquals("ctrl_bluetooth", sBt.top.focus.node)
         val sSet = red.reduce(sBt, Action.Move(Direction.DOWN)).next
         assertEquals("ctrl_settings", sSet.top.focus.node)
@@ -513,7 +513,7 @@ class M6AcceptanceProbeTest {
         render("D_S09_R1_circle_focus", sEditBtn, dest)
 
         // Toggle into R2 Quick Profiles tab via header tab navigation
-        val sTabCtrl = red.reduce(sR1, Action.Move(Direction.UP)).next
+        val sTabCtrl = red.reduce(sRecv, Action.Move(Direction.UP)).next
         assertEquals("tab_controls", sTabCtrl.top.focus.node)
         render("D_S09_R1_tab_focus", sTabCtrl, dest)
         val sTabProf = red.reduce(sTabCtrl, Action.Move(Direction.RIGHT)).next
@@ -540,8 +540,12 @@ class M6AcceptanceProbeTest {
         assertTrue("Focused p1 must show focus ring", av1.avatarFocused)
         assertFalse("Inactive p1 must not show checkmark", av1.isActiveProfile)
 
-        // Back preserves previous activeProfile and returns to Home clock
-        val backHome = red.reduce(sProf1, Action.Back).next
+        // Back from sub:tab_controls steps 1 level up to Controls, then second Back closes S09 preserving activeProfile
+        val backToControls = red.reduce(sProf1, Action.Back).next
+        assertEquals(RouteId.S09, backToControls.top.id)
+        assertEquals(dev.kinotv.core.model.ControlTab.CONTROLS, backToControls.s09Tab)
+        assertEquals("p0", backToControls.layout.activeProfile)
+        val backHome = red.reduce(backToControls, Action.Back).next
         assertEquals(RouteId.S02, backHome.top.id)
         assertEquals("p0", backHome.layout.activeProfile)
 
@@ -657,7 +661,7 @@ class M6AcceptanceProbeTest {
         val clockAvatar = findViewByNodeId(homeStage, "avatar") as AvatarCircleView
         assertEquals("a", clockAvatar.profileId)
         assertEquals(ids, clockAvatar.profileIds)
-        assertEquals("21:41, Filmclub", clockAvatar.contentDescription)
+        assertEquals("21:41, Profile, Filmclub", clockAvatar.contentDescription)
 
         val r2State = red.reduce(base, Action.DebugOpenScenario("S09-Profiles")).next
         assertEquals(RouteId.S09, r2State.top.id)
@@ -835,15 +839,21 @@ class M6AcceptanceProbeTest {
         assertFalse("Home must not show heroTitle", homeBounds.containsKey("heroTitle"))
         assertFalse("Home must not show S03 up chevron", homeBounds.containsKey("up"))
 
-        // 3. New navigation: UP from every dock tile pin0..pin5 opens S09; Back restores that pin; LEFT from pin0 keeps clock fallback
+        // 3. M6.10.1 navigation: UP from every dock tile pin0..pin5 enters capsule_controls; OK opens S09 on ctrl_wifi; Back restores capsule then pin{col}; LEFT from pin0 stays clamped
         var nav = base
         for (col in 0..5) {
-            val s09 = red.reduce(nav, Action.Move(Direction.UP)).next
-            assertEquals("UP from pin$col must open S09", RouteId.S09, s09.top.id)
-            assertEquals("ctrl_receiver", s09.top.focus.node)
-            val back = red.reduce(s09, Action.Back).next
+            val capsule = red.reduce(nav, Action.Move(Direction.UP)).next
+            assertEquals("UP from pin$col must stay on S02", RouteId.S02, capsule.top.id)
+            assertEquals(dev.kinotv.core.state.FocusGraph.CAPSULE_CONTROLS, capsule.top.focus.node)
+            val s09 = red.reduce(capsule, Action.Select).next
+            assertEquals("OK from capsule_controls must open S09", RouteId.S09, s09.top.id)
+            assertEquals("ctrl_wifi", s09.top.focus.node)
+            val backToCapsule = red.reduce(s09, Action.Back).next
+            assertEquals(RouteId.S02, backToCapsule.top.id)
+            assertEquals(dev.kinotv.core.state.FocusGraph.CAPSULE_CONTROLS, backToCapsule.top.focus.node)
+            val back = red.reduce(backToCapsule, Action.Back).next
             assertEquals(RouteId.S02, back.top.id)
-            assertEquals("Back from S09 must restore pin$col", "pin$col", back.top.focus.node)
+            assertEquals("Back from capsule must restore pin$col", "pin$col", back.top.focus.node)
             val lib = red.reduce(back, Action.Move(Direction.DOWN)).next
             assertEquals(RouteId.S04, lib.top.id)
             val backToDock = red.reduce(lib, Action.Move(Direction.UP)).next
@@ -851,9 +861,8 @@ class M6AcceptanceProbeTest {
             assertEquals("UP from S04 row0 returns to pin$col", "pin$col", backToDock.top.focus.node)
             if (col < 5) nav = red.reduce(backToDock, Action.Move(Direction.RIGHT)).next
         }
-        val clockFocus = red.reduce(base, Action.Move(Direction.LEFT)).next
-        assertEquals("LEFT from pin0 keeps fallback clock focus", "clock", clockFocus.top.focus.node)
-        assertEquals(RouteId.S09, red.reduce(clockFocus, Action.Select).next.top.id)
+        val leftClamped = red.reduce(base, Action.Move(Direction.LEFT)).next
+        assertEquals("LEFT from pin0 stays clamped on pin0", "pin0", leftClamped.top.focus.node)
 
         // 4. Bug #1 & Bug #2 using real SceneHost across all 6 columns including repeated S04 bind (rebind=false)
         val stage = StageLayout(ctx)

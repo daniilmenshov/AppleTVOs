@@ -54,7 +54,8 @@ class RemoteAdapter(
         val top = state.top
         val token = "${top.id}:${top.focus.node}"
         val isSaver = top.id == RouteId.S19
-        val supportsLong = top.id == RouteId.S02 || top.id == RouteId.S04 || top.id == RouteId.S06b
+        val supportsLong = (top.id == RouteId.S02 && !dev.kinotv.core.state.FocusGraph.isCapsuleNode(top.focus.node)) ||
+            top.id == RouteId.S04 || top.id == RouteId.S06b
         val isConfirm = top.id == RouteId.S25b
 
         val actions = when (event.action) {

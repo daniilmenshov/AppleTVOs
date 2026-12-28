@@ -170,32 +170,31 @@ class FlowProbeTest {
         // clock through a whole animation during a single key-event dispatch.
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
-        // 5. Directional repeat (360ms initial, 105ms subsequent) + M4.0 B3 (pin0 LEFT -> clock -> S09; repeat stops at pin0)
-        // Navigate explicitly to pin0 by reading current node ID (never relying on repeat(6) left!)
+        // 5. Directional repeat (360ms initial, 105ms subsequent) + M6.10.1 capsule (UP -> capsule_controls -> OK -> S09; LEFT stops at pin0)
+        // Navigate explicitly to pin0 by reading current node ID
         var guard = 0
         while (store.state.top.focus.node != "pin0" && guard++ < 10) {
-            val cur = store.state.top.focus.node
-            if (cur == "clock") {
-                pressKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT, holdMs = 40L)
-            } else {
-                pressKey(activity, KeyEvent.KEYCODE_DPAD_LEFT, holdMs = 40L)
-            }
+            pressKey(activity, KeyEvent.KEYCODE_DPAD_LEFT, holdMs = 40L)
         }
         assertEquals("pin0", store.state.top.focus.node)
 
-        // Fresh LEFT from pin0 enters clock -> OK opens S09 -> Back returns to clock -> Back returns to pin0
+        // LEFT from pin0 stays clamped on pin0 (no legacy clock fallback)
         pressKey(activity, KeyEvent.KEYCODE_DPAD_LEFT, holdMs = 40L)
-        assertEquals("clock", store.state.top.focus.node)
+        assertEquals("LEFT from pin0 must stay on pin0", "pin0", store.state.top.focus.node)
+
+        // Fresh UP from pin0 enters capsule_controls -> OK opens S09 -> Back returns to capsule_controls -> Back returns to pin0
+        pressKey(activity, KeyEvent.KEYCODE_DPAD_UP, holdMs = 40L)
+        assertEquals(dev.kinotv.core.state.FocusGraph.CAPSULE_CONTROLS, store.state.top.focus.node)
         pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 40L)
-        assertEquals("Clock OK must open S09", RouteId.S09, store.state.top.id)
+        assertEquals("Capsule controls OK must open S09", RouteId.S09, store.state.top.id)
         pressKey(activity, KeyEvent.KEYCODE_BACK, holdMs = 40L)
         assertEquals(RouteId.S02, store.state.top.id)
-        assertEquals("Back from S09 must restore clock focus", "clock", store.state.top.focus.node)
+        assertEquals("Back from S09 must restore capsule_controls focus", dev.kinotv.core.state.FocusGraph.CAPSULE_CONTROLS, store.state.top.focus.node)
         pressKey(activity, KeyEvent.KEYCODE_BACK, holdMs = 40L)
-        assertEquals("Back from clock must return to pin0 without exiting", RouteId.S02, store.state.top.id)
+        assertEquals("Back from capsule must return to pin0 without exiting", RouteId.S02, store.state.top.id)
         assertEquals("pin0", store.state.top.focus.node)
 
-        // Holding LEFT from pin2 must stop at pin0 and NOT jump onto clock via auto-repeat
+        // Holding LEFT from pin2 must stop cleanly at pin0
         pressKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT, holdMs = 40L)
         pressKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT, holdMs = 40L)
         assertEquals("pin2", store.state.top.focus.node)

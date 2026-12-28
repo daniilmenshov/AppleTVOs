@@ -22,6 +22,7 @@ class StageLayout(context: Context) : ViewGroup(context) {
         var fullBleed: Boolean = false
         var zOrder: Float = 0f
         var isBackgroundLayer: Boolean = false
+        var clipBottomStagePx: Float = Float.POSITIVE_INFINITY
 
         constructor(width: Int = MATCH_PARENT, height: Int = MATCH_PARENT) : super(width, height)
         constructor(
@@ -269,49 +270,64 @@ class StageLayout(context: Context) : ViewGroup(context) {
     private val focusRing = FocusRing()
 
     override fun drawChild(canvas: android.graphics.Canvas, child: View, drawingTime: Long): Boolean {
-        if (child is FocusShadowProvider && child.visibility == View.VISIBLE && child.alpha > 0.01f &&
-            (child.castsFocusShadow || child.castsAmbientShadow)
-        ) {
-            val w = child.right - child.left
-            val h = child.bottom - child.top
-            if (w > 0 && h > 0) {
-                val sx = child.scaleX
-                val sy = child.scaleY
-                val cx = (child.left + child.right) / 2f + child.translationX
-                val cy = (child.top + child.bottom) / 2f + child.translationY
-                val hw = w * sx / 2f
-                val hh = h * sy / 2f
-                val scale = currentTransform.scale.toFloat().coerceAtLeast(0.1f)
-                val rad = child.shadowCornerRadiusVirtual * scale * minOf(sx, sy)
-                if (child.castsFocusShadow) {
-                    focusRing.drawShadow(
-                        canvas = canvas,
-                        left = cx - hw,
-                        top = cy - hh,
-                        right = cx + hw,
-                        bottom = cy + hh,
-                        radius = rad,
-                        scale = scale,
-                        alphaMultiplier = child.alpha * child.focusShadowAlphaMultiplier.coerceIn(0f, 1f),
-                        circular = child.shadowCircular,
-                        elevationScale = child.shadowElevationScale
-                    )
-                } else {
-                    focusRing.drawAmbientShadow(
-                        canvas = canvas,
-                        left = cx - hw,
-                        top = cy - hh,
-                        right = cx + hw,
-                        bottom = cy + hh,
-                        radius = rad,
-                        scale = scale,
-                        alphaMultiplier = child.alpha * child.ambientShadowAlphaMultiplier.coerceIn(0f, 1f),
-                        circular = child.shadowCircular
-                    )
+        val clipBottom = (child.layoutParams as? LayoutParams)?.clipBottomStagePx ?: Float.POSITIVE_INFINITY
+        val shouldClip = clipBottom.isFinite()
+        val save = if (shouldClip) {
+            val s = canvas.save()
+            canvas.clipRect(0f, 0f, width.toFloat(), clipBottom)
+            s
+        } else {
+            -1
+        }
+        try {
+            if (child is FocusShadowProvider && child.visibility == View.VISIBLE && child.alpha > 0.01f &&
+                (child.castsFocusShadow || child.castsAmbientShadow)
+            ) {
+                val w = child.right - child.left
+                val h = child.bottom - child.top
+                if (w > 0 && h > 0) {
+                    val sx = child.scaleX
+                    val sy = child.scaleY
+                    val cx = (child.left + child.right) / 2f + child.translationX
+                    val cy = (child.top + child.bottom) / 2f + child.translationY
+                    val hw = w * sx / 2f
+                    val hh = h * sy / 2f
+                    val scale = currentTransform.scale.toFloat().coerceAtLeast(0.1f)
+                    val rad = child.shadowCornerRadiusVirtual * scale * minOf(sx, sy)
+                    if (child.castsFocusShadow) {
+                        focusRing.drawShadow(
+                            canvas = canvas,
+                            left = cx - hw,
+                            top = cy - hh,
+                            right = cx + hw,
+                            bottom = cy + hh,
+                            radius = rad,
+                            scale = scale,
+                            alphaMultiplier = child.alpha * child.focusShadowAlphaMultiplier.coerceIn(0f, 1f),
+                            circular = child.shadowCircular,
+                            elevationScale = child.shadowElevationScale
+                        )
+                    } else {
+                        focusRing.drawAmbientShadow(
+                            canvas = canvas,
+                            left = cx - hw,
+                            top = cy - hh,
+                            right = cx + hw,
+                            bottom = cy + hh,
+                            radius = rad,
+                            scale = scale,
+                            alphaMultiplier = child.alpha * child.ambientShadowAlphaMultiplier.coerceIn(0f, 1f),
+                            circular = child.shadowCircular
+                        )
+                    }
                 }
             }
+            return super.drawChild(canvas, child, drawingTime)
+        } finally {
+            if (shouldClip) {
+                canvas.restoreToCount(save)
+            }
         }
-        return super.drawChild(canvas, child, drawingTime)
     }
 
     override fun dispatchDraw(canvas: android.graphics.Canvas) {

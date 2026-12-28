@@ -16,6 +16,10 @@ object Motion {
     const val DOCK_GRID_MS = 330L
     const val PANEL_IN_MS = 215L
     const val PANEL_OUT_MS = 160L
+    const val CONTROL_OPEN_MS = 310L
+    const val CONTROL_CLOSE_MS = 230L
+    const val CONTROL_ROW_STAGGER_MS = 20L
+    const val CONTROL_REVEAL_MIN_SCALE = 0.94f
     const val LAUNCH_EXPAND_MS = 260L
     const val LAUNCH_DISPATCH_FRACTION = 0.42f
     const val WIGGLE_PERIOD_MS = 270L
@@ -26,6 +30,8 @@ object Motion {
     val blurInterpolator: Interpolator = PathInterpolator(0.40f, 0.0f, 0.60f, 1.0f)
     val dockGridInterpolator: Interpolator = PathInterpolator(0.22f, 0.80f, 0.24f, 1.0f)
     val launchExpandInterpolator: Interpolator = PathInterpolator(0.22f, 0.92f, 0.24f, 1.0f)
+    val controlOpenInterpolator: Interpolator = PathInterpolator(0.20f, 0.88f, 0.22f, 1.0f)
+    val controlCloseInterpolator: Interpolator = PathInterpolator(0.40f, 0.0f, 0.65f, 1.0f)
     val linearInterpolator: Interpolator = LinearInterpolator()
 
     fun effectiveDuration(

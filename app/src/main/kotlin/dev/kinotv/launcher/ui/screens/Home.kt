@@ -65,6 +65,7 @@ class Home(
         add(largeNameBar)
         add(clock.plate)
         add(clock.timeText)
+        add(clock.controlsIcon)
         add(clock.avatar)
         addAll(dock.allViews())
     }
@@ -97,7 +98,11 @@ class Home(
         val isReorder = state.top.id == RouteId.S06a && state.reorderOrigin != RouteId.S04 && !state.reorderUnifiedView
         val profile = state.activeLayout.currentProfile()
         val profileIndex = state.activeLayout.profiles.indexOfFirst { it.id == profile.id }.coerceAtLeast(0)
-        val focusedSlot = FocusGraph.dockIndex(state.top.focus.node) ?: 0
+        val focusNode = state.top.focus.node
+        val inCapsule = FocusGraph.isCapsuleNode(focusNode)
+        val controlsFocused = !suppressVisualFocus && focusNode == FocusGraph.CAPSULE_CONTROLS
+        val avatarFocused = !suppressVisualFocus && focusNode == FocusGraph.CAPSULE_AVATAR
+        val focusedSlot = FocusGraph.dockIndex(focusNode) ?: state.top.preferredCol.coerceIn(0, 5)
 
         dock.setVisible(true)
         dock.bind(
@@ -113,7 +118,7 @@ class Home(
             scale = scale,
             heroBitmap = heroBitmap,
             snap = snap,
-            suppressVisualFocus = suppressVisualFocus,
+            suppressVisualFocus = suppressVisualFocus || inCapsule,
             showUpChevron = false
         )
 
@@ -152,11 +157,15 @@ class Home(
                     appearance = appearance,
                     scale = scale,
                     heroBitmap = heroBitmap,
-                    focused = !suppressVisualFocus && state.top.focus.node == "clock",
+                    focused = false,
+                    controlsFocused = controlsFocused,
+                    avatarFocused = avatarFocused,
                     profileIndex = profileIndex,
                     avatarProfileId = profile.id,
                     profileIds = state.activeLayout.profiles.map { it.id },
-                    avatarLabel = profile.title
+                    avatarLabel = profile.title,
+                    controlsLabel = str("a11y_capsule_controls"),
+                    profilesLabel = "${str("control_profiles")}, ${profile.title}"
                 )
             }
 
@@ -164,7 +173,8 @@ class Home(
             if (appearance.effectiveFontScale > 1.0f && !suppressVisualFocus) {
                 val activeId = profile.pins.getOrNull(focusedSlot)
                 val activeName = when {
-                    state.top.focus.node == "clock" -> str("control_title")
+                    focusNode == FocusGraph.CAPSULE_CONTROLS -> str("a11y_capsule_controls")
+                    focusNode == FocusGraph.CAPSULE_AVATAR -> "${str("control_profiles")}: ${profile.title}"
                     activeId == null -> str("tile_add")
                     itemsById[activeId] != null -> itemsById[activeId]!!.name
                     else -> FriendlyAppLabels.resolveMissing(activeId, state, str).title

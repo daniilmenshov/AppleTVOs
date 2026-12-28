@@ -180,7 +180,8 @@ data class UiState(
     val networkConnected: Boolean? = null,
     val networkTransport: String? = null,
     val ytMusicStrategy: String = "auto",
-    val pendingLaunchItemId: ItemId? = null
+    val pendingLaunchItemId: ItemId? = null,
+    val originDockItemAvailable: Boolean = false
 ) {
     val top: Frame
         get() = stack.lastOrNull() ?: Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))

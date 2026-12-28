@@ -321,7 +321,7 @@
     <string name="yt_music_mode_silk">Silk Web</string>
     <string name="recents_title">Недавние приложения</string>
     <string name="recents_empty">Недавних запусков пока нет</string>
-    <string name="recents_hint">←→ — выбор  ·  OK — открыть  ·  ☰ — убрать  ·  Назад — закрыть</string>
+    <string name="recents_hint">←→ — выбор  ·  OK — открыть  ·  ☰ — управление  ·  Назад — закрыть</string>
     <string name="settings_home_status_default">Home: назначен KinoTV</string>
     <string name="settings_home_status_switch">Home: через SwitchHome (алиас выкл.)</string>
 
@@ -329,4 +329,8 @@
     <string name="default_avatar_initial">К</string>
     <string name="debug_folder_movies">Кино и видео</string>
     <string name="reorder_hint_unified">Стрелки — перемещение (↑↓ Док ↔ Библиотека)  ·  OK — сохранить  ·  Назад — отменить</string>
+
+    <!-- M6.10.1 Capsule two-node accessibility -->
+    <string name="a11y_capsule_controls">Центр управления</string>
+    <string name="a11y_capsule_avatar_fmt">Профили, %1$s</string>
 </resources>

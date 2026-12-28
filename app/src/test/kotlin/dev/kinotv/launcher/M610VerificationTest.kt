@@ -248,12 +248,12 @@ class M610VerificationTest {
         renderShot("M610_S02_Inter_RU", ruHome, outDir)
 
         // 2. S09 Control Center Inter RU 100%
-        val ruS09 = red.reduce(ruHome, Action.Move(Direction.UP)).next
+        val ruS09 = red.reduce(ruHome, Action.Menu).next
         assertEquals(RouteId.S09, ruS09.top.id)
         renderShot("M610_S09_Inter_RU_100", ruS09, outDir)
 
         // 3. S09 Control Center Inter DE 125% High Contrast
-        val deS09 = red.reduce(deHomeHC, Action.Move(Direction.UP)).next
+        val deS09 = red.reduce(deHomeHC, Action.Menu).next
         assertEquals(RouteId.S09, deS09.top.id)
         renderShot("M610_S09_Inter_DE_125_HC", deS09, outDir, localeTag = "de")
 

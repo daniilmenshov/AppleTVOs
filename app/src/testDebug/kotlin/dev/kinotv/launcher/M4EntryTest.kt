@@ -37,9 +37,9 @@ class M4EntryTest {
     assertFalse(cache.blurDisabledDueToMemory)
  }
  @Test fun B3_sixKeysCanOpenControls() {
-    val atLeft=flow(home,Action.Move(Direction.LEFT))
-    assertEquals("clock",atLeft.top.focus.node)
-    assertEquals("S09",flow(atLeft,Action.Select).top.id)
+    val atCapsule=flow(home,Action.Move(Direction.UP))
+    assertEquals(dev.kinotv.core.state.FocusGraph.CAPSULE_CONTROLS,atCapsule.top.focus.node)
+    assertEquals("S09",flow(atCapsule,Action.Select).top.id)
  }
  @Test fun R1_ignoreIncomingWhenDisabled() {
     val off=home.copy(receiverStatus=ReceiverSnapshot(state=ReceiverConnectionState.OFF))

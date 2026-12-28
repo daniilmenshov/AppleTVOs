@@ -1,7 +1,9 @@
 package dev.kinotv.launcher.input
 
+import dev.kinotv.core.model.ControlTab
 import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.UiState
+import dev.kinotv.core.state.FocusGraph
 
 object AccessibilityLabels {
     fun screenTitleKey(routeId: String): String = when (routeId) {
@@ -40,6 +42,13 @@ object AccessibilityLabels {
         return if (focused) "$base, ${str("a11y_focused")}" else base
     }
 
-    fun activeDescription(state: UiState, str: (String) -> String): String =
-        str(screenTitleKey(state.top.id))
+    fun activeDescription(state: UiState, str: (String) -> String): String = when {
+        state.top.id == RouteId.S02 && state.top.focus.node == FocusGraph.CAPSULE_CONTROLS ->
+            str("a11y_capsule_controls")
+        state.top.id == RouteId.S02 && state.top.focus.node == FocusGraph.CAPSULE_AVATAR ->
+            "${str("control_profiles")}, ${state.activeLayout.currentProfile().title}"
+        state.top.id == RouteId.S09 && state.s09Tab == ControlTab.PROFILES ->
+            "${str("control_profiles")}, ${state.activeLayout.currentProfile().title}"
+        else -> str(screenTitleKey(state.top.id))
+    }
 }

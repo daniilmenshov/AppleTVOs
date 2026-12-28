@@ -336,7 +336,7 @@ class AuditRegressionTest {
 
     @Test
     fun A8_returnFromPanelRearmsExpiredIdleAndStreamingBlocksScreensaver() {
-        val panel = flow(home, Action.Move(Direction.UP), Action.IdleTimeout)
+        val panel = flow(home, Action.Move(Direction.UP), Action.Select, Action.IdleTimeout)
         assertEquals(RouteId.S09, panel.top.id)
         val t = r.reduce(panel, Action.Back)
         assertEquals(RouteId.S02, t.next.top.id)
@@ -346,7 +346,7 @@ class AuditRegressionTest {
         val streaming = home.copy(
             receiverStatus = ReceiverSnapshot(state = ReceiverConnectionState.STREAMING, sessionId = "s1")
         )
-        val afterStreamingBack = r.reduce(flow(streaming, Action.Move(Direction.UP)), Action.Back)
+        val afterStreamingBack = r.reduce(flow(streaming, Action.Move(Direction.UP), Action.Select), Action.Back)
         assertTrue(afterStreamingBack.effects.none { it is Effect.StartIdleTimer })
     }
 
