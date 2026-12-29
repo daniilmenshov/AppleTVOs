@@ -366,4 +366,23 @@
     <string name="font_updated">Schriftart aktualisiert</string>
     <string name="font_reset">Inter wiederhergestellt</string>
     <string name="font_not_found">Keine Schriftdateien in fonts/ gefunden</string>
+
+    <!-- M6.10.2f Child screens 1:1 with tvOS 26 -->
+    <string name="menu_edit_home">Home-Bildschirm bearbeiten</string>
+    <string name="menu_move_to">Bewegen in…</string>
+    <string name="menu_hide_app">App ausblenden</string>
+    <string name="key_switch_123">123</string>
+    <string name="key_clear">Löschen</string>
+    <string name="key_continue">Weiter</string>
+    <string name="avatar_picker_choose_image">Bild auswählen</string>
+    <string name="avatar_picker_subtitle">Wähle ein Memoji, Initialen oder ein eigenes Foto.</string>
+    <string name="avatar_cat_personal">Persönlich</string>
+    <string name="avatar_cat_animals">Tiere</string>
+    <string name="avatar_cat_monograms">Initialen</string>
+    <string name="avatar_color_0">Blau</string>
+    <string name="avatar_color_1">Rosa</string>
+    <string name="avatar_color_2">Lila</string>
+    <string name="avatar_color_3">Smaragd</string>
+    <string name="avatar_color_4">Bernstein</string>
+    <string name="avatar_color_5">Schiefer</string>
 </resources>

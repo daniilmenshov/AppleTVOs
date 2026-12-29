@@ -287,8 +287,8 @@ class M6102VerificationTest {
 
         // Grabbed dock tile has 0 deg rotation and +6.5% scale lift; neighbors wiggle gently
         val (wScene, wStage) = createScene()
-        val edit = red.reduce(start, Action.LongSelect).next
-        val grab = red.reduce(edit, Action.Select).next
+        val menu = red.reduce(start, Action.LongSelect).next
+        val grab = red.reduce(menu, Action.Select).next
         renderInto(wScene, wStage, grab, routeChanged = true, snap = false)
         wScene.previewWiggleFrame(82L)
         assertEquals(0f, findNodeView(wStage, "pin0")!!.rotation, 0.0001f)
@@ -328,7 +328,7 @@ class M6102VerificationTest {
         val start = homeState()
 
         // 1. S02 Home in two-step tileEditMode with soft wiggle + Actions pill
-        val s02Edit = red.reduce(start, Action.LongSelect).next
+        val s02Edit = start.copy(tileEditMode = true)
         val (s1, st1) = createScene()
         renderInto(s1, st1, s02Edit)
         s1.previewWiggleFrame(82L)
@@ -367,7 +367,7 @@ class M6102VerificationTest {
         }
 
         // 5. S04 Library in tileEditMode with hint bar + "Действия" pill
-        val s04Edit = red.reduce(red.reduce(start, Action.Move(Direction.DOWN)).next, Action.LongSelect).next
+        val s04Edit = red.reduce(start, Action.Move(Direction.DOWN)).next.copy(tileEditMode = true)
         val (s5, st5) = createScene()
         renderInto(s5, st5, s04Edit)
         s5.previewWiggleFrame(82L)

@@ -366,4 +366,23 @@
     <string name="font_updated">Шрифт обновлён</string>
     <string name="font_reset">Возвращён шрифт Inter</string>
     <string name="font_not_found">Файлы шрифта не найдены в fonts/</string>
+
+    <!-- M6.10.2f Child screens 1:1 with tvOS 26 -->
+    <string name="menu_edit_home">Изменить экран</string>
+    <string name="menu_move_to">Переместить в…</string>
+    <string name="menu_hide_app">Скрыть приложение</string>
+    <string name="key_switch_123">123</string>
+    <string name="key_clear">Очистить</string>
+    <string name="key_continue">Продолжить</string>
+    <string name="avatar_picker_choose_image">Выберите изображение</string>
+    <string name="avatar_picker_subtitle">Выберите мемодзи, инициалы или своё фото.</string>
+    <string name="avatar_cat_personal">Персональные</string>
+    <string name="avatar_cat_animals">Животные</string>
+    <string name="avatar_cat_monograms">Инициалы</string>
+    <string name="avatar_color_0">Синий</string>
+    <string name="avatar_color_1">Розовый</string>
+    <string name="avatar_color_2">Фиолетовый</string>
+    <string name="avatar_color_3">Изумрудный</string>
+    <string name="avatar_color_4">Янтарный</string>
+    <string name="avatar_color_5">Графитовый</string>
 </resources>

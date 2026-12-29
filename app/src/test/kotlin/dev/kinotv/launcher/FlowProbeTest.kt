@@ -138,25 +138,22 @@ class FlowProbeTest {
             bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
 
-        // 1. Hold OK 700ms -> MUST enter two-step tileEditMode on S02 on BOTH debug AND release (M6.10.2c)
+        // 1. Hold OK 700ms -> MUST open compact S05 popover directly on BOTH debug AND release (M6.10.2f)
         pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 700L)
-        assertEquals("700ms hold must remain on S02 in tileEditMode on $variantTag", RouteId.S02, store.state.top.id)
-        assertTrue("700ms hold must enable tileEditMode on $variantTag", store.state.tileEditMode)
-        assertEquals(expectedInitialNode, store.state.top.focus.node)
+        assertEquals("700ms hold must open S05 popover on $variantTag", RouteId.S05, store.state.top.id)
+        assertEquals("row0", store.state.top.focus.node)
 
-        // Back exits tileEditMode cleanly while keeping user on S02 with same focus node
+        // Back closes S05 popover cleanly while keeping user on S02 with same focus node
         pressKey(activity, KeyEvent.KEYCODE_BACK)
         assertEquals(RouteId.S02, store.state.top.id)
-        assertFalse(store.state.tileEditMode)
         assertEquals(expectedInitialNode, store.state.top.focus.node)
 
-        // 2. Hold OK 550ms -> MUST also enable tileEditMode
+        // 2. Hold OK 550ms -> MUST also open S05 popover
         pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 550L)
-        assertEquals("550ms hold must stay on S02 in tileEditMode on $variantTag", RouteId.S02, store.state.top.id)
-        assertTrue("550ms hold must enable tileEditMode on $variantTag", store.state.tileEditMode)
+        assertEquals("550ms hold must open S05 popover on $variantTag", RouteId.S05, store.state.top.id)
         pressKey(activity, KeyEvent.KEYCODE_BACK)
         assertEquals(RouteId.S02, store.state.top.id)
-        assertFalse(store.state.tileEditMode)
+        assertEquals(expectedInitialNode, store.state.top.focus.node)
 
         // 3. Canceled OK UP (FLAG_CANCELED) -> MUST NOT trigger Select, LongSelect, or Launch (fixes REVIEW #1)
         pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 70L, cancelOnUp = true)
@@ -259,10 +256,10 @@ class FlowProbeTest {
         } else {
             println("NOTE: virtual clock overshot to ${heldMs}ms; boundary asserted in :core tests")
             assertTrue(
-                "held >=550ms must enable tileEditMode or open S11",
-                store.state.top.id == RouteId.S11 || (store.state.top.id == RouteId.S02 && store.state.tileEditMode)
+                "held >=550ms must open S05 popover or S11",
+                store.state.top.id == RouteId.S11 || store.state.top.id == RouteId.S05
             )
-            if (store.state.top.id == RouteId.S02 && store.state.tileEditMode) {
+            if (store.state.top.id == RouteId.S05) {
                 pressKey(activity, KeyEvent.KEYCODE_BACK)
                 pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER)
             }

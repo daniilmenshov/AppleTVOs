@@ -72,17 +72,26 @@ class M6102ReorderAndLaunchTest {
         val netflix = origPins[0]!!
         val youtube = origPins[1]!!
 
-        // 1. Hold OK on Netflix (pin0) -> enters tileEditMode, NO S05, NO S06a, NO launch
+        // 1. Hold OK on Netflix (pin0) -> opens compact S05 popover directly (NO S06a, NO launch)
         val holdT = reducer.reduce(start, Action.LongSelect)
-        val edit = holdT.next
+        val menu = holdT.next
+        assertEquals(RouteId.S05, menu.top.id)
+        assertTrue(menu.top.argument.orEmpty().endsWith("|0"))
+        assertTrue(holdT.effects.none { it is Effect.Launch })
+
+        // 2. Choose Edit Home Screen (row0 MOVE) -> grabs Netflix in S06a AND enables tileEditMode
+        val firstGrab = reducer.reduce(menu, Action.Select).next
+        assertEquals(RouteId.S06a, firstGrab.top.id)
+        assertTrue(firstGrab.tileEditMode)
+        assertEquals(netflix, firstGrab.reorderItemId)
+        val drop0 = reducer.reduce(firstGrab, Action.Select)
+        val persist0 = drop0.effects.filterIsInstance<Effect.Persist>().single()
+        val edit = reducer.reduce(drop0.next, Action.Saved(persist0.requestId, persist0.next)).next
         assertTrue(edit.tileEditMode)
         assertEquals(RouteId.S02, edit.top.id)
         assertEquals("pin0", edit.top.focus.node)
-        assertEquals("tile_edit_mode_on", edit.toast?.key)
-        assertTrue(holdT.effects.none { it is Effect.Launch })
-        assertTrue(holdT.effects.any { it is Effect.ShowToast && it.key == "tile_edit_mode_on" })
 
-        // 2. Move right to YouTube (pin1) -> short OK grabs YouTube (S06a, NO launch)
+        // 3. Move right to YouTube (pin1) -> short OK grabs YouTube (S06a, NO launch)
         val onYoutube = reducer.reduce(edit, Action.Move(Direction.RIGHT)).next
         assertEquals("pin1", onYoutube.top.focus.node)
         val grabT = reducer.reduce(onYoutube, Action.Select)
@@ -90,7 +99,7 @@ class M6102ReorderAndLaunchTest {
         assertEquals(youtube, grabT.next.reorderItemId)
         assertTrue(grabT.effects.none { it is Effect.Launch })
 
-        // 3. Move left to pin0 -> OK saves -> returns to S02 STILL in tileEditMode
+        // 4. Move left to pin0 -> OK saves -> returns to S02 STILL in tileEditMode
         val movedLeft = reducer.reduce(grabT.next, Action.Move(Direction.LEFT)).next
         val commit1 = reducer.reduce(movedLeft, Action.Select)
         val persist1 = commit1.effects.filterIsInstance<Effect.Persist>().single()
@@ -100,7 +109,7 @@ class M6102ReorderAndLaunchTest {
         assertEquals(youtube, saved1.layout.currentProfile().pins[0])
         assertEquals(netflix, saved1.layout.currentProfile().pins[1])
 
-        // 4. Without re-holding, move DOWN into Library (S04 keeps tileEditMode) and move a library tile into Dock
+        // 5. Without re-holding, move DOWN into Library (S04 keeps tileEditMode) and move a library tile into Dock
         val inLib = reducer.reduce(saved1, Action.Move(Direction.DOWN)).next
         assertEquals(RouteId.S04, inLib.top.id)
         assertTrue(inLib.tileEditMode)
@@ -129,7 +138,7 @@ class M6102ReorderAndLaunchTest {
     fun incompleteLastLibraryRowStaysInBoundsWhileGrabbed() {
         // 8 unpinned items in 6-column grid -> row 0 has 6 items, row 1 has 2 items (cell6, cell7)
         val start = baseState(extraLibCount = 8)
-        val editLib = flow(start, Action.Move(Direction.DOWN), Action.LongSelect)
+        val editLib = flow(start, Action.Move(Direction.DOWN), Action.LongSelect, Action.Select, Action.Back)
         assertEquals(RouteId.S04, editLib.top.id)
         assertTrue(editLib.tileEditMode)
 
@@ -150,7 +159,7 @@ class M6102ReorderAndLaunchTest {
         val start = baseState()
         val origPins = start.layout.currentProfile().pins
 
-        // Dock: Back cancels grab (keeps tileEditMode), second Back exits tileEditMode (no FinishActivity)
+        // Dock: LongSelect -> S05 -> MOVE (S06a + tileEditMode) -> RIGHT -> Back cancels grab (keeps tileEditMode), second Back exits
         val dockGrab = flow(start, Action.LongSelect, Action.Select, Action.Move(Direction.RIGHT))
         assertEquals(RouteId.S06a, dockGrab.top.id)
         assertNotEquals(origPins, dockGrab.activeLayout.currentProfile().pins)
@@ -254,8 +263,8 @@ class M6102ReorderAndLaunchTest {
     fun actionsButtonOpensS05FromBothDockAndLibraryAndBackReturnsToTile() {
         val start = baseState()
 
-        // Dock: LongSelect -> RIGHT (pin1) -> UP (TILE_EDIT_ACTIONS) -> OK -> S05 -> Back -> pin1
-        val dockEdit = flow(start, Action.LongSelect, Action.Move(Direction.RIGHT))
+        // Dock: enter tileEditMode -> RIGHT (pin1) -> UP (TILE_EDIT_ACTIONS) -> OK -> S05 -> Back -> pin1
+        val dockEdit = flow(start.copy(tileEditMode = true), Action.Move(Direction.RIGHT))
         val dockActions = reducer.reduce(dockEdit, Action.Move(Direction.UP)).next
         assertEquals(FocusGraph.TILE_EDIT_ACTIONS, dockActions.top.focus.node)
         val dockMenu = reducer.reduce(dockActions, Action.Select).next
@@ -272,8 +281,8 @@ class M6102ReorderAndLaunchTest {
         assertEquals("pin1", exitFromDockActions.top.focus.node)
         assertFalse(exitFromDockActions.tileEditMode)
 
-        // Library row 0: LongSelect -> RIGHT (cell1) -> UP (TILE_EDIT_ACTIONS) -> OK -> S05 -> Back -> cell1
-        val libEdit = flow(start, Action.Move(Direction.DOWN), Action.LongSelect, Action.Move(Direction.RIGHT))
+        // Library row 0: tileEditMode -> RIGHT (cell1) -> UP (TILE_EDIT_ACTIONS) -> OK -> S05 -> Back -> cell1
+        val libEdit = flow(start.copy(tileEditMode = true), Action.Move(Direction.DOWN), Action.Move(Direction.RIGHT))
         val libActions = reducer.reduce(libEdit, Action.Move(Direction.UP)).next
         assertEquals(FocusGraph.TILE_EDIT_ACTIONS, libActions.top.focus.node)
         val libMenu = reducer.reduce(libActions, Action.Select).next

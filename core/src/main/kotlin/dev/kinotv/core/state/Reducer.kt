@@ -925,7 +925,7 @@ class KinoReducer(
         if (s.top.focus.node == "actions") {
             return if (dir == Direction.DOWN) {
                 val targetIdx = s.top.preferredCol.coerceIn(0, (total - 1).coerceAtLeast(0))
-                val firstRow = GridMath.firstRowForFocus(targetIdx, 3, s.top.firstRow, 2)
+                val firstRow = GridMath.firstRowForFocus(targetIdx, 3, s.top.firstRow, 3)
                 val item = folder.items.getOrNull(targetIdx)
                 Transition(
                     replaceTop(
@@ -954,7 +954,7 @@ class KinoReducer(
             )
         }
         val moved = GridMath.move(currentIdx, s.top.preferredCol, total, 3, dir)
-        val firstRow = GridMath.firstRowForFocus(moved.index, 3, s.top.firstRow, 2)
+        val firstRow = GridMath.firstRowForFocus(moved.index, 3, s.top.firstRow, 3)
         val item = folder.items.getOrNull(moved.index)
         return Transition(
             replaceTop(
@@ -970,55 +970,141 @@ class KinoReducer(
 
     private fun moveS08(s: UiState, dir: Direction): Transition {
         val node = s.top.focus.node
-        val resultsCount = searchResultsCount(s)
+        val isSearch = s.searchMode == SearchMode.SEARCH
+        val resultsCount = if (isSearch) searchResultsCount(s) else 0
+        val keys = KeyboardMaps.keysFor(s.searchKeyboard)
+        val cols = KeyboardMaps.COLUMNS
+        val lastRow = ((keys.size - 1).coerceAtLeast(0)) / cols
+        val rightDefaultNode: String? = when {
+            isSearch && resultsCount > 0 -> FocusGraph.resultNode(0)
+            !isSearch -> FocusGraph.funcNode(3)
+            else -> "query"
+        }
         return when {
+            node.startsWith("seg") -> {
+                val segIdx = FocusGraph.segIndex(node) ?: 0
+                when (dir) {
+                    Direction.LEFT -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.segNode((segIdx - 1).coerceAtLeast(0))))))
+                    Direction.RIGHT -> if (segIdx < 2) {
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.segNode(segIdx + 1)))))
+                    } else {
+                        val target = if (isSearch) "query" else FocusGraph.funcNode(3)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, target))))
+                    }
+                    Direction.DOWN -> {
+                        val targetKey = (segIdx * 2).coerceIn(0, (keys.size - 1).coerceAtLeast(0))
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(targetKey)))))
+                    }
+                    Direction.UP -> Transition(s)
+                }
+            }
             node == "query" -> when (dir) {
-                Direction.DOWN -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, "key0"))))
+                Direction.LEFT -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, if (isSearch) FocusGraph.segNode(2) else FocusGraph.keyNode((cols - 1).coerceAtMost(keys.lastIndex))))))
+                Direction.DOWN -> {
+                    val target = when {
+                        !isSearch -> FocusGraph.funcNode(3)
+                        resultsCount > 0 -> FocusGraph.resultNode(0)
+                        else -> FocusGraph.keyNode(0)
+                    }
+                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, target))))
+                }
                 else -> Transition(s)
             }
             node.startsWith("key") -> {
-                val idx = FocusGraph.keyIndex(node) ?: 0
-                val row = idx / 9
-                val col = idx % 9
+                val idx = (FocusGraph.keyIndex(node) ?: 0).coerceIn(0, (keys.size - 1).coerceAtLeast(0))
+                val row = idx / cols
+                val col = idx % cols
                 when (dir) {
                     Direction.UP -> if (row == 0) {
-                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, "query"))))
+                        val segIdx = (col / 2).coerceIn(0, 2)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.segNode(segIdx)))))
                     } else {
-                        val target = (row - 1) * 9 + col
+                        val target = (row - 1) * cols + col
                         Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
                     }
-                    Direction.DOWN -> if (row == 4) {
-                        val funcIdx = (col / 2).coerceIn(0, 3)
-                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(funcIdx)))))
-                    } else {
-                        val target = (row + 1) * 9 + col
+                    Direction.DOWN -> if (row < lastRow) {
+                        val candidate = (row + 1) * cols + col
+                        val target = candidate.coerceAtMost(keys.lastIndex)
                         Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
+                    } else {
+                        val bottomNode = when (col) {
+                            0, 1 -> FocusGraph.funcNode(1)
+                            2, 3 -> FocusGraph.funcNode(2)
+                            else -> FocusGraph.KEY_CLEAR
+                        }
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, bottomNode))))
                     }
-                    Direction.RIGHT -> if (col == 8 && resultsCount > 0) {
-                        val resIdx = row.coerceIn(0, resultsCount - 1)
-                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.resultNode(resIdx)))))
-                    } else if (col < 8) {
+                    Direction.RIGHT -> if (col == cols - 1 || idx == keys.lastIndex) {
+                        val target = if (isSearch) {
+                            if (resultsCount > 0) FocusGraph.resultNode(row.coerceIn(0, resultsCount - 1)) else "query"
+                        } else {
+                            FocusGraph.funcNode(3)
+                        }
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, target))))
+                    } else {
                         Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(idx + 1)))))
-                    } else Transition(s)
+                    }
                     Direction.LEFT -> if (col > 0) {
                         Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(idx - 1)))))
                     } else Transition(s)
                 }
             }
+            node == FocusGraph.KEY_CLEAR -> when (dir) {
+                Direction.LEFT -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(2)))))
+                Direction.RIGHT -> {
+                    val target = if (isSearch) {
+                        if (resultsCount > 0) FocusGraph.resultNode((resultsCount - 1).coerceAtMost(6)) else "query"
+                    } else {
+                        FocusGraph.funcNode(3)
+                    }
+                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, target))))
+                }
+                Direction.UP -> {
+                    val target = (lastRow * cols + 4).coerceAtMost(keys.lastIndex)
+                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
+                }
+                Direction.DOWN -> Transition(s)
+            }
             node.startsWith("func") -> {
                 val idx = FocusGraph.funcIndex(node) ?: 0
-                when (dir) {
-                    Direction.LEFT -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode((idx - 1).coerceAtLeast(0))))))
-                    Direction.RIGHT -> if (idx < 3) {
-                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(idx + 1)))))
-                    } else if (resultsCount > 0) {
-                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.resultNode((resultsCount - 1).coerceAtMost(6))))))
-                    } else Transition(s)
-                    Direction.UP -> {
-                        val targetCol = (idx * 2).coerceIn(0, 8)
-                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(36 + targetCol)))))
+                if (idx == 3 && !isSearch) {
+                    // Right-side Continue/Save pill in prompt modes
+                    when (dir) {
+                        Direction.UP -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, "query"))))
+                        Direction.LEFT -> {
+                            val target = (2 * cols + (cols - 1)).coerceAtMost(keys.lastIndex)
+                            Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
+                        }
+                        else -> Transition(s)
                     }
-                    Direction.DOWN -> Transition(s)
+                } else {
+                    when (dir) {
+                        Direction.LEFT -> when (idx) {
+                            1 -> Transition(s)
+                            2 -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(1)))))
+                            0 -> Transition(s)
+                            else -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode((idx - 1).coerceAtLeast(0))))))
+                        }
+                        Direction.RIGHT -> when (idx) {
+                            0 -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(1)))))
+                            1 -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.funcNode(2)))))
+                            2 -> Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.KEY_CLEAR))))
+                            else -> if (rightDefaultNode != null) {
+                                Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, rightDefaultNode))))
+                            } else Transition(s)
+                        }
+                        Direction.UP -> {
+                            val mappedCol = when (idx) {
+                                0 -> 0
+                                1 -> 1
+                                2 -> 3
+                                else -> 5
+                            }
+                            val target = (lastRow * cols + mappedCol).coerceAtMost(keys.lastIndex)
+                            Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
+                        }
+                        Direction.DOWN -> Transition(s)
+                    }
                 }
             }
             node.startsWith("result") -> {
@@ -1033,8 +1119,9 @@ class KinoReducer(
                         Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.resultNode(idx + 1)))))
                     } else Transition(s)
                     Direction.LEFT -> {
-                        val row = idx.coerceIn(0, 4)
-                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(row * 9 + 8)))))
+                        val row = idx.coerceIn(0, lastRow)
+                        val target = (row * cols + (cols - 1)).coerceAtMost(keys.lastIndex)
+                        Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S08, FocusGraph.keyNode(target)))))
                     }
                     Direction.RIGHT -> Transition(s)
                 }
@@ -1586,7 +1673,7 @@ class KinoReducer(
                 )
             }
             S05Option.MOVE -> {
-                startReorder(s, s.stack.dropLast(1), parentFrame, parentRoute, slotOrIndex, targetItemId)
+                startReorder(s.copy(tileEditMode = true), s.stack.dropLast(1), parentFrame, parentRoute, slotOrIndex, targetItemId)
             }
             S05Option.TO_FOLDER -> {
                 if (targetItemId == null) return onBack(s)
@@ -1694,7 +1781,7 @@ class KinoReducer(
                 stack = s.stack.dropLast(1) + Frame(
                     RouteId.S06b,
                     FocusId(RouteId.S06b, FocusGraph.tileNode(newIdx), targetItemId),
-                    firstRow = GridMath.firstRowForFocus(newIdx, 3, 0, 2),
+                    firstRow = GridMath.firstRowForFocus(newIdx, 3, 0, 3),
                     preferredCol = newIdx % 3,
                     argument = folder.id
                 )
@@ -1793,18 +1880,35 @@ class KinoReducer(
         val node = s.top.focus.node
         val keys = KeyboardMaps.keysFor(s.searchKeyboard)
         return when {
+            node.startsWith("seg") -> {
+                val segIdx = FocusGraph.segIndex(node) ?: 0
+                val nextLayout = when (segIdx) {
+                    1 -> KeyboardLayout.DE
+                    2 -> KeyboardLayout.NUM
+                    else -> KeyboardLayout.RU
+                }
+                Transition(s.copy(searchKeyboard = nextLayout))
+            }
             node.startsWith("key") -> {
                 val idx = FocusGraph.keyIndex(node) ?: 0
-                val ch = keys.getOrNull(idx) ?: return Transition(s)
+                val rawCh = keys.getOrNull(idx) ?: return Transition(s)
                 val nextQuery = if (s.searchMode == SearchMode.SEARCH) {
-                    Normalizer.appendCodePoints(s.searchQuery, ch, Normalizer.MAX_QUERY_CODEPOINTS)
+                    Normalizer.appendCodePoints(s.searchQuery, rawCh, Normalizer.MAX_QUERY_CODEPOINTS)
                 } else {
+                    val ch = if (s.searchQuery.isEmpty() || s.searchQuery.endsWith(' ')) rawCh.uppercase() else rawCh
                     Normalizer.truncateGraphemes(s.searchQuery + ch, Normalizer.MAX_FOLDER_NAME_GRAPHEMES)
                 }
                 Transition(s.copy(searchQuery = nextQuery))
             }
+            node == FocusGraph.KEY_CLEAR -> {
+                Transition(s.copy(searchQuery = ""))
+            }
             node == "func0" -> {
-                val nextLayout = if (s.searchKeyboard == KeyboardLayout.RU) KeyboardLayout.DE else KeyboardLayout.RU
+                val nextLayout = when (s.searchKeyboard) {
+                    KeyboardLayout.RU -> KeyboardLayout.DE
+                    KeyboardLayout.DE -> KeyboardLayout.NUM
+                    KeyboardLayout.NUM -> KeyboardLayout.RU
+                }
                 Transition(s.copy(searchKeyboard = nextLayout))
             }
             node == "func1" -> {
@@ -1879,38 +1983,20 @@ class KinoReducer(
             if (s.activeLayout.profiles.size >= Layout.MAX_PROFILES) {
                 return onBack(s)
             }
-            val req = s.nextRequestId
-            val newId = "p_$req"
-            val wp = Layout.BUILTIN_WALLPAPERS[s.activeLayout.profiles.size % Layout.BUILTIN_WALLPAPERS.size]
-            val newProfile = Profile(id = newId, title = cleanName, pins = Layout.defaultPins(), wallpaper = wp)
-            val updatedLayout = s.activeLayout.copy(
-                profiles = s.activeLayout.profiles + newProfile,
-                activeProfile = newId
-            )
-            val baseFrames = s.stack.dropLast(1).filterNot { it.id == RouteId.S09 || it.id == RouteId.S10 }
-            val nextStack = if (baseFrames.isEmpty()) {
-                listOf(Frame(RouteId.S02, FocusGraph.recoverDockFocus(newProfile.pins, null)))
-            } else {
-                baseFrames.map { f ->
-                    if (f.id == RouteId.S02) f.copy(focus = FocusGraph.recoverDockFocus(newProfile.pins, null), preferredCol = 0)
-                    else f
-                }
-            }
-            val (persisting, reqId) = beginPersist(
+            val newId = "p_${s.nextRequestId}"
+            return Transition(
                 s.copy(
-                    stack = nextStack,
-                    heroKey = null,
-                    searchMode = SearchMode.SEARCH,
-                    searchQuery = "",
-                    searchTargetFolderId = null,
-                    searchTargetItemId = null,
-                    s09Tab = ControlTab.CONTROLS,
-                    toast = ToastMessage("profile_switched", arg = cleanName, id = req),
-                    nextRequestId = req + 1
-                ),
-                updatedLayout
+                    stack = s.stack + Frame(
+                        RouteId.S10b,
+                        FocusId(RouteId.S10b, FocusGraph.cellNode(0)),
+                        firstRow = 0,
+                        argument = "new:$cleanName"
+                    ),
+                    pendingProfileName = cleanName,
+                    pendingProfileId = newId,
+                    nextRequestId = s.nextRequestId + 1
+                )
             )
-            return Transition(persisting, listOf(Effect.Persist(updatedLayout, reqId), Effect.ShowToast("profile_switched")))
         }
         if (cleanName.isEmpty()) {
             return Transition(
@@ -2144,36 +2230,63 @@ class KinoReducer(
     }
 
     private fun moveS10b(s: UiState, dir: Direction): Transition {
+        val rows = S10B_ROWS
         val node = s.top.focus.node
-        val nextNode: String = when {
+        val (curRow, curCol) = when {
+            node == FocusGraph.AVATAR_BTN_COLOR -> return if (dir == Direction.UP) {
+                Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S10b, FocusGraph.cellNode(8)), firstRow = 0)))
+            } else if (dir == Direction.RIGHT) {
+                Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S10b, FocusGraph.AVATAR_BTN_PHOTO))))
+            } else Transition(s)
+            node == FocusGraph.AVATAR_BTN_PHOTO -> return if (dir == Direction.UP) {
+                Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S10b, FocusGraph.cellNode(9)), firstRow = 0)))
+            } else if (dir == Direction.LEFT) {
+                Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S10b, FocusGraph.AVATAR_BTN_COLOR))))
+            } else Transition(s)
             node.startsWith("cell") -> {
-                val idx = (FocusGraph.cellIndex(node) ?: 0).coerceIn(0, 9)
-                val row = idx / 5
-                val col = idx % 5
-                when (dir) {
-                    Direction.LEFT -> FocusGraph.cellNode(row * 5 + (col - 1).coerceAtLeast(0))
-                    Direction.RIGHT -> FocusGraph.cellNode(row * 5 + (col + 1).coerceAtMost(4))
-                    Direction.UP -> if (row == 1) FocusGraph.cellNode(col) else node
-                    Direction.DOWN -> if (row == 0) {
-                        FocusGraph.cellNode(5 + col)
-                    } else {
-                        if (col <= 2) FocusGraph.AVATAR_BTN_COLOR else FocusGraph.AVATAR_BTN_PHOTO
+                val cellIdx = FocusGraph.cellIndex(node) ?: 0
+                var foundRow = 0
+                var foundCol = 0
+                for (r in rows.indices) {
+                    val c = rows[r].indexOf(cellIdx)
+                    if (c >= 0) {
+                        foundRow = r
+                        foundCol = c
+                        break
                     }
                 }
+                foundRow to foundCol
             }
-            node == FocusGraph.AVATAR_BTN_COLOR -> when (dir) {
-                Direction.RIGHT -> FocusGraph.AVATAR_BTN_PHOTO
-                Direction.UP -> FocusGraph.cellNode(8)
-                else -> node
-            }
-            node == FocusGraph.AVATAR_BTN_PHOTO -> when (dir) {
-                Direction.LEFT -> FocusGraph.AVATAR_BTN_COLOR
-                Direction.UP -> FocusGraph.cellNode(9)
-                else -> node
-            }
-            else -> FocusGraph.cellNode(0)
+            else -> 0 to 0
         }
-        return if (nextNode == node) Transition(s) else Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S10b, nextNode))))
+        val (nextRow, nextCol) = when (dir) {
+            Direction.LEFT -> curRow to (curCol - 1).coerceAtLeast(0)
+            Direction.RIGHT -> curRow to (curCol + 1).coerceAtMost(rows[curRow].lastIndex)
+            Direction.UP -> {
+                val r = (curRow - 1).coerceAtLeast(0)
+                r to curCol.coerceAtMost(rows[r].lastIndex)
+            }
+            Direction.DOWN -> {
+                val r = (curRow + 1).coerceAtMost(rows.lastIndex)
+                r to curCol.coerceAtMost(rows[r].lastIndex)
+            }
+        }
+        val nextCell = rows[nextRow][nextCol]
+        val nextNode = FocusGraph.cellNode(nextCell)
+        val nextFirstRow = if (nextRow >= 2) 1 else 0
+        return if (nextNode == node && nextFirstRow == s.top.firstRow) {
+            Transition(s)
+        } else {
+            Transition(
+                replaceTop(
+                    s,
+                    s.top.copy(
+                        focus = FocusId(RouteId.S10b, nextNode),
+                        firstRow = nextFirstRow
+                    )
+                )
+            )
+        }
     }
 
     private fun nextInitialsAvatarSpec(currentAvatar: String?, profileId: String, profileIds: Collection<String>): String {
@@ -2192,23 +2305,34 @@ class KinoReducer(
     }
 
     private fun selectS10b(s: UiState): Transition {
-        val targetId = s.top.argument?.takeIf { it.isNotBlank() } ?: s.activeLayout.activeProfile
-        val profile = s.activeLayout.profiles.firstOrNull { it.id == targetId } ?: return onBack(s)
+        val isNewProfile = s.pendingProfileName != null && s.top.argument?.startsWith("new:") == true
+        val targetId = if (isNewProfile) {
+            s.pendingProfileId ?: "p_${s.nextRequestId}"
+        } else {
+            s.top.argument?.takeIf { it.isNotBlank() } ?: s.activeLayout.activeProfile
+        }
+        val existingProfile = if (isNewProfile) null else {
+            s.activeLayout.profiles.firstOrNull { it.id == targetId } ?: return onBack(s)
+        }
         val node = s.top.focus.node
         return when {
             node == FocusGraph.AVATAR_BTN_PHOTO || node == FocusGraph.cellNode(9) -> {
-                Transition(s, listOf(Effect.PickProfilePhoto(profile.id)))
+                Transition(s, listOf(Effect.PickProfilePhoto(targetId)))
             }
             node == FocusGraph.AVATAR_BTN_COLOR || node == FocusGraph.cellNode(8) -> {
-                val spec = nextInitialsAvatarSpec(profile.avatar, profile.id, s.activeLayout.profiles.map { it.id })
-                onProfileAvatarSelected(s, profile.id, spec)
+                val spec = if (isNewProfile) {
+                    "initials:${s.activeLayout.profiles.size % Profile.INITIALS_PALETTE_COUNT}"
+                } else {
+                    nextInitialsAvatarSpec(existingProfile!!.avatar, targetId, s.activeLayout.profiles.map { it.id })
+                }
+                onProfileAvatarSelected(s, targetId, spec)
             }
             node.startsWith("cell") -> {
                 val idx = FocusGraph.cellIndex(node) ?: 0
-                if (idx in 0 until Profile.MEMOJI_COUNT) {
-                    onProfileAvatarSelected(s, profile.id, "memoji:$idx")
-                } else {
-                    Transition(s)
+                when (idx) {
+                    in 0 until Profile.MEMOJI_COUNT -> onProfileAvatarSelected(s, targetId, "memoji:$idx")
+                    in 10 until (10 + Profile.INITIALS_PALETTE_COUNT) -> onProfileAvatarSelected(s, targetId, "initials:${idx - 10}")
+                    else -> Transition(s)
                 }
             }
             else -> Transition(s)
@@ -2217,6 +2341,50 @@ class KinoReducer(
 
     private fun onProfileAvatarSelected(s: UiState, profileId: String, avatarSpec: String): Transition {
         if (!Profile.isValidAvatarSpec(avatarSpec)) return Transition(s)
+        val pendingName = s.pendingProfileName
+        val isNewProfile = pendingName != null && (profileId == s.pendingProfileId || s.top.argument?.startsWith("new:") == true)
+        if (isNewProfile) {
+            val cleanName = pendingName!!
+            if (s.activeLayout.profiles.size >= Layout.MAX_PROFILES) {
+                return onBack(s)
+            }
+            val req = s.nextRequestId
+            val finalId = s.pendingProfileId ?: profileId
+            val wp = Layout.BUILTIN_WALLPAPERS[s.activeLayout.profiles.size % Layout.BUILTIN_WALLPAPERS.size]
+            val newProfile = Profile(id = finalId, title = cleanName, pins = Layout.defaultPins(), wallpaper = wp, avatar = avatarSpec)
+            val updatedLayout = s.activeLayout.copy(
+                profiles = s.activeLayout.profiles + newProfile,
+                activeProfile = finalId
+            )
+            val baseFrames = s.stack.filterNot {
+                it.id == RouteId.S10b || it.id == RouteId.S08 || it.id == RouteId.S09 || it.id == RouteId.S10
+            }
+            val nextStack = if (baseFrames.isEmpty()) {
+                listOf(Frame(RouteId.S02, FocusGraph.recoverDockFocus(newProfile.pins, null)))
+            } else {
+                baseFrames.map { f ->
+                    if (f.id == RouteId.S02) f.copy(focus = FocusGraph.recoverDockFocus(newProfile.pins, null), preferredCol = 0)
+                    else f
+                }
+            }
+            val (persisting, reqId) = beginPersist(
+                s.copy(
+                    stack = nextStack,
+                    heroKey = null,
+                    searchMode = SearchMode.SEARCH,
+                    searchQuery = "",
+                    searchTargetFolderId = null,
+                    searchTargetItemId = null,
+                    pendingProfileName = null,
+                    pendingProfileId = null,
+                    s09Tab = ControlTab.CONTROLS,
+                    toast = ToastMessage("profile_switched", arg = cleanName, id = req),
+                    nextRequestId = req + 1
+                ),
+                updatedLayout
+            )
+            return Transition(persisting, listOf(Effect.Persist(updatedLayout, reqId), Effect.ShowToast("profile_switched")))
+        }
         if (s.activeLayout.profiles.none { it.id == profileId }) return Transition(s)
         val updated = s.activeLayout.copy(
             profiles = s.activeLayout.profiles.map { p ->
@@ -2573,17 +2741,6 @@ class KinoReducer(
                 if (FocusGraph.isCapsuleNode(s.top.focus.node) || s.top.focus.node == FocusGraph.TILE_EDIT_ACTIONS) {
                     return Transition(s)
                 }
-                if (!s.tileEditMode) {
-                    val reqId = s.nextRequestId
-                    return Transition(
-                        s.copy(
-                            tileEditMode = true,
-                            toast = ToastMessage("tile_edit_mode_on", id = reqId),
-                            nextRequestId = reqId + 1
-                        ),
-                        listOf(Effect.ShowToast("tile_edit_mode_on"))
-                    )
-                }
                 val slot = FocusGraph.dockIndex(s.top.focus.node) ?: 0
                 val itemId = s.activeLayout.currentProfile().pins.getOrNull(slot)
                 val frame = Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${itemId?.raw.orEmpty()}|$slot")
@@ -2596,17 +2753,6 @@ class KinoReducer(
                 val visibleItems = s.libraryGridItems(libraryItems(s))
                 val idx = FocusGraph.cellIndex(s.top.focus.node) ?: return Transition(s)
                 val item = visibleItems.getOrNull(idx) ?: return Transition(s)
-                if (!s.tileEditMode) {
-                    val reqId = s.nextRequestId
-                    return Transition(
-                        s.copy(
-                            tileEditMode = true,
-                            toast = ToastMessage("tile_edit_mode_on", id = reqId),
-                            nextRequestId = reqId + 1
-                        ),
-                        listOf(Effect.ShowToast("tile_edit_mode_on"))
-                    )
-                }
                 val frame = Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = "${item.id.raw}|$idx")
                 Transition(s.copy(stack = s.stack + frame))
             }
@@ -2787,6 +2933,17 @@ class KinoReducer(
                     val targetStack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped
                     Transition(s.copy(stack = targetStack, folderRemoveMode = false))
                 }
+            }
+            RouteId.S10b -> {
+                val popped = s.stack.dropLast(1)
+                val targetStack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped
+                Transition(
+                    s.copy(
+                        stack = targetStack,
+                        pendingProfileName = null,
+                        pendingProfileId = null
+                    )
+                )
             }
             RouteId.S14 -> {
                 if (s.s14ModePickerOpen) {
@@ -4580,7 +4737,7 @@ class KinoReducer(
                     val safeIdx = curIdx.coerceIn(0, (total - 1).coerceAtLeast(0))
                     val safeItem = folder.items.getOrNull(safeIdx)
                     if (safeIdx != curIdx || safeItem != revealed.focus.item) {
-                        val firstRow = GridMath.firstRowForFocus(safeIdx, 3, revealed.firstRow, 2)
+                        val firstRow = GridMath.firstRowForFocus(safeIdx, 3, revealed.firstRow, 3)
                         replaceTop(baseState, revealed.copy(focus = FocusId(RouteId.S06b, FocusGraph.tileNode(safeIdx), safeItem), firstRow = firstRow))
                     } else baseState
                 }
@@ -4810,6 +4967,11 @@ class KinoReducer(
         private const val S09_ROW_COUNT = 6
         private const val S09_VISIBLE_ROWS = 5
         private const val S11_ROW_COUNT = 10
+        private val S10B_ROWS = arrayOf(
+            intArrayOf(0, 1, 8, 9),
+            intArrayOf(2, 3, 4, 5, 6, 7),
+            intArrayOf(10, 11, 12, 13, 14, 15)
+        )
         private const val S11_VISIBLE_ROWS = 8
         private const val S12_ROW_COUNT = 6
         private const val S14_ROW_COUNT = 3

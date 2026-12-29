@@ -163,7 +163,7 @@ class M4VerificationTest {
                 s = ipcReadyHome(locale = locale, fontScale = scale).copy(
                     layout = s.layout.updateCurrentProfile { it.copy(folders = listOf(f1, f2)) }
                 )
-                s = apply(s, Action.LongSelect, Action.Move(Direction.UP), Action.Select, Action.Move(Direction.DOWN), Action.Select)
+                s = apply(s, Action.LongSelect, Action.Move(Direction.DOWN), Action.Select)
                 assertEquals(RouteId.S05b, s.top.id)
                 // Selecting f2 (duplicate of items[0]) must NOT persist
                 val dupAttempt = reducer.reduce(apply(s, Action.Move(Direction.DOWN), Action.Move(Direction.DOWN)), Action.Select)

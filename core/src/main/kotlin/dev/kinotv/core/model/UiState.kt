@@ -70,7 +70,8 @@ data class ReceiverSnapshot(
 
 enum class KeyboardLayout {
     RU,
-    DE
+    DE,
+    NUM
 }
 
 enum class SearchMode {
@@ -182,7 +183,9 @@ data class UiState(
     val ytMusicStrategy: String = "auto",
     val pendingLaunchItemId: ItemId? = null,
     val originDockItemAvailable: Boolean = false,
-    val customFontName: String? = null
+    val customFontName: String? = null,
+    val pendingProfileName: String? = null,
+    val pendingProfileId: String? = null
 ) {
     val top: Frame
         get() = stack.lastOrNull() ?: Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))

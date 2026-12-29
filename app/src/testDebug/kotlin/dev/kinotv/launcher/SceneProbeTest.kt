@@ -194,7 +194,7 @@ class SceneProbeTest {
 
         // Verify overlay ID disambiguation: S05 & S09 expose foreground "plate" AND background "bg:plate" without collision
         val s05Bounds = renderedBounds["S05"]!!
-        assertTrue("S05 must export foreground plate [752,220,810,640]", s05Bounds["plate"]!!.contentEquals(intArrayOf(752, 220, 810, 640)))
+        assertTrue("S05 must export foreground popover plate [397,748,436,284]", s05Bounds["plate"]!!.contentEquals(intArrayOf(397, 748, 436, 284)))
         assertTrue("S05 must export background dock plate as bg:plate", s05Bounds["bg:plate"]!!.contentEquals(intArrayOf(39, 784, 1832, 230)))
         val s09Bounds = renderedBounds["S09"]!!
         assertFalse("S09 R1 must not render full-height slab plate", s09Bounds.containsKey("plate"))

@@ -75,9 +75,9 @@ class SceneHost(
     private val shelfScreen = Shelf(context, stage, str)
     private val libraryScreen = Library(context, stage, str, iconLoader, resolveDrawable, homeScreen.dock)
     private val tileMenuScreen = TileMenu(context, stage, str, iconLoader, resolveDrawable)
-    private val folderScreen = Folder(context, stage, str, iconLoader, resolveDrawable)
+    private val folderScreen = Folder(context, stage, str, iconLoader, resolveDrawable, heroView.glass)
     private val recentsScreen = Recents(context, stage, str, iconLoader, resolveDrawable)
-    private val searchScreen = Search(context, stage, str, strFmt)
+    private val searchScreen = Search(context, stage, str, strFmt, heroView.glass)
     private val controlScreen = Control(context, stage, heroView.glass, str, strFmt)
     private val profilePickerScreen = ProfilePicker(context, stage, str)
     private val avatarPickerScreen = AvatarPicker(context, stage, heroView.glass, str, strFmt)
@@ -201,9 +201,7 @@ class SceneHost(
         attachGlass(libraryScreen.emptyBtn)
         attachGlass(shelfScreen.openBtn)
         attachGlass(shelfScreen.downBtn)
-        attachGlass(searchScreen.keyGrid.queryBox)
-        searchScreen.keyGrid.keys.forEach(::attachGlass)
-        searchScreen.keyGrid.funcKeys.forEach(::attachGlass)
+        attachGlass(searchScreen.keyGrid.confirmPill)
         searchScreen.keyGrid.results.forEach(::attachGlass)
         preferencesScreen.values.forEach(::attachGlass)
         attachGlass(preferencesScreen.sample)
@@ -358,9 +356,13 @@ class SceneHost(
         val backdropRoute = state.stack.getOrNull(baseIdx)?.id ?: activeRoute
         val libraryBackdrop = backdropRoute == RouteId.S04 ||
             (backdropRoute == RouteId.S06a && (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView))
+        val blurBackdrop = libraryBackdrop ||
+            activeRoute == RouteId.S06b ||
+            activeRoute == RouteId.S08 ||
+            activeRoute == RouteId.S10b
 
         heroView.setBackdropBlurEnabled(
-            enabled = libraryBackdrop,
+            enabled = blurBackdrop,
             disableBlur = app.reduceTransparency || app.highContrast || model.disableBlur
         )
 
@@ -421,7 +423,7 @@ class SceneHost(
                     layerRoute, underState, model, heroTitleText, app, scale, heroBmp,
                     snap = true,
                     suppressVisualFocus = true,
-                    hideHomeClock = (s09OnTop && layerRoute == RouteId.S02)
+                    hideHomeClock = (s09OnTop || activeRoute == RouteId.S06b) && layerRoute == RouteId.S02
                 )
             }
             // Tag all currently visible background screen views so overlay bounds export prefixes them with "bg:"
@@ -538,12 +540,20 @@ class SceneHost(
             }
             RouteId.S03 -> shelfScreen.bind(state, model.timeText, app, scale, heroBmp)
             RouteId.S04 -> libraryScreen.bind(state, model.itemsById, model.libraryItems, app, scale, heroBmp, snap = snap, suppressVisualFocus = suppressVisualFocus)
-            RouteId.S05 -> tileMenuScreen.bind(state, model.itemsById, model.s05Options, app, scale, heroBmp)
+            RouteId.S05 -> tileMenuScreen.bind(
+                state,
+                model.itemsById,
+                model.s05Options,
+                app,
+                scale,
+                heroBmp,
+                parentFrame = state.stack.dropLast(1).lastOrNull()
+            )
             RouteId.S05b -> tileMenuScreen.bindS05b(state, model.itemsById, app, scale, heroBmp)
             RouteId.S05c -> tileMenuScreen.bindS05c(state, app, scale, heroBmp)
             RouteId.S06b -> folderScreen.bind(state, model.itemsById, app, scale, heroBmp, suppressVisualFocus = suppressVisualFocus)
             RouteId.S07 -> recentsScreen.bind(state, model.itemsById, app, scale, heroBmp, suppressVisualFocus = suppressVisualFocus)
-            RouteId.S08 -> searchScreen.bind(state, model.searchResults, app, scale)
+            RouteId.S08 -> searchScreen.bind(state, model.searchResults, app, scale, heroBmp)
             RouteId.S09 -> controlScreen.bind(state, app, scale, model.timeText)
             RouteId.S10 -> profilePickerScreen.bind(state, app, scale, snap = snap)
             RouteId.S10b -> avatarPickerScreen.bind(state, app, scale, heroBmp)
@@ -1115,7 +1125,6 @@ class SceneHost(
         RouteId.S06b,
         RouteId.S07,
         RouteId.S09,
-        RouteId.S10b,
         RouteId.S13,
         RouteId.S15,
         RouteId.S17,

@@ -321,11 +321,14 @@ class M6102dVerificationTest {
         assertFalse("S16 streamPlate must NOT hardcode reduceTransparency=true", s16Plate.reduceTransparency)
         File(dir, "M6102d_S16_check.png").delete()
 
-        // Verify standalone button carries glassBackdrop
+        // Verify tvOS 26 keyboard plate uses clear Liquid Glass v2 and result row samples shared backdrop
         renderAndSave(scene, stage, red, s08, "M6102d_S08_check", dir)
-        val key1 = findByNode(stage, "key1") as TileView
-        assertNotNull("S08 key1 must sample shared Liquid Glass backdrop", key1.glassBackdrop)
-        assertTrue(key1.castsAmbientShadow)
+        val kbPlate = findByNode(stage, "keyboard_plate") as GlassPlate
+        assertTrue("S08 keyboard_plate must use clearGlassMode", kbPlate.clearGlassMode)
+        assertTrue("S08 keyboard_plate must cast ambient shadow", kbPlate.castsAmbientShadow)
+        val result0 = findByNode(stage, "result0") as TileView
+        assertNotNull("S08 result0 must sample shared Liquid Glass backdrop", result0.glassBackdrop)
+        assertTrue(result0.castsAmbientShadow)
         File(dir, "M6102d_S08_check.png").delete()
     }
 }

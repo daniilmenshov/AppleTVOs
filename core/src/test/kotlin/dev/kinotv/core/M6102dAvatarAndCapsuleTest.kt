@@ -136,23 +136,32 @@ class M6102dAvatarAndCapsuleTest {
         assertEquals(RouteId.S10b, s10b.top.id)
         assertEquals("home", s10b.top.argument)
 
-        // Navigate grid cell0 -> cell4 -> cell9 -> AVATAR_BTN_PHOTO -> AVATAR_BTN_COLOR -> cell8
+        // Navigate 3-row categorized layout:
+        // Row 0: [0, 1, 8, 9] | Row 1: [2, 3, 4, 5, 6, 7] | Row 2: [10..15]
         var nav = s10b
-        repeat(4) { nav = red.reduce(nav, Action.Move(Direction.RIGHT)).next }
-        assertEquals("cell4", nav.top.focus.node)
-        nav = red.reduce(nav, Action.Move(Direction.DOWN)).next
+        nav = red.reduce(nav, Action.Move(Direction.RIGHT)).next
+        assertEquals("cell1", nav.top.focus.node)
+        nav = red.reduce(nav, Action.Move(Direction.RIGHT)).next
+        assertEquals("cell8", nav.top.focus.node)
+        nav = red.reduce(nav, Action.Move(Direction.RIGHT)).next
         assertEquals("cell9", nav.top.focus.node)
         val pickPhotoFromCell9 = red.reduce(nav, Action.Select)
         assertTrue(pickPhotoFromCell9.effects.contains(Effect.PickProfilePhoto("home")))
 
+        // DOWN from Row 0 col 3 (cell9) lands on Row 1 col 3 (cell5 Frog), DOWN again scrolls to Row 2 col 3 (cell13)
         nav = red.reduce(nav, Action.Move(Direction.DOWN)).next
-        assertEquals(FocusGraph.AVATAR_BTN_PHOTO, nav.top.focus.node)
-        val pickPhotoFromBtn = red.reduce(nav, Action.Select)
-        assertTrue(pickPhotoFromBtn.effects.contains(Effect.PickProfilePhoto("home")))
+        assertEquals("cell5", nav.top.focus.node)
+        assertEquals(0, nav.top.firstRow)
+        nav = red.reduce(nav, Action.Move(Direction.DOWN)).next
+        assertEquals("cell13", nav.top.focus.node)
+        assertEquals(1, nav.top.firstRow)
+        val monogramTr = red.reduce(nav, Action.Select)
+        assertEquals("initials:3", monogramTr.next.activeLayout.currentProfile().avatar)
+        assertTrue(monogramTr.effects.any { it is Effect.Persist })
 
-        nav = red.reduce(nav, Action.Move(Direction.LEFT)).next
-        assertEquals(FocusGraph.AVATAR_BTN_COLOR, nav.top.focus.node)
-        val firstInitials = red.reduce(nav, Action.Select)
+        // Selecting cell8 cycles initials palette cleanly
+        val onCell8 = s10b.copy(stack = s10b.stack.dropLast(1) + s10b.top.copy(focus = FocusId(RouteId.S10b, "cell8")))
+        val firstInitials = red.reduce(onCell8, Action.Select)
         val spec1 = firstInitials.next.activeLayout.currentProfile().avatar
         assertTrue("Expected initials spec, got $spec1", spec1?.startsWith("initials:") == true)
         assertTrue(firstInitials.effects.any { it is Effect.Persist })

@@ -1,50 +1,77 @@
 package dev.kinotv.launcher.ui.screens
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.view.View
 import dev.kinotv.core.model.Appearance
 import dev.kinotv.core.model.Item
-import dev.kinotv.core.model.KeyboardLayout
 import dev.kinotv.core.model.SearchMode
 import dev.kinotv.core.model.UiState
 import dev.kinotv.launcher.ui.StageLayout
+import dev.kinotv.launcher.ui.Theme
 import dev.kinotv.launcher.ui.widgets.ClockView
 import dev.kinotv.launcher.ui.widgets.KeyGrid
+import dev.kinotv.launcher.ui.widgets.SharedGlassBackdrop
 
 /**
- * S08 Search & RU/DE Keyboard (and folder rename mode) matching SPEC §5.
+ * S08 tvOS 26 Search & Prompt screen (Choose a Name / New Folder / Rename Folder) matching IMG_2612.png.
  */
-class Search(
+internal class Search(
     context: Context,
     private val stage: StageLayout,
     private val str: (String) -> String,
-    private val strFmt: (String, Array<Any>) -> String
+    @Suppress("UNUSED_PARAMETER") private val strFmt: (String, Array<Any>) -> String,
+    sharedBackdrop: SharedGlassBackdrop? = null
 ) {
-    private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
-    val keyGrid = KeyGrid(context, stage)
+    private val scrim = View(context).apply { setBackgroundColor(SEARCH_SCRIM) }
+    private val title = ClockView.LabelView(context).apply {
+        fontWeight = 600
+        textSizeVirtual = 48f
+        textShadow = false
+    }
+    val keyGrid = KeyGrid(context, stage, sharedBackdrop)
     private var attached = false
 
     fun attach() {
         if (attached) return
         attached = true
-        stage.addNode(title, "title", 96, 76, 1650, 84, zOrder = 3f)
+        stage.addNode(scrim, "", 0, 0, 1920, 1080, zOrder = 2.8f, fullBleed = true)
+        stage.addNode(title, "title", 780, 326, 980, 72, zOrder = 3.5f)
         keyGrid.attach()
     }
 
     fun setVisible(visible: Boolean) {
-        title.visibility = if (visible) View.VISIBLE else View.GONE
+        val v = if (visible) View.VISIBLE else View.GONE
+        scrim.visibility = v
+        title.visibility = v
         keyGrid.setVisible(visible)
     }
 
-    fun bind(state: UiState, results: List<Item>, appearance: Appearance, scale: Float) {
+    fun bind(
+        state: UiState,
+        results: List<Item>,
+        appearance: Appearance,
+        scale: Float,
+        heroBitmap: Bitmap? = null
+    ) {
         setVisible(true)
+        scrim.setBackgroundColor(if (appearance.highContrast) 0xF00A0F16.toInt() else SEARCH_SCRIM)
+
         val isSearch = state.searchMode == SearchMode.SEARCH
         val isNewProfile = state.searchMode == SearchMode.NEW_PROFILE
-        title.text = when {
-            isSearch -> str("search_title")
-            isNewProfile -> str("search_title_new_profile")
-            else -> str("search_title_rename")
+
+        if (isSearch) {
+            stage.updateNodeRect(title, 740, 128, 1084, 64, zOrder = 3.5f)
+            title.centered = false
+            title.textSizeVirtual = 42f * appearance.effectiveFontScale
+            title.text = str("search_title")
+        } else {
+            stage.updateNodeRect(title, 780, 326, 980, 72, zOrder = 3.5f)
+            title.centered = true
+            title.textSizeVirtual = 50f * appearance.effectiveFontScale
+            title.text = if (isNewProfile) str("search_title_new_profile") else str("search_title_rename")
         }
+        title.color = Theme.TEXT_PRIMARY
         title.stageScale = scale
 
         val placeholder = when {
@@ -52,29 +79,33 @@ class Search(
             isNewProfile -> str("search_placeholder_profile")
             else -> str("search_placeholder_folder")
         }
-        val switchLabel = if (state.searchKeyboard == KeyboardLayout.RU) str("key_switch_abc") else str("key_switch_ru")
-        val confirmLabel = if (isSearch) str("key_find") else str("key_save")
-        val funcLabels = listOf(switchLabel, str("key_space"), str("key_backspace"), confirmLabel)
-
+        val segLabels = listOf(str("key_switch_ru"), str("key_switch_abc"), str("key_switch_123"))
+        val confirmLabel = if (isNewProfile) str("key_continue") else str("key_save")
         val resultLabels = if (isSearch) {
             results.take(6).map { it.name } + listOf(str("search_in_browser"))
-        } else if (isNewProfile) {
-            val preview = state.searchQuery.trim().ifEmpty { str("profile_add") }
-            listOf(strFmt("profile_default_save_preview", arrayOf(preview)))
         } else {
-            val preview = state.searchQuery.trim().ifEmpty { str("folder_default_title") }
-            listOf(strFmt("search_save_preview", arrayOf(preview)))
+            emptyList()
         }
 
         keyGrid.bind(
+            isPromptMode = !isSearch,
             queryText = state.searchQuery,
             placeholder = placeholder,
             keyboardLayout = state.searchKeyboard,
-            funcLabels = funcLabels,
+            segLabels = segLabels,
+            spaceLabel = str("key_space"),
+            backspaceLabel = str("key_backspace"),
+            clearLabel = str("key_clear"),
+            confirmLabel = confirmLabel,
             resultLabels = resultLabels,
             focusNode = state.top.focus.node,
             appearance = appearance,
-            scale = scale
+            scale = scale,
+            heroBitmap = heroBitmap
         )
+    }
+
+    companion object {
+        private const val SEARCH_SCRIM = 0x620C1418
     }
 }

@@ -21,6 +21,11 @@ object FocusGraph {
     fun funcNode(index: Int): String = "func$index"
     fun funcIndex(node: String): Int? = node.removePrefix("func").toIntOrNull()?.takeIf { node.startsWith("func") && it in 0..3 }
 
+    fun segNode(index: Int): String = "seg$index"
+    fun segIndex(node: String): Int? = node.removePrefix("seg").toIntOrNull()?.takeIf { node.startsWith("seg") && it in 0..2 }
+
+    const val KEY_CLEAR = "func_clear"
+
     fun resultNode(index: Int): String = "result$index"
     fun resultIndex(node: String): Int? = node.removePrefix("result").toIntOrNull()?.takeIf { node.startsWith("result") && it in 0..6 }
 

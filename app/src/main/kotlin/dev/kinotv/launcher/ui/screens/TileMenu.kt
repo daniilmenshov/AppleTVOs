@@ -5,55 +5,85 @@ import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.view.View
 import dev.kinotv.core.model.Appearance
+import dev.kinotv.core.model.Frame
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.ItemId
 import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.UiState
 import dev.kinotv.core.state.FocusGraph
 import dev.kinotv.core.state.KinoReducer
+import dev.kinotv.core.state.StageMath
+import dev.kinotv.launcher.R
 import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.ui.StageLayout
 import dev.kinotv.launcher.ui.Theme
 import dev.kinotv.launcher.ui.widgets.ClockView
+import dev.kinotv.launcher.ui.widgets.DockView
 import dev.kinotv.launcher.ui.widgets.FriendlyAppLabels
 import dev.kinotv.launcher.ui.widgets.GlassPlate
 import dev.kinotv.launcher.ui.widgets.TileView
 import dev.kinotv.launcher.ui.widgets.bindArtwork
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 /**
- * S05 Tile quick-action menu matching SPEC §5:
- * target [336,436,360,216,r=32], plate [752,220,810,640,r=50],
- * title [812,274,654,84,T=60], row0..3 [810,394+94*i,694,78,r=26,T=32].
- * Automatically flips plate to the left side near right edge (pin4/pin5) using unified libraryColumns().
+ * S05 / S05b / S05c Compact tvOS 26 Liquid Glass popover menu (matches IMG_2615.png):
+ * - Subtle scrim keeps surrounding Home/Library icons clearly visible behind the popover.
+ * - Highlights the exact long-pressed tile at its real screen position with crisp focus pop.
+ * - Anchors a compact rounded Liquid Glass popover directly adjacent to the tile (auto-flips left near right edge).
+ * - Focused row renders as a flat solid white capsule with dark icon/text; destructive row uses red #FF453A.
  */
 class TileMenu(
-    context: Context,
+    private val context: Context,
     private val stage: StageLayout,
     private val str: (String) -> String,
     private val iconLoader: AppIconLoader,
     private val resolveDrawable: (Item) -> Pair<Drawable?, Boolean>
 ) {
-    private val scrim = View(context).apply { setBackgroundColor(Theme.MODAL_SCRIM) }
-    private val targetTile = TileView(context).apply { cornerRadiusVirtual = 32f; textSizeVirtual = 34f }
-    private val plate = GlassPlate(context).apply { cornerRadiusVirtual = 50f }
-    private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
-    private val rows: List<TileView> = List(4) {
-        TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    private val scrim = View(context).apply { setBackgroundColor(POPOVER_SCRIM) }
+    private val targetTile = TileView(context).apply { cornerRadiusVirtual = 32f; textSizeVirtual = 30f }
+    private val plate = GlassPlate(context).apply {
+        cornerRadiusVirtual = 34f
+        clearGlassMode = true
+        castsPlateShadow = true
     }
+    private val title = ClockView.LabelView(context).apply {
+        fontWeight = 600
+        textSizeVirtual = 24f
+        color = 0xB8FFFFFF.toInt()
+        textShadow = false
+    }
+    private val rows: List<TileView> = List(4) {
+        TileView(context).apply {
+            isButton = true
+            isPopoverRow = true
+            cornerRadiusVirtual = 31f
+            textSizeVirtual = 26f
+        }
+    }
+
+    private val iconEditHome: Drawable? = loadDrawable(R.drawable.ic_menu_edit_home)
+    private val iconDeleteMinus: Drawable? = loadDrawable(R.drawable.ic_menu_delete_minus)
+    private val iconInfo: Drawable? = loadDrawable(R.drawable.ic_menu_info)
 
     private val bindSeq = AtomicLong(1L)
     private var attached = false
+
+    private fun loadDrawable(resId: Int): Drawable? = try {
+        context.getDrawable(resId)?.mutate()
+    } catch (_: Exception) {
+        null
+    }
 
     fun attach() {
         if (attached) return
         attached = true
         stage.addNode(scrim, "", 0, 0, 1920, 1080, zOrder = 6.8f, fullBleed = true)
-        stage.addNode(targetTile, "target", 336, 436, 360, 216, zOrder = 7.2f)
-        stage.addNode(plate, "plate", 752, 220, 810, 640, zOrder = 7.0f)
-        stage.addNode(title, "title", 812, 274, 654, 84, zOrder = 7.3f)
+        stage.addNode(targetTile, "target", 336, 436, 274, 164, zOrder = 7.1f)
+        stage.addNode(plate, "plate", 752, 340, POP_W, 304, zOrder = 7.2f)
+        stage.addNode(title, "title", 776, 356, POP_W - 48, 36, zOrder = 7.3f)
         rows.forEachIndexed { i, r ->
-            stage.addNode(r, "row$i", 810, 394 + 94 * i, 694, 78, zOrder = 7.3f)
+            stage.addNode(r, "row$i", 764, 352 + 66 * i, POP_W - 24, 62, zOrder = 7.3f)
         }
     }
 
@@ -79,28 +109,59 @@ class TileMenu(
         options: List<KinoReducer.S05Option>,
         appearance: Appearance,
         scale: Float,
-        heroBitmap: Bitmap?
+        heroBitmap: Bitmap?,
+        parentFrame: Frame? = null
     ) {
         setVisible(true)
+        scrim.setBackgroundColor(if (appearance.highContrast) Theme.MODAL_SCRIM else POPOVER_SCRIM)
         val arg = state.top.argument.orEmpty()
         val rawItem = arg.substringBefore('|')
         val slotOrIdx = arg.substringAfter('|', "0").toIntOrNull() ?: 0
-        val cols = if (state.stack.any { it.id == RouteId.S04 }) state.libraryColumns() else 6
+        val effectiveParent = parentFrame ?: state.stack.dropLast(1).lastOrNull()
+        val fromLibrary = effectiveParent?.id == RouteId.S04
+        val cols = if (fromLibrary) state.libraryColumns() else 6
         val flipLeft = FocusGraph.shouldFlipMenuLeft(slotOrIdx, cols)
 
-        val plateX = if (flipLeft) 358 else 752
-        val targetX = if (flipLeft) 1224 else 336
-        val titleX = plateX + 60
-        val rowX = plateX + 58
+        // Position highlighted target tile directly over the real Dock/Library tile
+        val (targetX, targetY, targetW, targetH) = if (fromLibrary) {
+            val base = StageMath.libraryTileRect(slotOrIdx, effectiveParent?.firstRow ?: 0, state.isLargeText())
+            val tw = (base.w * 1.08f).roundToInt()
+            val th = (base.h * 1.08f).roundToInt()
+            val tx = (base.x + base.w / 2 - tw / 2).coerceIn(24, 1920 - 24 - tw)
+            val ty = (base.y + base.h / 2 - th / 2).coerceIn(24, 1080 - 24 - th)
+            intArrayOf(tx, ty, tw, th)
+        } else {
+            val slot = slotOrIdx.coerceIn(0, 5)
+            val cx = DockView.CENTERS_X[slot]
+            val cy = DockView.CENTER_Y
+            val tw = if (slot == 0) 316 else 274
+            val th = if (slot == 0) 190 else 164
+            intArrayOf((cx - tw / 2).coerceIn(24, 1920 - 24 - tw), cy - th / 2, tw, th)
+        }
 
-        stage.updateNodeRect(targetTile, targetX, 436, 360, 216)
-        stage.updateNodeRect(plate, plateX, 220, 810, 640)
-        stage.updateNodeRect(title, titleX, 274, 654, 84)
+        val popW = if (state.isLargeText()) POP_W_LARGE else POP_W
+        val rowsCount = options.size.coerceIn(1, 4)
+        val rowH = 62
+        val rowStep = 66
+        val padV = 12
+        val padH = 12
+        val popH = padV * 2 + rowsCount * rowH + (rowsCount - 1) * (rowStep - rowH)
+        val gap = 24
+        val shouldFlip = flipLeft || (targetX + targetW + gap + popW > 1864)
+        val plateX = (if (shouldFlip) targetX - gap - popW else targetX + targetW + gap)
+            .coerceIn(48, 1920 - 48 - popW)
+        val plateY = (targetY + targetH / 2 - popH / 2).coerceIn(48, 1080 - 48 - popH)
+
+        stage.updateNodeRect(targetTile, targetX, targetY, targetW, targetH, zOrder = 7.1f)
+        stage.updateNodeRect(plate, plateX, plateY, popW, popH, zOrder = 7.2f)
+        title.visibility = View.GONE
 
         val itemId = rawItem.takeIf { it.isNotEmpty() }?.let(::ItemId)
         val item = itemId?.let { itemsById[it] }
         targetTile.stageScale = scale
-        targetTile.tileFocused = false
+        targetTile.tileFocused = true
+        targetTile.highContrast = appearance.highContrast
+        targetTile.reduceMotion = appearance.reduceMotion
         val reqTag = bindSeq.incrementAndGet()
         targetTile.iconBindTag = reqTag
 
@@ -111,8 +172,7 @@ class TileMenu(
             targetTile.isUnavailableTile = !item.available
             targetTile.bgColor = Theme.styleColor(item.styleKey)
             targetTile.bannerEdgeColor = null
-            targetTile.bindArtwork(item, iconLoader, resolveDrawable, 360, 216, state, itemsById)
-            title.text = item.name
+            targetTile.bindArtwork(item, iconLoader, resolveDrawable, targetW, targetH, state, itemsById)
         } else if (itemId != null) {
             targetTile.showTitleWithIcon = true
             val resolved = FriendlyAppLabels.resolveMissing(itemId, state, str)
@@ -123,7 +183,6 @@ class TileMenu(
             targetTile.iconBitmap = null
             targetTile.isBannerDrawable = false
             targetTile.iconDrawable = iconLoader.loadBuiltInDrawable(resolved.iconKey)
-            title.text = resolved.title
         } else {
             targetTile.title = str("tile_add")
             targetTile.subtitle = null
@@ -131,14 +190,15 @@ class TileMenu(
             targetTile.bgColor = Theme.GRAY
             targetTile.iconBitmap = null
             targetTile.iconDrawable = iconLoader.loadBuiltInDrawable("add")
-            title.text = str("tile_empty")
         }
 
+        plate.cornerRadiusVirtual = 34f
+        plate.clearGlassMode = true
+        plate.castsPlateShadow = true
         plate.stageScale = scale
         plate.reduceTransparency = appearance.reduceTransparency
         plate.highContrast = appearance.highContrast
-        plate.updateBackdrop(heroBitmap, plateX, 220, 810, 640)
-        title.stageScale = scale
+        plate.updateBackdrop(heroBitmap, plateX, plateY, popW, popH)
 
         val focusIdx = FocusGraph.rowIndex(state.top.focus.node) ?: 0
         rows.forEachIndexed { i, row ->
@@ -147,12 +207,23 @@ class TileMenu(
                 row.visibility = View.GONE
             } else {
                 row.visibility = View.VISIBLE
-                stage.updateNodeRect(row, rowX, 394 + 94 * i, 694, 78, zOrder = if (i == focusIdx) 7.5f else 7.3f)
+                (row.layoutParams as StageLayout.LayoutParams).nodeId = "row$i"
+                stage.updateNodeRect(row, plateX + padH, plateY + padV + rowStep * i, popW - padH * 2, rowH, zOrder = if (i == focusIdx) 7.5f else 7.3f)
+                row.isPopoverRow = true
+                row.cornerRadiusVirtual = rowH / 2f
+                row.isDestructive = opt == KinoReducer.S05Option.HIDE
+                row.trailingChevron = opt == KinoReducer.S05Option.TO_FOLDER
+                row.leadingIcon = when (opt) {
+                    KinoReducer.S05Option.MOVE -> iconEditHome
+                    KinoReducer.S05Option.HIDE -> iconDeleteMinus
+                    KinoReducer.S05Option.APP_INFO -> iconInfo
+                    else -> null
+                }
                 row.title = when (opt) {
                     KinoReducer.S05Option.ADD -> str("menu_add")
-                    KinoReducer.S05Option.MOVE -> str("menu_move")
-                    KinoReducer.S05Option.TO_FOLDER -> str("menu_folder")
-                    KinoReducer.S05Option.HIDE -> str("menu_hide")
+                    KinoReducer.S05Option.MOVE -> str("menu_edit_home")
+                    KinoReducer.S05Option.TO_FOLDER -> str("menu_move_to")
+                    KinoReducer.S05Option.HIDE -> str("menu_hide_app")
                     KinoReducer.S05Option.REPLACE -> str("menu_replace")
                     KinoReducer.S05Option.APP_INFO -> str("menu_app_info")
                     KinoReducer.S05Option.YT_MUSIC_MODE -> {
@@ -164,7 +235,7 @@ class TileMenu(
                         str("yt_music_mode_fmt").replace("%1\$s", modeLabel)
                     }
                 }
-                row.bgColor = Theme.BUTTON
+                row.textSizeVirtual = 25f * appearance.effectiveFontScale
                 row.tileFocused = i == focusIdx
                 row.stageScale = scale
                 row.highContrast = appearance.highContrast
@@ -176,8 +247,7 @@ class TileMenu(
     }
 
     /**
-     * S05b Folder destination picker (fixes B1): row0 = "Новая папка", row1..N = existing folders
-     * (showing duplicate / full badges before persisting). Supports scrolling over 4 visible rows.
+     * S05b Folder destination picker styled as the same sleek compact glass popover.
      */
     fun bindS05b(
         state: UiState,
@@ -187,27 +257,11 @@ class TileMenu(
         heroBitmap: Bitmap?
     ) {
         setVisible(true)
-        val plateX = 555
-        val titleX = plateX + 60
-        val rowX = plateX + 58
+        scrim.setBackgroundColor(if (appearance.highContrast) Theme.MODAL_SCRIM else POPOVER_SCRIM)
         targetTile.visibility = View.GONE
-        stage.updateNodeRect(plate, plateX, 220, 810, 640)
-        stage.updateNodeRect(title, titleX, 274, 690, 84)
-        plate.stageScale = scale
-        plate.reduceTransparency = appearance.reduceTransparency
-        plate.highContrast = appearance.highContrast
-        plate.updateBackdrop(heroBitmap, plateX, 220, 810, 640)
-
-        val targetItemId = state.top.argument?.takeIf { it.isNotEmpty() }?.let(::ItemId)
-        val targetName = targetItemId?.let { itemsById[it]?.name }
-        title.text = if (!targetName.isNullOrBlank()) {
-            "${str("folder_picker_title")} · $targetName"
-        } else {
-            str("folder_picker_title")
-        }
-        title.stageScale = scale
 
         val folders = state.activeLayout.currentProfile().folders
+        val targetItemId = state.top.argument?.takeIf { it.isNotEmpty() }?.let(::ItemId)
         val labels = ArrayList<String>(1 + folders.size)
         labels.add(str("folder_picker_new"))
         for (f in folders) {
@@ -219,10 +273,35 @@ class TileMenu(
             labels.add("${f.title}$badge")
         }
 
-        val focusIdx = FocusGraph.rowIndex(state.top.focus.node) ?: 0
         val safeFirst = state.top.firstRow.coerceIn(0, (labels.size - 4).coerceAtLeast(0))
         val visible = labels.drop(safeFirst).take(4)
+        val popW = if (state.isLargeText()) 560 else 500
+        val popH = 68 + visible.size * 66 + 14
+        val plateX = (1920 - popW) / 2
+        val plateY = (1080 - popH) / 2
 
+        stage.updateNodeRect(plate, plateX, plateY, popW, popH, zOrder = 7.2f)
+        title.visibility = View.VISIBLE
+        stage.updateNodeRect(title, plateX + 28, plateY + 18, popW - 56, 36, zOrder = 7.3f)
+        plate.cornerRadiusVirtual = 34f
+        plate.clearGlassMode = true
+        plate.castsPlateShadow = true
+        plate.stageScale = scale
+        plate.reduceTransparency = appearance.reduceTransparency
+        plate.highContrast = appearance.highContrast
+        plate.updateBackdrop(heroBitmap, plateX, plateY, popW, popH)
+
+        val targetName = targetItemId?.let { itemsById[it]?.name }
+        title.text = if (!targetName.isNullOrBlank()) {
+            "${str("folder_picker_title")} · $targetName"
+        } else {
+            str("folder_picker_title")
+        }
+        title.textSizeVirtual = 22f * appearance.effectiveFontScale
+        title.color = 0xB8FFFFFF.toInt()
+        title.stageScale = scale
+
+        val focusIdx = FocusGraph.rowIndex(state.top.focus.node) ?: 0
         rows.forEachIndexed { slot, row ->
             val actualIdx = safeFirst + slot
             val text = visible.getOrNull(slot)
@@ -231,12 +310,16 @@ class TileMenu(
             } else {
                 row.visibility = View.VISIBLE
                 (row.layoutParams as StageLayout.LayoutParams).nodeId = "row$actualIdx"
-                stage.updateNodeRect(row, rowX, 394 + 94 * slot, 694, 78, zOrder = if (actualIdx == focusIdx) 7.5f else 7.3f)
+                stage.updateNodeRect(row, plateX + 12, plateY + 62 + 66 * slot, popW - 24, 62, zOrder = if (actualIdx == focusIdx) 7.5f else 7.3f)
+                row.isPopoverRow = true
+                row.cornerRadiusVirtual = 31f
+                row.isDestructive = false
+                row.leadingIcon = null
+                row.trailingChevron = actualIdx == 0
                 row.title = text
-                row.bgColor = Theme.BUTTON
                 row.tileFocused = actualIdx == focusIdx
                 row.stageScale = scale
-                row.textSizeVirtual = 30f * appearance.effectiveFontScale
+                row.textSizeVirtual = 25f * appearance.effectiveFontScale
                 row.highContrast = appearance.highContrast
                 row.reduceTransparency = appearance.reduceTransparency
                 row.reduceMotion = appearance.reduceMotion
@@ -246,7 +329,7 @@ class TileMenu(
     }
 
     /**
-     * S05c Folder on-screen actions menu (6-key nav without Menu/long-press).
+     * S05c Folder on-screen actions popover (triggered by clicking the top oval Folder Name Pill).
      */
     fun bindS05c(
         state: UiState,
@@ -255,20 +338,30 @@ class TileMenu(
         heroBitmap: Bitmap?
     ) {
         setVisible(true)
-        val plateX = 555
-        val titleX = plateX + 60
-        val rowX = plateX + 58
+        scrim.setBackgroundColor(if (appearance.highContrast) Theme.MODAL_SCRIM else POPOVER_SCRIM)
         targetTile.visibility = View.GONE
-        stage.updateNodeRect(plate, plateX, 260, 810, 520)
-        stage.updateNodeRect(title, titleX, 314, 690, 84)
+
+        val popW = if (state.isLargeText()) 520 else 460
+        val popH = 68 + 2 * 66 + 14
+        val plateX = (1920 - popW) / 2
+        val plateY = 158
+
+        stage.updateNodeRect(plate, plateX, plateY, popW, popH, zOrder = 7.2f)
+        title.visibility = View.VISIBLE
+        stage.updateNodeRect(title, plateX + 28, plateY + 18, popW - 56, 36, zOrder = 7.3f)
+        plate.cornerRadiusVirtual = 34f
+        plate.clearGlassMode = true
+        plate.castsPlateShadow = true
         plate.stageScale = scale
         plate.reduceTransparency = appearance.reduceTransparency
         plate.highContrast = appearance.highContrast
-        plate.updateBackdrop(heroBitmap, plateX, 260, 810, 520)
+        plate.updateBackdrop(heroBitmap, plateX, plateY, popW, popH)
 
         val folderId = state.top.argument
         val folder = state.activeLayout.currentProfile().folders.firstOrNull { it.id == folderId }
         title.text = folder?.title ?: str("folder_actions_btn")
+        title.textSizeVirtual = 22f * appearance.effectiveFontScale
+        title.color = 0xB8FFFFFF.toInt()
         title.stageScale = scale
 
         val labels = listOf(str("folder_action_rename"), str("folder_action_remove"))
@@ -280,17 +373,27 @@ class TileMenu(
             } else {
                 row.visibility = View.VISIBLE
                 (row.layoutParams as StageLayout.LayoutParams).nodeId = "row$i"
-                stage.updateNodeRect(row, rowX, 434 + 94 * i, 694, 78, zOrder = if (i == focusIdx) 7.5f else 7.3f)
+                stage.updateNodeRect(row, plateX + 12, plateY + 62 + 66 * i, popW - 24, 62, zOrder = if (i == focusIdx) 7.5f else 7.3f)
+                row.isPopoverRow = true
+                row.cornerRadiusVirtual = 31f
+                row.isDestructive = i == 1
+                row.leadingIcon = if (i == 1) iconDeleteMinus else iconEditHome
+                row.trailingChevron = false
                 row.title = text
-                row.bgColor = Theme.BUTTON
                 row.tileFocused = i == focusIdx
                 row.stageScale = scale
-                row.textSizeVirtual = 32f * appearance.effectiveFontScale
+                row.textSizeVirtual = 25f * appearance.effectiveFontScale
                 row.highContrast = appearance.highContrast
                 row.reduceTransparency = appearance.reduceTransparency
                 row.reduceMotion = appearance.reduceMotion
                 row.contentDescription = text
             }
         }
+    }
+
+    companion object {
+        private const val POPOVER_SCRIM = 0x48000000
+        private const val POP_W = 436
+        private const val POP_W_LARGE = 476
     }
 }
