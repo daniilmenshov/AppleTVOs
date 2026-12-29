@@ -4,31 +4,45 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.view.View
 import dev.kinotv.launcher.ui.Motion
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Layer-2 GPU app launch morph overlay: expands a crisp rounded rectangle from the pressed tile's
- * screen rect to fill the entire stage while decaying corner radius to 0f and dispatching the target
- * Activity once at [Motion.LAUNCH_DISPATCH_FRACTION] (42%).
- * Allocates zero bitmaps and resets immediately on cancel/error/resume.
+ * Layer-2 GPU tile-layer expansion overlay used for internal screen transitions (240–300 ms).
+ * Dispatches [onDispatch] synchronously before frame 0 (never deferred to animation progress,
+ * never re-fired on cancel/end). Allocates zero bitmaps and clears drawable/bitmap references
+ * immediately on reset or completion.
  */
 class LaunchMorphOverlay(context: Context) : View(context) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clipPath = Path()
     private val sourceRect = RectF()
     private val currentRect = RectF()
+    private val drawRect = RectF()
+    private val savedDrawableBounds = Rect()
 
     private var fillColor: Int = 0xFF132743.toInt()
     private var startRadiusPx: Float = 36f
     private var progress: Float = 0f
     private var dispatched: Boolean = false
     private var animator: ValueAnimator? = null
+    private var tileBitmap: Bitmap? = null
+    private var tileDrawable: Drawable? = null
+    private var tileIsBanner: Boolean = false
 
     var isAnimating: Boolean = false
         private set
@@ -60,23 +74,39 @@ class LaunchMorphOverlay(context: Context) : View(context) {
         color: Int,
         reduceMotion: Boolean,
         systemAnimatorScale: Float,
-        onDispatch: () -> Unit,
-        onComplete: (() -> Unit)? = null
+        onDispatch: () -> Unit = {},
+        onComplete: (() -> Unit)? = null,
+        iconBitmap: Bitmap? = null,
+        iconDrawable: Drawable? = null,
+        isBannerDrawable: Boolean = false
     ) {
         resetImmediate()
         ensureBounds()
+        var dispatchedLocally = false
+        fun dispatchOnce() {
+            if (!dispatchedLocally) {
+                dispatchedLocally = true
+                dispatched = true
+                onDispatch()
+            }
+        }
         if (reduceMotion || systemAnimatorScale <= 0f || width <= 0 || height <= 0) {
-            onDispatch()
+            dispatchOnce()
             onComplete?.invoke()
             return
         }
         sourceRect.set(source)
         this.startRadiusPx = startRadiusPx.coerceAtLeast(0f)
         fillColor = (color and 0x00FFFFFF) or (0xFF shl 24)
-        dispatched = false
+        tileBitmap = iconBitmap
+        tileDrawable = iconDrawable
+        tileIsBanner = isBannerDrawable
         isAnimating = true
         visibility = VISIBLE
         applyProgress(0f)
+
+        // Dispatch synchronously before frame 0 so launch/transition never waits for animation progress.
+        dispatchOnce()
 
         val anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = Motion.LAUNCH_EXPAND_MS
@@ -84,10 +114,6 @@ class LaunchMorphOverlay(context: Context) : View(context) {
             addUpdateListener { a ->
                 val p = a.animatedValue as Float
                 applyProgress(p)
-                if (!dispatched && p >= Motion.LAUNCH_DISPATCH_FRACTION) {
-                    dispatched = true
-                    onDispatch()
-                }
             }
             addListener(object : AnimatorListenerAdapter() {
                 private var canceled = false
@@ -96,16 +122,15 @@ class LaunchMorphOverlay(context: Context) : View(context) {
                 }
 
                 override fun onAnimationEnd(animation: Animator) {
-                    if (!canceled) {
-                        if (!dispatched) {
-                            dispatched = true
-                            onDispatch()
-                        }
-                        onComplete?.invoke()
-                    }
+                    tileBitmap = null
+                    tileDrawable = null
+                    tileIsBanner = false
                     isAnimating = false
                     animator = null
                     visibility = GONE
+                    if (!canceled) {
+                        onComplete?.invoke()
+                    }
                 }
             })
         }
@@ -114,13 +139,24 @@ class LaunchMorphOverlay(context: Context) : View(context) {
     }
 
     /** Deterministic progress driver used by unit tests and frame captures. */
-    fun previewFrame(source: RectF, startRadiusPx: Float, color: Int, progress: Float) {
+    fun previewFrame(
+        source: RectF,
+        startRadiusPx: Float,
+        color: Int,
+        progress: Float,
+        iconBitmap: Bitmap? = null,
+        iconDrawable: Drawable? = null,
+        isBannerDrawable: Boolean = false
+    ) {
         animator?.cancel()
         animator = null
         ensureBounds()
         sourceRect.set(source)
         this.startRadiusPx = startRadiusPx.coerceAtLeast(0f)
         fillColor = (color and 0x00FFFFFF) or (0xFF shl 24)
+        tileBitmap = iconBitmap
+        tileDrawable = iconDrawable
+        tileIsBanner = isBannerDrawable
         isAnimating = progress in 0f..0.999f
         visibility = VISIBLE
         applyProgress(progress.coerceIn(0f, 1f))
@@ -146,6 +182,9 @@ class LaunchMorphOverlay(context: Context) : View(context) {
         animator = null
         isAnimating = false
         dispatched = false
+        tileBitmap = null
+        tileDrawable = null
+        tileIsBanner = false
         progress = 0f
         currentProgress = 0f
         currentCornerRadius = 0f
@@ -155,9 +194,70 @@ class LaunchMorphOverlay(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (visibility != VISIBLE || currentRect.width() <= 0f || currentRect.height() <= 0f) return
-        val alpha = (232f + 23f * progress).roundToInt().coerceIn(0, 255)
-        fillPaint.color = Color.argb(alpha, Color.red(fillColor), Color.green(fillColor), Color.blue(fillColor))
-        canvas.drawRoundRect(currentRect, currentCornerRadius, currentCornerRadius, fillPaint)
+        val cardFade = if (progress <= 0.45f) 1f else (1f - ((progress - 0.45f) / 0.55f)).coerceIn(0f, 1f)
+        val bgAlpha = (242f * cardFade).roundToInt().coerceIn(0, 255)
+        val artAlpha = (255f * (1f - progress * 0.85f)).roundToInt().coerceIn(0, 255)
+
+        val save = canvas.save()
+        clipPath.reset()
+        clipPath.addRoundRect(currentRect, currentCornerRadius, currentCornerRadius, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+
+        fillPaint.color = Color.argb(bgAlpha, Color.red(fillColor), Color.green(fillColor), Color.blue(fillColor))
+        canvas.drawRect(currentRect, fillPaint)
+
+        val bmp = tileBitmap
+        val drawable = tileDrawable
+        if (bmp != null && !bmp.isRecycled && artAlpha > 2) {
+            val cw = currentRect.width()
+            val ch = currentRect.height()
+            if ((tileIsBanner || bmp.width > bmp.height * 1.15f) && bmp.width > 0 && bmp.height > 0) {
+                val scale = max(cw / bmp.width.toFloat(), ch / bmp.height.toFloat())
+                val dw = bmp.width * scale
+                val dh = bmp.height * scale
+                drawRect.set(
+                    currentRect.centerX() - dw / 2f,
+                    currentRect.centerY() - dh / 2f,
+                    currentRect.centerX() + dw / 2f,
+                    currentRect.centerY() + dh / 2f
+                )
+            } else {
+                val side = min(cw, ch) * 0.46f
+                drawRect.set(
+                    currentRect.centerX() - side / 2f,
+                    currentRect.centerY() - side / 2f,
+                    currentRect.centerX() + side / 2f,
+                    currentRect.centerY() + side / 2f
+                )
+            }
+            bitmapPaint.alpha = artAlpha
+            canvas.drawBitmap(bmp, null, drawRect, bitmapPaint)
+        } else if (drawable != null && artAlpha > 2) {
+            savedDrawableBounds.set(drawable.bounds)
+            val prevAlpha = drawable.alpha
+            drawable.alpha = artAlpha
+            val iw = drawable.intrinsicWidth.toFloat()
+            val ih = drawable.intrinsicHeight.toFloat()
+            if ((drawable is BitmapDrawable || tileIsBanner || (iw > 0f && ih > 0f && iw > ih * 1.15f)) &&
+                iw > 0f && ih > 0f
+            ) {
+                val scale = max(currentRect.width() / iw, currentRect.height() / ih)
+                val dw = iw * scale
+                val dh = ih * scale
+                val il = (currentRect.centerX() - dw / 2f).roundToInt()
+                val it = (currentRect.centerY() - dh / 2f).roundToInt()
+                drawable.setBounds(il, it, (il + dw).roundToInt(), (it + dh).roundToInt())
+            } else {
+                val side = (min(currentRect.width(), currentRect.height()) * 0.42f).roundToInt().coerceAtLeast(1)
+                val il = (currentRect.centerX() - side / 2f).roundToInt()
+                val it = (currentRect.centerY() - side / 2f).roundToInt()
+                drawable.setBounds(il, it, il + side, it + side)
+            }
+            drawable.draw(canvas)
+            drawable.bounds = savedDrawableBounds
+            drawable.alpha = prevAlpha
+        }
+        canvas.restoreToCount(save)
 
         // Subtle fading specular rim while expanding out of tile bounds
         val rimAlpha = ((1f - progress) * 90f).roundToInt().coerceIn(0, 90)

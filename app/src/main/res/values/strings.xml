@@ -232,9 +232,9 @@
     <!-- M4 6-key navigation, folder picker/actions, and AirPlay receiver states -->
     <string name="control_manage_tiles">Управление плитками</string>
     <string name="control_manage_tiles_done">Завершить правку плиток</string>
-    <string name="tile_edit_mode_on">Режим правки: OK — действия с плиткой</string>
+    <string name="tile_edit_mode_on">Режим правки: OK — переместить  ·  ↑ — действия  ·  Назад — готово</string>
     <string name="tile_edit_mode_off">Режим правки выключен</string>
-    <string name="tile_edit_mode_hint">Управление плитками · OK — действия · Назад — готово</string>
+    <string name="tile_edit_mode_hint">Стрелки — выбор  ·  OK — переместить  ·  ↑ — действия  ·  Назад — готово</string>
     <string name="folder_actions_btn">Действия</string>
     <string name="folder_action_rename">Переименовать папку</string>
     <string name="folder_action_remove">Убрать ярлык из папки</string>

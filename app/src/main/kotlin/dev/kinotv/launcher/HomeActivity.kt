@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import dev.kinotv.core.model.Layout
 import dev.kinotv.core.model.UiState
@@ -15,6 +16,7 @@ import dev.kinotv.core.state.KeyInterpreter
 import dev.kinotv.core.state.KinoReducer
 import dev.kinotv.launcher.input.RemoteAdapter
 import dev.kinotv.launcher.storage.StartupGuard
+import dev.kinotv.launcher.system.LaunchMetrics
 import dev.kinotv.launcher.system.PackageObserver
 import dev.kinotv.launcher.ui.SceneHost
 import dev.kinotv.launcher.ui.StageLayout
@@ -127,7 +129,9 @@ class HomeActivity : Activity() {
             initialState = initialState,
             reducer = reducer,
             onStateChanged = { state ->
+                val bindStartNs = SystemClock.elapsedRealtimeNanos()
                 uiBinder.bind(state, snapAnimations = !state.isResumed)
+                LaunchMetrics.recordUiBind(SystemClock.elapsedRealtimeNanos() - bindStartNs)
                 maybeMarkHealthyFrame(state)
                 maybeDispatchPendingDebugScenario(state)
             },
@@ -143,7 +147,8 @@ class HomeActivity : Activity() {
             handler = mainHandler,
             onOkPressStateChanged = { pressed ->
                 sceneHost.setActivePressState(store.state, pressed)
-            }
+            },
+            onOkKeyUp = { LaunchMetrics.recordKeyUp() }
         )
         stage.onFirstFrameDrawn = {
             if (!healthyFrameRecorded && !isDestroyed && ::store.isInitialized && store.state.stateLoaded && !store.state.safeMode) {

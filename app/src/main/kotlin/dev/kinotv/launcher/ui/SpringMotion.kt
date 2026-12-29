@@ -94,7 +94,7 @@ internal class SpringFrames(
 }
 
 /**
- * Single shared animator driving subtle per-slot tvOS reorder wiggle (±1.4°, staggered phase).
+ * Single shared animator driving subtle per-slot tvOS reorder wiggle (±0.55°, 480ms, staggered phase).
  * Allocates zero per-tile ValueAnimators and stops cleanly when reduceMotion or scale <= 0.
  */
 internal class WiggleClock(
@@ -131,7 +131,7 @@ internal class WiggleClock(
     }
 
     companion object {
-        const val CYCLE_MS = 2700L // 10 full 270ms wiggle cycles
+        const val CYCLE_MS = 4800L // 10 full 480ms wiggle cycles (exact continuity at repeat boundary)
 
         fun angleForSlot(
             elapsedMs: Long,

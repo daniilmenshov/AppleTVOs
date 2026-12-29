@@ -32,6 +32,7 @@ object FocusGraph {
 
     const val CAPSULE_CONTROLS = "capsule_controls"
     const val CAPSULE_AVATAR = "capsule_avatar"
+    const val TILE_EDIT_ACTIONS = "tile_edit_actions"
     fun isCapsuleNode(node: String): Boolean = node == CAPSULE_CONTROLS || node == CAPSULE_AVATAR
 
     const val S09_TAB_CONTROLS = "tab_controls"

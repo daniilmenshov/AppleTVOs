@@ -21,6 +21,7 @@ import dev.kinotv.core.state.Effect
 import dev.kinotv.core.state.KinoReducer
 import dev.kinotv.core.state.Reorder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -61,7 +62,11 @@ class ReducerTest {
         assertEquals(allItems.map { it.id }, assignment.libraryGridItems(allItems).map { it.id })
 
         // Unified S06a keeps pinned items in the Dock above, so the first unpinned item stays index 0.
-        val menu = reducer.reduce(entered, Action.LongSelect).next
+        val editMode = reducer.reduce(entered, Action.LongSelect).next
+        assertTrue(editMode.tileEditMode)
+        val onActions = reducer.reduce(editMode, Action.Move(Direction.UP)).next
+        assertEquals(dev.kinotv.core.state.FocusGraph.TILE_EDIT_ACTIONS, onActions.top.focus.node)
+        val menu = reducer.reduce(onActions, Action.Select).next
         assertEquals(RouteId.S05, menu.top.id)
         assertTrue(menu.top.argument.orEmpty().endsWith("|0"))
         val reorder = reducer.reduce(menu, Action.Select).next
@@ -76,8 +81,12 @@ class ReducerTest {
         val persist = commit.effects.filterIsInstance<Effect.Persist>().single()
         val returned = reducer.reduce(commit.next, Action.Saved(persist.requestId, persist.next)).next
         assertEquals(RouteId.S04, returned.top.id)
+        assertTrue(returned.tileEditMode)
         assertEquals(firstUnpinned.id, returned.top.focus.item)
-        assertTrue(reducer.reduce(returned, Action.Select).effects.any {
+        val exitedEdit = reducer.reduce(returned, Action.Back).next
+        assertEquals(RouteId.S04, exitedEdit.top.id)
+        assertFalse(exitedEdit.tileEditMode)
+        assertTrue(reducer.reduce(exitedEdit, Action.Select).effects.any {
             it is Effect.Launch && it.itemId == firstUnpinned.id
         })
     }
@@ -276,22 +285,27 @@ class ReducerTest {
         val initialPins = initialLayout.currentProfile().pins
         var state = UiState.initial(initialLayout)
 
-        // LongSelect pin0 -> S05 -> Move -> S06a
+        // LongSelect pin0 -> tileEditMode -> UP (Actions) -> OK -> S05 -> Move -> S06a
         state = reducer.reduce(state, Action.LongSelect).next
+        assertTrue(state.tileEditMode)
+        state = reducer.reduce(state, Action.Move(Direction.UP)).next
+        assertEquals(dev.kinotv.core.state.FocusGraph.TILE_EDIT_ACTIONS, state.top.focus.node)
+        state = reducer.reduce(state, Action.Select).next
         assertEquals(RouteId.S05, state.top.id)
         state = reducer.reduce(state, Action.Select).next
         assertEquals(RouteId.S06a, state.top.id)
 
-        // Move right twice -> cancel with Back -> original order preserved
+        // Move right twice -> cancel with Back -> original order preserved, still in tileEditMode
         state = reducer.reduce(state, Action.Move(Direction.RIGHT)).next
         state = reducer.reduce(state, Action.Move(Direction.RIGHT)).next
         val canceled = reducer.reduce(state, Action.Back).next
         assertEquals(initialPins, canceled.layout.currentProfile().pins)
         assertNull(canceled.draftLayout)
+        assertTrue(canceled.tileEditMode)
 
-        // Repeat with OK -> Persist commits swapped order
-        state = reducer.reduce(canceled, Action.LongSelect).next
-        state = reducer.reduce(state, Action.Select).next
+        // Repeat with short OK directly (no re-hold!) -> Persist commits swapped order
+        state = reducer.reduce(canceled, Action.Select).next
+        assertEquals(RouteId.S06a, state.top.id)
         state = reducer.reduce(state, Action.Move(Direction.RIGHT)).next
         state = reducer.reduce(state, Action.Move(Direction.RIGHT)).next
         val commitT = reducer.reduce(state, Action.Select)
@@ -299,6 +313,7 @@ class ReducerTest {
         val saved = reducer.reduce(commitT.next, Action.Saved(persist.requestId, persist.next)).next
         assertEquals(initialPins[0], saved.layout.currentProfile().pins[2])
         assertEquals(RouteId.S02, saved.top.id)
+        assertTrue(saved.tileEditMode)
     }
 
     @Test
@@ -316,8 +331,10 @@ class ReducerTest {
         var state = UiState.initial(layout).copy(
             items = listOf(Item(netflixId, "Netflix", "com.netflix.ninja", true, "nf", styleKey = "night"))
         )
-        // S02 pin0 -> LongSelect -> S05 -> row1 (TO_FOLDER) -> S08 NEW_FOLDER
+        // S02 pin0 -> LongSelect (tileEditMode) -> UP (Actions) -> OK (S05) -> row1 (TO_FOLDER) -> S08 NEW_FOLDER
         state = reducer.reduce(state, Action.LongSelect).next
+        state = reducer.reduce(state, Action.Move(Direction.UP)).next
+        state = reducer.reduce(state, Action.Select).next
         state = reducer.reduce(state, Action.Move(Direction.DOWN)).next
         state = reducer.reduce(state, Action.Select).next
         assertEquals(RouteId.S08, state.top.id)
@@ -335,7 +352,9 @@ class ReducerTest {
         assertEquals(folder.itemId, state.layout.currentProfile().pins[0])
         assertTrue(reducer.libraryItems(state).any { it.id == folder.itemId })
 
-        // Open folder -> LongSelect member tile0 -> S25b -> apply -> folder deleted, Netflix remains in library
+        // Exit tileEditMode -> open folder -> LongSelect member tile0 -> S25b -> apply -> folder deleted, Netflix remains in library
+        state = reducer.reduce(state, Action.Back).next
+        assertFalse(state.tileEditMode)
         state = reducer.reduce(state, Action.Select).next
         assertEquals(RouteId.S06b, state.top.id)
         state = reducer.reduce(state, Action.LongSelect).next

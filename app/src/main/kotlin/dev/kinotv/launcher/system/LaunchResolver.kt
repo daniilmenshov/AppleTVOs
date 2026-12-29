@@ -13,12 +13,17 @@ import dev.kinotv.core.model.Failure
 import dev.kinotv.core.model.ItemId
 import dev.kinotv.core.ports.AppOpener
 import dev.kinotv.launcher.integration.AppLinks
+import kotlin.math.roundToInt
 
 object LaunchTransitionOptions {
     fun fromView(view: View?): Bundle? {
         if (view == null || view.width <= 0 || view.height <= 0) return null
+        val sw = (view.width * view.scaleX).roundToInt().coerceAtLeast(1)
+        val sh = (view.height * view.scaleY).roundToInt().coerceAtLeast(1)
+        val startX = ((view.width - sw) / 2f).roundToInt()
+        val startY = ((view.height - sh) / 2f).roundToInt()
         return try {
-            ActivityOptions.makeScaleUpAnimation(view, 0, 0, view.width, view.height).toBundle()
+            ActivityOptions.makeScaleUpAnimation(view, startX, startY, sw, sh).toBundle()
         } catch (_: Throwable) {
             null
         }
@@ -69,24 +74,34 @@ object LaunchPolicy {
  */
 class LaunchResolver(private val context: Context) : AppOpener {
 
-    override fun open(id: ItemId): Result<Unit> = open(id, options = null)
+    override fun open(id: ItemId): Result<Unit> = open(id, options = null, requestId = -1L)
 
-    fun open(id: ItemId, options: Bundle?): Result<Unit> {
+    fun open(id: ItemId, options: Bundle?, requestId: Long = -1L): Result<Unit> {
         val pkg = id.packageNameOrNull
-            ?: return Result.failure(LaunchFailureException(Failure.MissingApp(id.raw)))
-        return openPackage(pkg, options)
+        if (pkg == null) {
+            LaunchMetrics.markResolveDone(requestId)
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
+            return Result.failure(LaunchFailureException(Failure.MissingApp(id.raw)))
+        }
+        return openPackage(pkg, options, requestId)
     }
 
-    fun openPackage(packageName: String, options: Bundle? = null): Result<Unit> {
+    fun openPackage(packageName: String, options: Bundle? = null, requestId: Long = -1L): Result<Unit> {
         if (packageName == context.packageName) {
+            LaunchMetrics.markResolveDone(requestId)
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
             return Result.failure(LaunchFailureException(Failure.Denied(packageName)))
         }
         val pm = context.packageManager
         val appInfo = try {
             pm.getApplicationInfo(packageName, 0)
         } catch (_: PackageManager.NameNotFoundException) {
+            LaunchMetrics.markResolveDone(requestId)
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
             return Result.failure(LaunchFailureException(Failure.MissingApp(packageName)))
         } catch (e: SecurityException) {
+            LaunchMetrics.markResolveDone(requestId)
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
             return Result.failure(LaunchFailureException(Failure.Denied(packageName), e))
         }
 
@@ -105,16 +120,26 @@ class LaunchResolver(private val context: Context) : AppOpener {
             hasExportedActivity = exportedIntent != null
         )
 
-        val chosen = decision.getOrElse { return Result.failure(it) }
+        val chosen = decision.getOrElse {
+            LaunchMetrics.markResolveDone(requestId)
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
+            return Result.failure(it)
+        }
         val intent = when (chosen) {
             LaunchTargetType.LEANBACK -> leanbackIntent
             LaunchTargetType.LAUNCHER -> launcherIntent
             LaunchTargetType.EXPLICIT_EXPORTED -> exportedIntent
             LaunchTargetType.NONE -> null
-        } ?: return Result.failure(LaunchFailureException(Failure.NotExported(packageName)))
+        }
+        if (intent == null) {
+            LaunchMetrics.markResolveDone(requestId)
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
+            return Result.failure(LaunchFailureException(Failure.NotExported(packageName)))
+        }
 
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        return startSafely(intent, packageName, options)
+        LaunchMetrics.markResolveDone(requestId)
+        return startSafely(intent, packageName, options, requestId)
     }
 
     fun openAppInfo(packageName: String): Result<Unit> {
@@ -143,7 +168,8 @@ class LaunchResolver(private val context: Context) : AppOpener {
 
     fun openYouTubeMusic(
         strategy: YtMusicStrategy = YtMusicStrategy.AUTO,
-        options: Bundle? = null
+        options: Bundle? = null,
+        requestId: Long = -1L
     ): Result<Unit> {
         val pm = context.packageManager
         val tryAppDeepLink = {
@@ -157,7 +183,10 @@ class LaunchResolver(private val context: Context) : AppOpener {
                 } catch (_: Exception) {
                     false
                 }
-                if (canResolve) startSafely(intent, AppLinks.YOUTUBE_TV_PACKAGE, options) else null
+                if (canResolve) {
+                    LaunchMetrics.markResolveDone(requestId)
+                    startSafely(intent, AppLinks.YOUTUBE_TV_PACKAGE, options, requestId)
+                } else null
             } else null
         }
         val trySilkWeb = {
@@ -171,18 +200,21 @@ class LaunchResolver(private val context: Context) : AppOpener {
                 } catch (_: Exception) {
                     false
                 }
-                if (canResolve) startSafely(intent, AppLinks.SILK_PACKAGE, options) else null
+                if (canResolve) {
+                    LaunchMetrics.markResolveDone(requestId)
+                    startSafely(intent, AppLinks.SILK_PACKAGE, options, requestId)
+                } else null
             } else null
         }
         val steps: List<() -> Result<Unit>?> = when (strategy) {
             YtMusicStrategy.AUTO -> listOf(
                 tryAppDeepLink,
                 trySilkWeb,
-                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE, options) }
+                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE, options, requestId) }
             )
             YtMusicStrategy.YOUTUBE -> listOf(
                 tryAppDeepLink,
-                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE, options) }
+                { openPackage(AppLinks.YOUTUBE_TV_PACKAGE, options, requestId) }
             )
             YtMusicStrategy.SILK_WEB -> listOf(
                 trySilkWeb
@@ -193,6 +225,10 @@ class LaunchResolver(private val context: Context) : AppOpener {
             val res = step() ?: continue
             if (res.isSuccess) return res
             lastFailure = res
+        }
+        if (lastFailure == null) {
+            LaunchMetrics.markResolveDone(requestId)
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
         }
         val fallbackPkg = if (strategy == YtMusicStrategy.SILK_WEB) AppLinks.SILK_PACKAGE else AppLinks.YOUTUBE_TV_PACKAGE
         return lastFailure ?: Result.failure(LaunchFailureException(Failure.MissingApp(fallbackPkg)))
@@ -217,21 +253,30 @@ class LaunchResolver(private val context: Context) : AppOpener {
         return Intent(Intent.ACTION_MAIN).setClassName(packageName, exported.activityInfo.name)
     }
 
-    private fun startSafely(intent: Intent, pkg: String, options: Bundle? = null): Result<Unit> {
+    private fun startSafely(
+        intent: Intent,
+        pkg: String,
+        options: Bundle? = null,
+        requestId: Long = -1L
+    ): Result<Unit> {
         return try {
             if (options != null) {
                 context.startActivity(intent, options)
             } else {
                 context.startActivity(intent)
             }
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = true)
             Result.success(Unit)
         } catch (e: ActivityNotFoundException) {
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
             PrivacyLog.w("LaunchResolver", "Activity not found for $pkg")
             Result.failure(LaunchFailureException(Failure.MissingApp(pkg), e))
         } catch (e: SecurityException) {
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
             PrivacyLog.w("LaunchResolver", "Launch denied for $pkg")
             Result.failure(LaunchFailureException(Failure.Denied(pkg), e))
         } catch (e: Exception) {
+            LaunchMetrics.markStartActivityDone(requestId, succeeded = false)
             PrivacyLog.w("LaunchResolver", "Launch failed for $pkg")
             Result.failure(LaunchFailureException(Failure.NotExported(pkg), e))
         }

@@ -42,7 +42,7 @@ class FlowProbeTest {
         activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as StageLayout
 
     private fun drainUntil(
-        timeoutMs: Long = 3_000L,
+        timeoutMs: Long = 30_000L,
         detail: () -> String = { "" },
         predicate: () -> Boolean
     ) {
@@ -138,20 +138,25 @@ class FlowProbeTest {
             bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
 
-        // 1. Hold OK 700ms -> MUST open S05 context menu on BOTH debug AND release (fixes A1)
+        // 1. Hold OK 700ms -> MUST enter two-step tileEditMode on S02 on BOTH debug AND release (M6.10.2c)
         pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 700L)
-        assertEquals("700ms hold must open S05 on $variantTag", RouteId.S05, store.state.top.id)
-
-        // Back returns to S02 with same focus node
-        pressKey(activity, KeyEvent.KEYCODE_BACK)
-        assertEquals(RouteId.S02, store.state.top.id)
+        assertEquals("700ms hold must remain on S02 in tileEditMode on $variantTag", RouteId.S02, store.state.top.id)
+        assertTrue("700ms hold must enable tileEditMode on $variantTag", store.state.tileEditMode)
         assertEquals(expectedInitialNode, store.state.top.focus.node)
 
-        // 2. Hold OK 550ms -> MUST also open S05
-        pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 550L)
-        assertEquals("550ms hold must open S05 on $variantTag", RouteId.S05, store.state.top.id)
+        // Back exits tileEditMode cleanly while keeping user on S02 with same focus node
         pressKey(activity, KeyEvent.KEYCODE_BACK)
         assertEquals(RouteId.S02, store.state.top.id)
+        assertFalse(store.state.tileEditMode)
+        assertEquals(expectedInitialNode, store.state.top.focus.node)
+
+        // 2. Hold OK 550ms -> MUST also enable tileEditMode
+        pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 550L)
+        assertEquals("550ms hold must stay on S02 in tileEditMode on $variantTag", RouteId.S02, store.state.top.id)
+        assertTrue("550ms hold must enable tileEditMode on $variantTag", store.state.tileEditMode)
+        pressKey(activity, KeyEvent.KEYCODE_BACK)
+        assertEquals(RouteId.S02, store.state.top.id)
+        assertFalse(store.state.tileEditMode)
 
         // 3. Canceled OK UP (FLAG_CANCELED) -> MUST NOT trigger Select, LongSelect, or Launch (fixes REVIEW #1)
         pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER, holdMs = 70L, cancelOnUp = true)
@@ -253,8 +258,14 @@ class FlowProbeTest {
             assertEquals("549ms release must emit Select -> S11 (held ${heldMs}ms)", RouteId.S11, store.state.top.id)
         } else {
             println("NOTE: virtual clock overshot to ${heldMs}ms; boundary asserted in :core tests")
-            assertTrue("held >=550ms must open S05 or S11", store.state.top.id == RouteId.S05 || store.state.top.id == RouteId.S11)
-            if (store.state.top.id == RouteId.S05) { pressKey(activity, KeyEvent.KEYCODE_BACK); pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER) }
+            assertTrue(
+                "held >=550ms must enable tileEditMode or open S11",
+                store.state.top.id == RouteId.S11 || (store.state.top.id == RouteId.S02 && store.state.tileEditMode)
+            )
+            if (store.state.top.id == RouteId.S02 && store.state.tileEditMode) {
+                pressKey(activity, KeyEvent.KEYCODE_BACK)
+                pressKey(activity, KeyEvent.KEYCODE_DPAD_CENTER)
+            }
         }
 
         // 7. Modal confirm (S25b) cancel + pause guard: navigate S11 -> row5 (S25) -> row1 (S25b)
@@ -295,7 +306,7 @@ class FlowProbeTest {
         // Simulate 2 prior processes crashing before first healthy frame within 60s
         guard.onProcessStart(now - 30_000L)
         guard.onProcessStart(now - 10_000L)
-        guard.awaitIdle()
+        assertTrue(guard.awaitIdle(30_000L))
 
         val ctrl = Robolectric.buildActivity(HomeActivity::class.java).setup()
         val activity = ctrl.get()

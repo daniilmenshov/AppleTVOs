@@ -25,7 +25,7 @@ class M4EntryTest {
  @Test fun B1_chooseFolderBeforePersisting() {
     val folders=listOf(Folder("a","One",listOf(home.items[1].id)), Folder("b","Two",listOf(home.items[2].id)))
     val state=home.copy(layout=layout.updateCurrentProfile{it.copy(folders=folders)})
-    val menu=flow(state,Action.LongSelect,Action.Move(Direction.DOWN))
+    val menu=flow(state,Action.LongSelect,Action.Move(Direction.UP),Action.Select,Action.Move(Direction.DOWN))
     assertEquals("S05",menu.top.id)
     val result=r.reduce(menu,Action.Select)
     assertFalse("Persisted before choosing a destination",result.effects.any{it is Effect.Persist})

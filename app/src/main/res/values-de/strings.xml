@@ -232,9 +232,9 @@
     <!-- M4 6-key navigation, folder picker/actions, and AirPlay receiver states -->
     <string name="control_manage_tiles">Kacheln verwalten</string>
     <string name="control_manage_tiles_done">Bearbeitung beenden</string>
-    <string name="tile_edit_mode_on">Bearbeitung aktiv: OK öffnet Aktionen</string>
+    <string name="tile_edit_mode_on">Bearbeitung: OK — verschieben  ·  ↑ — Aktionen  ·  Zurück — fertig</string>
     <string name="tile_edit_mode_off">Bearbeitung beendet</string>
-    <string name="tile_edit_mode_hint">Kacheln verwalten · OK — Aktionen · Zurück — fertig</string>
+    <string name="tile_edit_mode_hint">Pfeile — wählen  ·  OK — verschieben  ·  ↑ — Aktionen  ·  Zurück — fertig</string>
     <string name="folder_actions_btn">Aktionen</string>
     <string name="folder_action_rename">Ordner umbenennen</string>
     <string name="folder_action_remove">App aus Ordner entfernen</string>

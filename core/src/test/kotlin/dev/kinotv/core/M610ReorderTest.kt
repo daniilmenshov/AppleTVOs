@@ -178,15 +178,15 @@ class M610ReorderTest {
         val persistDock = commitDock.effects.filterIsInstance<Effect.Persist>().single()
         val savedDock = reducer.reduce(commitDock.next, Action.Saved(persistDock.requestId, persistDock.next)).next
         assertEquals(RouteId.S02, savedDock.top.id)
+        assertTrue(savedDock.tileEditMode)
         assertEquals("pin0", savedDock.top.focus.node)
         assertEquals(lib0, savedDock.layout.currentProfile().pins[0])
         assertEquals(guestPinsBefore, savedDock.layout.profiles[1].pins)
         assertFalse(savedDock.reorderUnifiedView)
 
-        // 2) Start in Dock -> DOWN to Library -> OK => lands on S04 with S02 underneath
+        // 2) Start in Dock without re-holding -> short OK grabs -> DOWN to Library -> OK => lands on S04 still in tileEditMode
         val movedToLib = flow(
             savedDock,
-            Action.LongSelect,
             Action.Select,
             Action.Move(Direction.DOWN)
         )
@@ -194,6 +194,7 @@ class M610ReorderTest {
         val persistLib = commitLib.effects.filterIsInstance<Effect.Persist>().single()
         val savedLib = reducer.reduce(commitLib.next, Action.Saved(persistLib.requestId, persistLib.next)).next
         assertEquals(RouteId.S04, savedLib.top.id)
+        assertTrue(savedLib.tileEditMode)
         assertEquals(RouteId.S02, savedLib.stack[savedLib.stack.lastIndex - 1].id)
         assertNull(savedLib.layout.currentProfile().pins[0])
         assertEquals(lib0, savedLib.libraryGridItems(reducer.libraryItems(savedLib))[0].id)

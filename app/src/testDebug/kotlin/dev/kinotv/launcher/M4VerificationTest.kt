@@ -132,8 +132,13 @@ class M4VerificationTest {
                 assertTrue("Manage tiles must enable tileEditMode", s.tileEditMode)
                 assertEquals("pin0", s.top.focus.node)
 
-                // In edit mode, short OK opens S05 without long-press or Menu!
+                // In two-step tileEditMode: short OK grabs S06a, Back returns to tileEditMode; UP -> Actions -> OK opens S05.
                 s = apply(s, Action.Select)
+                assertEquals(RouteId.S06a, s.top.id)
+                s = apply(s, Action.Back)
+                assertEquals(RouteId.S02, s.top.id)
+                assertTrue(s.tileEditMode)
+                s = apply(s, Action.Move(Direction.UP), Action.Select)
                 assertEquals(RouteId.S05, s.top.id)
                 s = apply(s, Action.Back)
                 assertEquals(RouteId.S02, s.top.id)
@@ -158,7 +163,7 @@ class M4VerificationTest {
                 s = ipcReadyHome(locale = locale, fontScale = scale).copy(
                     layout = s.layout.updateCurrentProfile { it.copy(folders = listOf(f1, f2)) }
                 )
-                s = apply(s, Action.LongSelect, Action.Move(Direction.DOWN), Action.Select)
+                s = apply(s, Action.LongSelect, Action.Move(Direction.UP), Action.Select, Action.Move(Direction.DOWN), Action.Select)
                 assertEquals(RouteId.S05b, s.top.id)
                 // Selecting f2 (duplicate of items[0]) must NOT persist
                 val dupAttempt = reducer.reduce(apply(s, Action.Move(Direction.DOWN), Action.Move(Direction.DOWN)), Action.Select)
@@ -420,23 +425,22 @@ class M4VerificationTest {
         val dir = Files.createTempDirectory("kinotv-guard-m4").toFile()
         try {
             val g1 = StartupGuard(dir)
-            val c1 = g1.onProcessStart(1000L)
-            assertFalse(c1.tripped)
-            g1.awaitIdle()
+            g1.onProcessStart(1000L).also { assertFalse(it.tripped) }
+            assertTrue(g1.awaitIdle(30_000L))
             // Crash #1 (no frame drawn)
             val g2 = StartupGuard(dir)
             val c2 = g2.onProcessStart(5000L)
             assertFalse(c2.tripped)
-            g2.awaitIdle()
+            assertTrue(g2.awaitIdle(30_000L))
             // Crash #2 (no frame drawn) within 60s -> trips S25!
             val g3 = StartupGuard(dir)
             val c3 = g3.onProcessStart(9000L)
             assertTrue(c3.tripped)
             g3.onFirstHealthyFrame()
-            g3.awaitIdle()
+            assertTrue(g3.awaitIdle(30_000L))
             val g4 = StartupGuard(dir)
             assertFalse(g4.onProcessStart(12000L).tripped)
-            g4.awaitIdle()
+            assertTrue(g4.awaitIdle(30_000L))
         } finally {
             dir.deleteRecursively()
         }

@@ -18,7 +18,8 @@ class RemoteAdapter(
     private val stateProvider: () -> UiState,
     private val dispatch: (Action) -> Unit,
     private val handler: Handler = Handler(Looper.getMainLooper()),
-    private val onOkPressStateChanged: ((Boolean) -> Unit)? = null
+    private val onOkPressStateChanged: ((Boolean) -> Unit)? = null,
+    private val onOkKeyUp: (() -> Unit)? = null
 ) {
     private val repeatRunnable = Runnable {
         val actions = interpreter.pollRepeat()
@@ -54,8 +55,14 @@ class RemoteAdapter(
         val top = state.top
         val token = "${top.id}:${top.focus.node}"
         val isSaver = top.id == RouteId.S19
-        val supportsLong = (top.id == RouteId.S02 && !dev.kinotv.core.state.FocusGraph.isCapsuleNode(top.focus.node)) ||
-            top.id == RouteId.S04 || top.id == RouteId.S06b
+        val supportsLong = (top.id == RouteId.S02 &&
+            !dev.kinotv.core.state.FocusGraph.isCapsuleNode(top.focus.node) &&
+            top.focus.node != dev.kinotv.core.state.FocusGraph.TILE_EDIT_ACTIONS) ||
+            (top.id == RouteId.S04 &&
+                state.pinAssignSlot == null &&
+                state.folderAssignId == null &&
+                top.focus.node != dev.kinotv.core.state.FocusGraph.TILE_EDIT_ACTIONS) ||
+            top.id == RouteId.S06b
         val isConfirm = top.id == RouteId.S25b
 
         val actions = when (event.action) {
@@ -74,6 +81,7 @@ class RemoteAdapter(
             }
             KeyEvent.ACTION_UP -> {
                 if (key == RemoteKey.OK) {
+                    onOkKeyUp?.invoke()
                     onOkPressStateChanged?.invoke(false)
                 }
                 interpreter.onKeyUp(

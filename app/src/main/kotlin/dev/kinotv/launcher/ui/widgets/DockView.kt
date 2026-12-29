@@ -1,5 +1,6 @@
 package dev.kinotv.launcher.ui.widgets
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -178,6 +179,9 @@ class DockView(
     private var attached = false
     private var lastFocusedSlot = -1
     private var lastReorderMode = false
+    private var lastReorderPins: List<ItemId?>? = null
+    private var slideAnimator: ValueAnimator? = null
+    private val slideStartX = FloatArray(Profile.PIN_COUNT)
     private val bindSeq = AtomicLong(1L)
 
     fun attach() {
@@ -300,8 +304,24 @@ class DockView(
         val oldSlot = lastFocusedSlot
         val slotChanged = oldSlot != effectiveFocusedSlot
         val reorderModeChanged = lastReorderMode != reorderMode
+        val prevReorderPins = lastReorderPins
         lastFocusedSlot = effectiveFocusedSlot
         lastReorderMode = reorderMode
+        lastReorderPins = if (reorderMode) pins.toList() else null
+
+        var anySlideMoved = false
+        for (i in 0 until Profile.PIN_COUNT) slideStartX[i] = 0f
+        if (reorderMode && prevReorderPins != null && prevReorderPins != pins) {
+            for (i in 0 until Profile.PIN_COUNT) {
+                if (i == effectiveFocusedSlot) continue
+                val itemId = pins.getOrNull(i) ?: continue
+                val oldIdx = prevReorderPins.indexOf(itemId)
+                if (oldIdx >= 0 && oldIdx != i) {
+                    slideStartX[i] = (CENTERS_X[oldIdx] - CENTERS_X[i]) * scale + tiles[i].translationX
+                    anySlideMoved = true
+                }
+            }
+        }
 
         for (i in 0 until Profile.PIN_COUNT) {
             val itemId = pins.getOrNull(i)
@@ -373,7 +393,7 @@ class DockView(
                 val direction = if (isFocused && oldSlot >= 0) (i - oldSlot).toFloat() else 0f
                 val width = slotLayoutW[i]
                 val visualTarget = if (reorderMode && isFocused && !appearance.reduceMotion && systemAnimatorScale > 0f) {
-                    width * 1.05f
+                    width * Motion.REORDER_GRAB_SCALE_BOOST
                 } else {
                     width
                 }
@@ -381,6 +401,41 @@ class DockView(
             }
         }
         geometryInitialized = true
+
+        if (!reorderMode) {
+            slideAnimator?.cancel()
+            slideAnimator = null
+            tiles.forEach { it.translationX = 0f }
+        } else if (anySlideMoved && !snap && !appearance.reduceMotion && systemAnimatorScale > 0f) {
+            slideAnimator?.cancel()
+            val starts = slideStartX.copyOf()
+            for (i in 0 until Profile.PIN_COUNT) {
+                if (starts[i] != 0f) tiles[i].translationX = starts[i]
+            }
+            slideAnimator = Motion.animateOrSnap(
+                from = 1f,
+                to = 0f,
+                baseMs = Motion.REORDER_SLIDE_MS,
+                interpolator = Motion.reorderSlideInterpolator,
+                reduceMotion = false,
+                systemAnimatorScale = systemAnimatorScale,
+                onUpdate = { rem ->
+                    for (i in 0 until Profile.PIN_COUNT) {
+                        if (starts[i] != 0f) tiles[i].translationX = starts[i] * rem
+                    }
+                    stage.invalidate()
+                },
+                onEnd = {
+                    slideAnimator = null
+                    tiles.forEach { it.translationX = 0f }
+                    stage.invalidate()
+                }
+            )
+        } else if (snap || appearance.reduceMotion || systemAnimatorScale <= 0f) {
+            slideAnimator?.cancel()
+            slideAnimator = null
+            tiles.forEach { it.translationX = 0f }
+        }
     }
 
     private fun applySlotGeometry(slot: Int, t: Float, libraryMode: Boolean) {
@@ -400,8 +455,15 @@ class DockView(
     }
 
     fun cancelAnimations() {
+        slideAnimator?.cancel()
+        slideAnimator = null
+        lastReorderPins = null
         contentKey = null
-        tiles.forEach { it.animate().cancel(); it.resetPressImmediate() }
+        tiles.forEach {
+            it.animate().cancel()
+            it.translationX = 0f
+            it.resetPressImmediate()
+        }
         geometryInitialized = false
     }
 

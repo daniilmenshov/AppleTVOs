@@ -16,6 +16,7 @@ import dev.kinotv.launcher.storage.AtomicStateStore
 import dev.kinotv.launcher.storage.ReadStateResult
 import dev.kinotv.launcher.storage.StateWriteException
 import dev.kinotv.launcher.system.LaunchFailureException
+import dev.kinotv.launcher.system.LaunchMetrics
 import dev.kinotv.launcher.system.LaunchResolver
 import dev.kinotv.launcher.system.PrivacyLog
 import dev.kinotv.launcher.system.SettingsGateway
@@ -233,9 +234,10 @@ class EffectRunner(
     }
 
     private fun runLaunch(effect: Effect.Launch) {
+        LaunchMetrics.beginLaunch(effect.requestId)
         launchTransitionRunner { options ->
-            val res = if (options != null && appOpener is LaunchResolver) {
-                appOpener.open(effect.itemId, options)
+            val res = if (appOpener is LaunchResolver) {
+                appOpener.open(effect.itemId, options, effect.requestId)
             } else {
                 appOpener.open(effect.itemId)
             }
@@ -252,8 +254,9 @@ class EffectRunner(
     }
 
     private fun runLaunchPackage(effect: Effect.LaunchPackage) {
+        LaunchMetrics.beginLaunch(effect.requestId)
         launchTransitionRunner { options ->
-            val res = launchResolver.openPackage(effect.packageName, options)
+            val res = launchResolver.openPackage(effect.packageName, options, effect.requestId)
             if (res.isSuccess) {
                 dispatch(Action.LaunchStarted(effect.requestId))
             } else {
@@ -267,8 +270,9 @@ class EffectRunner(
     }
 
     private fun runOpenYouTubeMusic(effect: Effect.OpenYouTubeMusic) {
+        LaunchMetrics.beginLaunch(effect.requestId)
         launchTransitionRunner { options ->
-            val res = launchResolver.openYouTubeMusic(getYtMusicStrategy(), options)
+            val res = launchResolver.openYouTubeMusic(getYtMusicStrategy(), options, effect.requestId)
             if (res.isSuccess) {
                 dispatch(Action.LaunchStarted(effect.requestId))
             } else {

@@ -21,15 +21,18 @@ object Motion {
     const val CONTROL_ROW_STAGGER_MS = 20L
     const val CONTROL_REVEAL_MIN_SCALE = 0.94f
     const val LAUNCH_EXPAND_MS = 260L
-    const val LAUNCH_DISPATCH_FRACTION = 0.42f
-    const val WIGGLE_PERIOD_MS = 270L
+    const val LAUNCH_DISPATCH_FRACTION = 0f
+    const val WIGGLE_PERIOD_MS = 480L
     const val WIGGLE_PHASE_STEP_MS = 47L
-    const val WIGGLE_AMPLITUDE_DEG = 1.4f
+    const val WIGGLE_AMPLITUDE_DEG = 0.55f
+    const val REORDER_GRAB_SCALE_BOOST = 1.065f
+    const val REORDER_SLIDE_MS = 260L
 
     val focusInterpolator: Interpolator = PathInterpolator(0.20f, 0.80f, 0.20f, 1.0f)
     val blurInterpolator: Interpolator = PathInterpolator(0.40f, 0.0f, 0.60f, 1.0f)
     val dockGridInterpolator: Interpolator = PathInterpolator(0.22f, 0.80f, 0.24f, 1.0f)
     val launchExpandInterpolator: Interpolator = PathInterpolator(0.22f, 0.92f, 0.24f, 1.0f)
+    val reorderSlideInterpolator: Interpolator = PathInterpolator(0.22f, 0.84f, 0.24f, 1.0f)
     val controlOpenInterpolator: Interpolator = PathInterpolator(0.20f, 0.88f, 0.22f, 1.0f)
     val controlCloseInterpolator: Interpolator = PathInterpolator(0.40f, 0.0f, 0.65f, 1.0f)
     val linearInterpolator: Interpolator = LinearInterpolator()

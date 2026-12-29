@@ -1,5 +1,6 @@
 package dev.kinotv.launcher.ui.screens
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.drawable.Drawable
 import android.view.View
@@ -57,6 +58,12 @@ class Library(
     private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
     private val emptyText = ClockView.LabelView(context).apply { fontWeight = 500; textSizeVirtual = 40f; centered = true }
     private val emptyBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    val actionsBtn = TileView(context).apply {
+        isButton = true
+        cornerRadiusVirtual = 24f
+        textSizeVirtual = 24f
+        bgColor = Theme.BUTTON
+    }
 
     private val maxPool = 18
     private val cells: List<TileView> = List(maxPool) { TileView(context) }
@@ -64,12 +71,17 @@ class Library(
     private val bindSeq = AtomicLong(1L)
     private var contentKey: LibraryContentKey? = null
     private var lastFocusedSlot = -1
+    private var lastReorderCenters: Map<ItemId, Pair<Float, Float>>? = null
+    private var slideAnimator: ValueAnimator? = null
+    private val slideStartX = FloatArray(maxPool)
+    private val slideStartY = FloatArray(maxPool)
     private var attached = false
 
     fun attach() {
         if (attached) return
         attached = true
         stage.addNode(title, "title", 96, 226, 1650, 48, zOrder = 2f)
+        stage.addNode(actionsBtn, FocusGraph.TILE_EDIT_ACTIONS, 1574, 224, 296, 48, zOrder = 4f)
         stage.addNode(emptyText, "emptyText", 360, 440, 1200, 72, zOrder = 3f)
         stage.addNode(emptyBtn, "settings", 760, 540, 400, 88, zOrder = 4f)
         for (i in 0 until maxPool) {
@@ -81,6 +93,7 @@ class Library(
     fun setVisible(visible: Boolean) {
         val v = if (visible) View.VISIBLE else View.GONE
         title.visibility = v
+        actionsBtn.visibility = v
         emptyText.visibility = v
         emptyBtn.visibility = v
         cells.forEach { it.visibility = v }
@@ -90,11 +103,13 @@ class Library(
             cancelAnimations()
             contentKey = null
             lastFocusedSlot = -1
+            lastReorderCenters = null
         }
     }
 
     fun allViews(): List<View> = buildList {
         add(title)
+        add(actionsBtn)
         add(emptyText)
         add(emptyBtn)
         addAll(dock.allViews())
@@ -103,6 +118,7 @@ class Library(
     }
 
     fun focusedTile(state: UiState): TileView? {
+        if (state.top.focus.node == FocusGraph.TILE_EDIT_ACTIONS) return actionsBtn
         FocusGraph.dockIndex(state.top.focus.node)?.let { return dock.focusedTile(it) }
         if (state.top.focus.node == "settings") return emptyBtn
         val cols = state.libraryColumns()
@@ -115,11 +131,17 @@ class Library(
     fun allCells(): List<TileView> = cells
 
     fun cancelAnimations() {
+        slideAnimator?.cancel()
+        slideAnimator = null
+        lastReorderCenters = null
         cells.forEach {
             it.animate().cancel()
+            it.translationX = 0f
+            it.translationY = 0f
             it.resetPressImmediate()
         }
         dock.cancelAnimations()
+        actionsBtn.resetPressImmediate()
         emptyBtn.resetPressImmediate()
     }
 
@@ -137,15 +159,33 @@ class Library(
         val displayedItems = state.libraryGridItems(libItems)
         val assignmentMode = state.pinAssignSlot != null || state.folderAssignId != null
         val showPinnedDock = !assignmentMode
+        val showEditActions = state.tileEditMode && !isReorder && !assignmentMode && !suppressVisualFocus
+        val actionsFocused = showEditActions && state.top.focus.node == FocusGraph.TILE_EDIT_ACTIONS
         val showModeTitle = isReorder || assignmentMode || state.tileEditMode
         title.visibility = if (showModeTitle) View.VISIBLE else View.GONE
         if (isReorder) {
+            actionsBtn.visibility = View.GONE
             stage.updateNodeRect(title, 96, 224, 1650, 38, zOrder = 2f)
             title.text = str("reorder_hint_unified")
             title.textSizeVirtual = 24f
             title.fontWeight = 500
             title.color = Theme.TEXT_PRIMARY
+        } else if (showEditActions) {
+            stage.updateNodeRect(title, 96, 228, 1440, 40, zOrder = 2f)
+            title.text = str("tile_edit_mode_hint")
+            title.textSizeVirtual = 25f
+            title.fontWeight = 500
+            title.color = Theme.TEXT_PRIMARY
+            actionsBtn.visibility = View.VISIBLE
+            actionsBtn.title = str("folder_actions_btn")
+            actionsBtn.bgColor = Theme.BUTTON
+            actionsBtn.tileFocused = actionsFocused
+            actionsBtn.stageScale = scale
+            actionsBtn.highContrast = appearance.highContrast
+            actionsBtn.reduceMotion = appearance.reduceMotion
+            actionsBtn.contentDescription = str("folder_actions_btn")
         } else {
+            actionsBtn.visibility = View.GONE
             stage.updateNodeRect(title, 96, 226, 1650, 48, zOrder = 2f)
             title.text = when {
                 state.folderAssignId != null -> str("library_title_add_to_folder")
@@ -187,6 +227,9 @@ class Library(
 
         if (displayedItems.isEmpty()) {
             contentKey = null
+            slideAnimator?.cancel()
+            slideAnimator = null
+            lastReorderCenters = null
             cells.forEach { it.visibility = View.GONE }
             labels.forEach { it.visibility = View.GONE }
             emptyText.visibility = View.VISIBLE
@@ -212,7 +255,7 @@ class Library(
         val firstRow = state.top.firstRow.coerceAtLeast(0)
         val startIdx = firstRow * cols
         val focusedIdx = FocusGraph.cellIndex(state.top.focus.node)
-        val effectiveFocusedSlot = if (suppressVisualFocus || focusedIdx == null) -1 else (focusedIdx - startIdx)
+        val effectiveFocusedSlot = if (suppressVisualFocus || actionsFocused || focusedIdx == null) -1 else (focusedIdx - startIdx)
         val oldSlot = lastFocusedSlot
         val slotChanged = oldSlot != effectiveFocusedSlot
         lastFocusedSlot = effectiveFocusedSlot
@@ -232,12 +275,29 @@ class Library(
         val rebindContent = contentKey?.sameContent(nextKey) != true
         contentKey = nextKey
 
+        val prevCenters = lastReorderCenters
+        val currentCenters = if (isReorder) HashMap<ItemId, Pair<Float, Float>>(visibleSlots + 6) else null
+        if (currentCenters != null && showPinnedDock) {
+            val pins = state.activeLayout.currentProfile().pins
+            for (p in pins.indices) {
+                val pinId = pins[p] ?: continue
+                currentCenters[pinId] = DockView.CENTERS_X[p].toFloat() to DockView.LIBRARY_CENTER_Y.toFloat()
+            }
+        }
+        var anySlideMoved = false
+        for (s in 0 until maxPool) {
+            slideStartX[s] = 0f
+            slideStartY[s] = 0f
+        }
+
         for (slot in 0 until maxPool) {
             val itemIdx = startIdx + slot
             val cell = cells[slot]
             val label = labels[slot]
             if (slot >= visibleSlots || itemIdx >= displayedItems.size) {
                 cell.moveFocus(1f, 1f, 0f, true, sysScale)
+                cell.translationX = 0f
+                cell.translationY = 0f
                 cell.visibility = View.GONE
                 label.visibility = View.GONE
                 continue
@@ -246,6 +306,23 @@ class Library(
             val isFocused = slot == effectiveFocusedSlot
             val baseRect = StageMath.libraryTileRect(itemIdx, firstRow, largeText)
             val labelRect = StageMath.libraryLabelRect(itemIdx, firstRow, largeText)
+
+            val newCx = baseRect.x + baseRect.w / 2f
+            val newCy = baseRect.y + baseRect.h / 2f
+            currentCenters?.put(item.id, newCx to newCy)
+
+            if (isReorder && !isFocused && prevCenters != null) {
+                val prev = prevCenters[item.id]
+                if (prev != null) {
+                    val dx = (prev.first - newCx) * scale
+                    val dy = (prev.second - newCy) * scale
+                    if (kotlin.math.abs(dx) > 1f || kotlin.math.abs(dy) > 1f) {
+                        slideStartX[slot] = dx + cell.translationX
+                        slideStartY[slot] = dy + cell.translationY
+                        anySlideMoved = true
+                    }
+                }
+            }
 
             cell.visibility = View.VISIBLE
             (cell.layoutParams as StageLayout.LayoutParams).nodeId = "cell$itemIdx"
@@ -295,13 +372,65 @@ class Library(
 
             val targetScale = when {
                 !isFocused || appearance.reduceMotion || sysScale <= 0f -> 1.0f
-                isReorder -> 1.12f
+                isReorder -> 1.08f * Motion.REORDER_GRAB_SCALE_BOOST
                 else -> 1.08f
             }
             val immediate = snap || appearance.reduceMotion || sysScale <= 0f || rebindContent
             if (immediate || slotChanged) {
                 val direction = if (isFocused && oldSlot >= 0) (slot % cols - oldSlot % cols).toFloat() else 0f
                 cell.moveFocus(1f, targetScale, direction, immediate, sysScale)
+            }
+        }
+
+        lastReorderCenters = currentCenters
+        if (!isReorder) {
+            slideAnimator?.cancel()
+            slideAnimator = null
+            for (s in 0 until maxPool) {
+                cells[s].translationX = 0f
+                cells[s].translationY = 0f
+            }
+        } else if (anySlideMoved && !snap && !appearance.reduceMotion && sysScale > 0f) {
+            slideAnimator?.cancel()
+            val startsX = slideStartX.copyOf()
+            val startsY = slideStartY.copyOf()
+            for (s in 0 until maxPool) {
+                if (startsX[s] != 0f || startsY[s] != 0f) {
+                    cells[s].translationX = startsX[s]
+                    cells[s].translationY = startsY[s]
+                }
+            }
+            slideAnimator = Motion.animateOrSnap(
+                from = 1f,
+                to = 0f,
+                baseMs = Motion.REORDER_SLIDE_MS,
+                interpolator = Motion.reorderSlideInterpolator,
+                reduceMotion = false,
+                systemAnimatorScale = sysScale,
+                onUpdate = { rem ->
+                    for (s in 0 until maxPool) {
+                        if (startsX[s] != 0f || startsY[s] != 0f) {
+                            cells[s].translationX = startsX[s] * rem
+                            cells[s].translationY = startsY[s] * rem
+                        }
+                    }
+                    stage.invalidate()
+                },
+                onEnd = {
+                    slideAnimator = null
+                    for (s in 0 until maxPool) {
+                        cells[s].translationX = 0f
+                        cells[s].translationY = 0f
+                    }
+                    stage.invalidate()
+                }
+            )
+        } else if (snap || appearance.reduceMotion || sysScale <= 0f) {
+            slideAnimator?.cancel()
+            slideAnimator = null
+            for (s in 0 until maxPool) {
+                cells[s].translationX = 0f
+                cells[s].translationY = 0f
             }
         }
     }

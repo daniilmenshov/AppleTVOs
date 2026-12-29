@@ -285,6 +285,8 @@ class SceneProbeTest {
         val f2 = dev.kinotv.core.model.Folder("f2", "Спорт", listOf(ruBase.items[0].id))
         val withFolders = ruBase.copy(layout = ruBase.layout.updateCurrentProfile { it.copy(folders = listOf(f1, f2)) })
         val s05bState = red.reduce(withFolders, Action.LongSelect).next
+            .let { red.reduce(it, Action.Move(Direction.UP)).next }
+            .let { red.reduce(it, Action.Select).next }
             .let { red.reduce(it, Action.Move(Direction.DOWN)).next }
             .let { red.reduce(it, Action.Select).next }
         renderAndSave("S05b-FolderPicker", s05bState, localeTag = "ru", destDir = dest)

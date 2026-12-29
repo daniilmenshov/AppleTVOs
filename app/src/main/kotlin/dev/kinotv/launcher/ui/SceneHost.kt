@@ -61,6 +61,13 @@ class SceneHost(
         SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, RECENTS, SEARCH, CONTROL, PROFILE_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
     }
 
+    enum class ExternalLaunchTransitionMode {
+        SYSTEM_SCALE_UP,
+        IMMEDIATE_NO_ANIM
+    }
+
+    var externalLaunchTransitionMode: ExternalLaunchTransitionMode = ExternalLaunchTransitionMode.SYSTEM_SCALE_UP
+
     val heroView = HeroView(context, imageCache)
     private val setupScreen = Setup(context, stage, str)
     private val homeScreen = Home(context, stage, str, iconLoader, resolveDrawable)
@@ -405,17 +412,30 @@ class SceneHost(
             controlScreen.applyRevealProgress(controlRevealProgress, scale)
         }
 
-        // Drive a single shared wiggle clock strictly while actively reordering with motion enabled
-        if (activeRoute == RouteId.S06a && !snapAnimations && !app.reduceMotion && sysScale > 0f) {
+        // Drive a single shared wiggle clock strictly in tileEditMode selection or S06a reorder with motion enabled
+        val shouldWiggle = activeRoute == RouteId.S06a ||
+            (state.tileEditMode &&
+                (activeRoute == RouteId.S02 || activeRoute == RouteId.S04) &&
+                state.pinAssignSlot == null &&
+                state.folderAssignId == null)
+        if (shouldWiggle && !snapAnimations && !app.reduceMotion && sysScale > 0f) {
             wiggleClock.start(app.reduceMotion, sysScale)
-        } else if (activeRoute != RouteId.S06a || app.reduceMotion || sysScale <= 0f) {
+        } else if (!shouldWiggle || app.reduceMotion || sysScale <= 0f) {
             wiggleClock.stop()
             clearWiggleRotations()
         }
 
         // z8 transient toast
         val toast = state.toast
-        if (toast != null) {
+        val suppressRedundantEditToast = toast?.key == "tile_edit_mode_on" &&
+            (activeRoute == RouteId.S06a || activeRoute == RouteId.S04)
+        if (toast != null && !suppressRedundantEditToast) {
+            val (toastY, toastH) = when {
+                activeRoute == RouteId.S04 || isUnifiedReorder(state) -> 988 to 64
+                activeRoute == RouteId.S06a -> 164 to 68
+                else -> 48 to 68
+            }
+            stage.updateNodeRect(toastPill, 460, toastY, 1000, toastH, zOrder = 8.50f)
             toastPill.visibility = View.VISIBLE
             toastPill.title = if (toast.arg != null) strFmt(toast.key, arrayOf(toast.arg!!)) else str(toast.key)
             toastPill.stageScale = scale
@@ -635,14 +655,48 @@ class SceneHost(
                 animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
             }
             activeRoute == RouteId.S25 -> {
-                val targets = recoveryScreen.modalViews().filter { it.visibility == View.VISIBLE }
-                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+                if (!tryStartInternalTileMorph(prevRoute, activeRoute, scale, reduceMotion, sysScale, previousState)) {
+                    val targets = recoveryScreen.modalViews().filter { it.visibility == View.VISIBLE }
+                    animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+                }
+            }
+            activeRoute == RouteId.S08 || activeRoute == RouteId.S11 || activeRoute == RouteId.S14 -> {
+                tryStartInternalTileMorph(prevRoute, activeRoute, scale, reduceMotion, sysScale, previousState)
             }
             activeRoute == RouteId.S13 || activeRoute == RouteId.S17 || activeRoute == RouteId.S25b -> {
                 val targets = sheet.modalViews().filter { it.visibility == View.VISIBLE }
                 animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
             }
         }
+    }
+
+    private fun tryStartInternalTileMorph(
+        prevRoute: String?,
+        activeRoute: String,
+        scale: Float,
+        reduceMotion: Boolean,
+        sysScale: Float,
+        previousState: UiState?
+    ): Boolean {
+        if (reduceMotion || sysScale <= 0f) return false
+        if (prevRoute !in INTERNAL_MORPH_SOURCES || activeRoute !in INTERNAL_MORPH_TARGETS) return false
+        val sourceTile = previousState?.let { focusedLaunchTile(it) } ?: return false
+        if (sourceTile.width <= 0 || sourceTile.height <= 0) return false
+        val cx = (sourceTile.left + sourceTile.right) / 2f + sourceTile.translationX
+        val cy = (sourceTile.top + sourceTile.bottom) / 2f + sourceTile.translationY
+        val hw = sourceTile.width * sourceTile.scaleX / 2f
+        val hh = sourceTile.height * sourceTile.scaleY / 2f
+        launchMorphOverlay.start(
+            source = RectF(cx - hw, cy - hh, cx + hw, cy + hh),
+            startRadiusPx = sourceTile.cornerRadiusVirtual * scale,
+            color = sourceTile.resolveMorphFillColor(),
+            reduceMotion = false,
+            systemAnimatorScale = sysScale,
+            iconBitmap = sourceTile.iconBitmap,
+            iconDrawable = sourceTile.iconDrawable,
+            isBannerDrawable = sourceTile.isBannerDrawable
+        )
+        return true
     }
 
     private fun usesPinnedLibraryDock(state: UiState): Boolean =
@@ -832,37 +886,34 @@ class SceneHost(
         animatedViews = emptyList()
     }
 
-    private fun focusedLaunchTile(state: UiState): TileView? = when (state.top.id) {
-        RouteId.S02 -> homeScreen.focusedTile(state)
-        RouteId.S04 -> libraryScreen.focusedTile(state)
-        RouteId.S07 -> recentsScreen.focusedTile(state)
-        RouteId.S06b -> folderScreen.focusedTile(state)
-        else -> null
+    private fun focusedLaunchTile(state: UiState): TileView? {
+        if (state.top.focus.node == FocusGraph.TILE_EDIT_ACTIONS) return null
+        return when (state.top.id) {
+            RouteId.S02 -> homeScreen.focusedTile(state)
+            RouteId.S04 -> libraryScreen.focusedTile(state)
+            RouteId.S07 -> recentsScreen.focusedTile(state)
+            RouteId.S06b -> folderScreen.focusedTile(state)
+            else -> null
+        }
     }
 
     fun runLaunchTransition(state: UiState, onDispatch: (Bundle?) -> Unit) {
+        val reduceMotion = state.activeLayout.appearance.reduceMotion || state.capabilities.systemAnimatorScale <= 0f
         val tile = focusedLaunchTile(state)
-        if (tile == null || tile.visibility != View.VISIBLE || tile.width <= 0 || tile.height <= 0) {
-            onDispatch(null)
-            return
+        val options = if (
+            reduceMotion ||
+            externalLaunchTransitionMode == ExternalLaunchTransitionMode.IMMEDIATE_NO_ANIM ||
+            tile == null ||
+            tile.visibility != View.VISIBLE ||
+            tile.width <= 0 ||
+            tile.height <= 0
+        ) {
+            null
+        } else {
+            LaunchTransitionOptions.fromView(tile)
         }
-        val options = LaunchTransitionOptions.fromView(tile)
-        val reduceMotion = state.activeLayout.appearance.reduceMotion
-        val sysScale = state.capabilities.systemAnimatorScale
-        val scale = stage.currentTransform.scale.toFloat().coerceAtLeast(0.1f)
-        val cx = (tile.left + tile.right) / 2f + tile.translationX
-        val cy = (tile.top + tile.bottom) / 2f + tile.translationY
-        val hw = tile.width * tile.scaleX / 2f
-        val hh = tile.height * tile.scaleY / 2f
-        val sourceRect = RectF(cx - hw, cy - hh, cx + hw, cy + hh)
-        launchMorphOverlay.start(
-            source = sourceRect,
-            startRadiusPx = tile.cornerRadiusVirtual * scale,
-            color = tile.resolveMorphFillColor(),
-            reduceMotion = reduceMotion,
-            systemAnimatorScale = sysScale,
-            onDispatch = { onDispatch(options) }
-        )
+        // External launches dispatch immediately without solid LaunchMorphOverlay.
+        onDispatch(options)
     }
 
     fun resetLaunchMorph() {
@@ -875,7 +926,7 @@ class SceneHost(
             val tile = dockTiles[i]
             if (tile.visibility == View.VISIBLE) {
                 val baseAngle = WiggleClock.angleForSlot(elapsedMs, i)
-                tile.applyWiggleRotation(if (tile.reorderActive) baseAngle * 0.55f else baseAngle)
+                tile.applyWiggleRotation(if (tile.reorderActive) 0f else baseAngle)
             }
         }
         val libCells = libraryScreen.allCells()
@@ -883,7 +934,7 @@ class SceneHost(
             val cell = libCells[i]
             if (cell.visibility == View.VISIBLE) {
                 val baseAngle = WiggleClock.angleForSlot(elapsedMs, i + dockTiles.size)
-                cell.applyWiggleRotation(if (cell.reorderActive) baseAngle * 0.55f else baseAngle)
+                cell.applyWiggleRotation(if (cell.reorderActive) 0f else baseAngle)
             }
         }
         stage.invalidate()
@@ -1008,4 +1059,19 @@ class SceneHost(
         RouteId.S25,
         RouteId.S25b
     )
+
+    companion object {
+        private val INTERNAL_MORPH_SOURCES = setOf(
+            RouteId.S02,
+            RouteId.S04,
+            RouteId.S06b,
+            RouteId.S07
+        )
+        private val INTERNAL_MORPH_TARGETS = setOf(
+            RouteId.S08,
+            RouteId.S11,
+            RouteId.S14,
+            RouteId.S25
+        )
+    }
 }

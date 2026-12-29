@@ -163,7 +163,9 @@ class M610VerificationTest {
         assertEquals(215L, Motion.PANEL_IN_MS)
         assertEquals(160L, Motion.PANEL_OUT_MS)
         assertEquals(260L, Motion.LAUNCH_EXPAND_MS)
-        assertEquals(0.42f, Motion.LAUNCH_DISPATCH_FRACTION, 0.0001f)
+        assertEquals(0f, Motion.LAUNCH_DISPATCH_FRACTION, 0.0001f)
+        assertEquals(480L, Motion.WIGGLE_PERIOD_MS)
+        assertEquals(0.55f, Motion.WIGGLE_AMPLITUDE_DEG, 0.0001f)
 
         val ctx = RuntimeEnvironment.getApplication()
         val overlay = LaunchMorphOverlay(ctx)
@@ -179,16 +181,17 @@ class M610VerificationTest {
         overlay.previewFrame(src, startRadiusPx = 39f, color = 0xFF14151B.toInt(), progress = 1f)
         assertEquals(0f, overlay.currentCornerRadius, 0.01f)
 
-        // reduceMotion dispatches immediately
+        // reduceMotion dispatches immediately without starting ValueAnimator
         var reduceDispatches = 0
         overlay.start(src, 39f, 0xFF14151B.toInt(), reduceMotion = true, systemAnimatorScale = 1f, onDispatch = { reduceDispatches++ })
         assertEquals(1, reduceDispatches)
         assertFalse(overlay.isAnimating)
         assertEquals(View.GONE, overlay.visibility)
 
-        // Animated start dispatches exactly once at >= 0.42f
+        // Animated start dispatches synchronously before frame 0 and never dispatches twice
         var animDispatches = 0
         overlay.start(src, 39f, 0xFF14151B.toInt(), reduceMotion = false, systemAnimatorScale = 1f, onDispatch = { animDispatches++ })
+        assertEquals("Launch morph must dispatch immediately before animation frame 0", 1, animDispatches)
         assertTrue(overlay.isAnimating)
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
         assertEquals("Launch morph must dispatch target exactly once", 1, animDispatches)
@@ -196,10 +199,15 @@ class M610VerificationTest {
         assertFalse(overlay.isAnimating)
         assertEquals(View.GONE, overlay.visibility)
 
-        // WiggleClock bounds, staggered phase, and disable guards
+        // WiggleClock bounds, staggered phase, repeat continuity, and disable guards
         val angles = (0 until 6).map { WiggleClock.angleForSlot(elapsedMs = 68L, slotIndex = it) }
         assertTrue(angles.all { abs(it) <= Motion.WIGGLE_AMPLITUDE_DEG + 0.001f })
         assertTrue("Adjacent slots must use distinct wiggle phases", angles.distinct().size >= 4)
+        assertEquals(
+            WiggleClock.angleForSlot(0L, 2),
+            WiggleClock.angleForSlot(WiggleClock.CYCLE_MS, 2),
+            0.0001f
+        )
 
         val wiggle = WiggleClock {}
         wiggle.start(reduceMotion = true, systemAnimatorScale = 1f)
