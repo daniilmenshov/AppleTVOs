@@ -100,10 +100,21 @@ object Theme {
     @Volatile private var typefaceBold: Typeface = fallbackBold
     @Volatile var isInterLoaded: Boolean = false
         private set
+    @Volatile var activeCustomFontName: String? = null
+        private set
 
     fun init(context: Context) {
         if (isInterLoaded) return
-        val res = context.applicationContext?.resources ?: context.resources
+        reloadFonts(context)
+    }
+
+    /**
+     * Reloads built-in Inter weights and applies any locally installed custom font set
+     * from [FontStorage] (e.g. user-supplied SF Pro on Fire TV).
+     */
+    fun reloadFonts(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        val res = appCtx.resources
         try {
             val reg = res.getFont(R.font.inter_regular)
             val med = res.getFont(R.font.inter_medium)
@@ -120,6 +131,20 @@ object Theme {
             typefaceSemiBold = fallbackBold
             typefaceBold = fallbackBold
             isInterLoaded = false
+        }
+        val custom = try {
+            dev.kinotv.launcher.storage.FontStorage.loadCustomFontSet(appCtx)
+        } catch (_: Throwable) {
+            null
+        }
+        if (custom != null) {
+            typefaceRegular = custom.regular
+            typefaceMedium = custom.medium
+            typefaceSemiBold = custom.semibold
+            typefaceBold = custom.bold
+            activeCustomFontName = custom.displayName
+        } else {
+            activeCustomFontName = null
         }
     }
 
@@ -142,12 +167,18 @@ object Theme {
         textSizeVirtual: Float,
         stageScale: Float,
         tabularNums: Boolean = false,
-        minPx: Float = 8f
+        minPx: Float = 8f,
+        clockStyle: Boolean = false
     ) {
         paint.typeface = typeface(weight)
         paint.textSize = (textSizeVirtual * stageScale).coerceAtLeast(minPx)
-        paint.letterSpacing = letterSpacingFor(textSizeVirtual)
-        paint.fontFeatureSettings = if (tabularNums) "tnum" else null
+        if (clockStyle) {
+            paint.letterSpacing = if (textSizeVirtual >= 80f) -0.025f else -0.015f
+            paint.fontFeatureSettings = "case"
+        } else {
+            paint.letterSpacing = letterSpacingFor(textSizeVirtual)
+            paint.fontFeatureSettings = if (tabularNums) "tnum" else null
+        }
     }
 
     fun styleColor(key: String): Int = when (key) {

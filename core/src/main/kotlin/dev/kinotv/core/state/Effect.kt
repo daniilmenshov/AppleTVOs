@@ -47,4 +47,7 @@ sealed interface Effect {
     data class ScheduleSessionReturnGrace(val delayMs: Long = 1_500L, val requestId: Long) : Effect
     data object CancelReceiverTimers : Effect
     data class PickProfilePhoto(val profileId: String) : Effect
+    data object ImportCustomFontFromFolder : Effect
+    data object PickCustomFontFile : Effect
+    data object ResetCustomFont : Effect
 }

@@ -19,7 +19,7 @@ import dev.kinotv.launcher.ui.widgets.TileView
 import dev.kinotv.launcher.system.BootLaunchPreference
 
 internal object PreferencesGeometry {
-    const val S11_ROW_COUNT = 9
+    const val S11_ROW_COUNT = 10
     const val S11_VISIBLE_ROWS = 8
     const val S12_ROW_COUNT = 6
     const val PLATE_BOTTOM = 994
@@ -50,7 +50,12 @@ class Preferences(
         TileView(context).apply { isButton = true; alignStart = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
     }
     private val detail = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 48f }
-    private val hint = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 30f }
+    private val hint = ClockView.LabelView(context).apply {
+        fontWeight = 400
+        textSizeVirtual = 30f
+        multiline = true
+        maxLines = 2
+    }
     private val avatarPreview = dev.kinotv.launcher.ui.widgets.AvatarCircleView(context).apply {
         showActiveBadge = false
         drawSubtleBorder = true
@@ -77,7 +82,7 @@ class Preferences(
             stage.addNode(r, "row$i", 124, PreferencesGeometry.s11RowTop(i), 620, 78, zOrder = 4f)
         }
         stage.addNode(detail, "detail", 884, 242, 878, 88, zOrder = 3f)
-        stage.addNode(hint, "hint", 884, 350, 884, 64, zOrder = 3f)
+        stage.addNode(hint, "hint", 884, 344, 884, 76, zOrder = 3f)
         stage.addNode(avatarPreview, "avatarPreview", 886, 446, 148, 148, zOrder = 4f)
         values.forEachIndexed { i, v ->
             stage.addNode(v, "value$i", 886, 452 + 98 * i, 774, 80, zOrder = 4f)
@@ -145,7 +150,8 @@ class Preferences(
             str("settings_row_recovery"),
             str("settings_row_boot_launch"),
             str("settings_row_utilities"),
-            str("settings_row_avatar")
+            str("settings_row_avatar"),
+            str("settings_row_font")
         )
         val maxFirst = (labels.size - PreferencesGeometry.S11_VISIBLE_ROWS).coerceAtLeast(0)
         val safeFirst = state.top.firstRow.coerceIn(0, maxFirst)
@@ -237,7 +243,7 @@ class Preferences(
                 valueStartIndex = (focusedValIdx - 3).coerceAtLeast(0)
                 utilities.drop(valueStartIndex).take(4).map { it to false }
             }
-            else -> {
+            8 -> {
                 val profile = state.activeLayout.currentProfile()
                 val profileIds = state.activeLayout.profiles.map { it.id }
                 val pal = Theme.avatarPalette(profile.id, profileIds)
@@ -256,6 +262,19 @@ class Preferences(
                 avatarPreview.avatarFocused = false
                 valueBaseY = 630
                 listOf(str("settings_avatar_choose") to false)
+            }
+            else -> {
+                val customName = state.customFontName ?: Theme.activeCustomFontName
+                hint.text = if (customName != null) {
+                    strFmt("settings_font_hint_custom", arrayOf(customName))
+                } else {
+                    str("settings_font_hint_inter")
+                }
+                listOf(
+                    str("settings_font_inter") to (customName == null),
+                    str("settings_font_load_folder") to (customName != null),
+                    str("settings_font_pick_file") to false
+                )
             }
         }
 

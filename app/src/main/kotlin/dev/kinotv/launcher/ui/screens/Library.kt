@@ -65,17 +65,56 @@ class Library(
         bgColor = Theme.BUTTON
     }
 
-    private val maxPool = 18
+    private val maxPool = 30
     private val cells: List<TileView> = List(maxPool) { TileView(context) }
     private val labels: List<ClockView.LabelView> = List(maxPool) { ClockView.LabelView(context).apply { centered = true } }
     private val bindSeq = AtomicLong(1L)
     private var contentKey: LibraryContentKey? = null
     private var lastFocusedSlot = -1
+    private var lastFocusedItemIdx = -1
+    private var lastFirstRow = -1
+    private var lastRowStepPx = 255f
+    private var lastShowPinnedDock = true
+    private var lastWindowStartRow = 0
     private var lastReorderCenters: Map<ItemId, Pair<Float, Float>>? = null
     private var slideAnimator: ValueAnimator? = null
     private val slideStartX = FloatArray(maxPool)
     private val slideStartY = FloatArray(maxPool)
+    private val scrollSpring = dev.kinotv.launcher.ui.SpringValue(0f)
+    private val scrollFrames = dev.kinotv.launcher.ui.SpringFrames(
+        maxDurationMs = 650L,
+        finish = {
+            scrollSpring.reset(0f)
+            applyScrollOffsets()
+            stage.invalidate()
+        },
+        update = { dt ->
+            val active = scrollSpring.advance(dt)
+            applyScrollOffsets()
+            stage.invalidate()
+            active
+        }
+    )
     private var attached = false
+
+    private fun applyScrollOffsets() {
+        val scrollOffset = scrollSpring.position
+        for (slot in 0 until maxPool) {
+            val cell = cells[slot]
+            val label = labels[slot]
+            if (cell.visibility == View.VISIBLE) {
+                cell.translationY = slideStartY[slot] * currentSlideRem + scrollOffset
+            }
+            if (label.visibility == View.VISIBLE) {
+                label.translationY = scrollOffset
+            }
+        }
+        if (lastShowPinnedDock) {
+            dock.applyLibraryScrollY((-lastFirstRow.coerceAtLeast(0) * lastRowStepPx) + scrollOffset)
+        }
+    }
+
+    private var currentSlideRem = 0f
 
     fun attach() {
         if (attached) return
@@ -103,6 +142,9 @@ class Library(
             cancelAnimations()
             contentKey = null
             lastFocusedSlot = -1
+            lastFocusedItemIdx = -1
+            lastFirstRow = -1
+            lastWindowStartRow = 0
             lastReorderCenters = null
         }
     }
@@ -122,9 +164,9 @@ class Library(
         FocusGraph.dockIndex(state.top.focus.node)?.let { return dock.focusedTile(it) }
         if (state.top.focus.node == "settings") return emptyBtn
         val cols = state.libraryColumns()
-        val startIdx = state.top.firstRow.coerceAtLeast(0) * cols
+        val windowStartIdx = lastWindowStartRow.coerceAtLeast(0) * cols
         val focusedIdx = FocusGraph.cellIndex(state.top.focus.node) ?: return null
-        val slot = focusedIdx - startIdx
+        val slot = focusedIdx - windowStartIdx
         return cells.getOrNull(slot)
     }
 
@@ -133,12 +175,23 @@ class Library(
     fun cancelAnimations() {
         slideAnimator?.cancel()
         slideAnimator = null
+        scrollFrames.stop()
+        scrollSpring.reset(0f)
+        currentSlideRem = 0f
+        lastFirstRow = -1
         lastReorderCenters = null
-        cells.forEach {
-            it.animate().cancel()
-            it.translationX = 0f
-            it.translationY = 0f
-            it.resetPressImmediate()
+        for (s in 0 until maxPool) {
+            slideStartX[s] = 0f
+            slideStartY[s] = 0f
+            val cell = cells[s]
+            cell.animate().cancel()
+            cell.translationX = 0f
+            cell.translationY = 0f
+            cell.resetPressImmediate()
+            val label = labels[s]
+            label.animate().cancel()
+            label.translationY = 0f
+            label.alpha = 1f
         }
         dock.cancelAnimations()
         actionsBtn.resetPressImmediate()
@@ -253,15 +306,40 @@ class Library(
 
         val largeText = state.isLargeText()
         val cols = state.libraryColumns()
-        val visibleSlots = cols * 3
+        val rowStep = if (largeText) 272f else 255f
         val firstRow = state.top.firstRow.coerceAtLeast(0)
-        val startIdx = firstRow * cols
+        val prevFirstRow = lastFirstRow
+        val windowStartRow = (firstRow - 1).coerceAtLeast(0)
+        val windowStartIdx = windowStartRow * cols
         val focusedIdx = FocusGraph.cellIndex(state.top.focus.node)
-        val effectiveFocusedSlot = if (suppressVisualFocus || actionsFocused || focusedIdx == null) -1 else (focusedIdx - startIdx)
+        val effectiveFocusedSlot = if (suppressVisualFocus || actionsFocused || focusedIdx == null) -1 else (focusedIdx - windowStartIdx)
         val oldSlot = lastFocusedSlot
-        val slotChanged = oldSlot != effectiveFocusedSlot
+        val oldItemIdx = lastFocusedItemIdx
+        val itemIdxChanged = oldItemIdx != (if (suppressVisualFocus || actionsFocused) -1 else (focusedIdx ?: -1))
+        val slotChanged = oldSlot != effectiveFocusedSlot || itemIdxChanged
         lastFocusedSlot = effectiveFocusedSlot
+        lastFocusedItemIdx = if (suppressVisualFocus || actionsFocused) -1 else (focusedIdx ?: -1)
+        lastWindowStartRow = windowStartRow
+        lastRowStepPx = rowStep * scale
+        lastShowPinnedDock = showPinnedDock
         val sysScale = state.capabilities.systemAnimatorScale
+
+        if (prevFirstRow >= 0 && firstRow != prevFirstRow) {
+            if (!snap && !appearance.reduceMotion && sysScale > 0f) {
+                val deltaPx = (firstRow - prevFirstRow) * rowStep * scale
+                scrollSpring.reset(scrollSpring.position + deltaPx)
+                scrollSpring.retarget(0f, Motion.LIBRARY_SCROLL_OMEGA, Motion.LIBRARY_SCROLL_DAMPING)
+                scrollFrames.start(sysScale)
+            } else {
+                scrollFrames.stop()
+                scrollSpring.reset(0f)
+            }
+        } else if (snap || appearance.reduceMotion || sysScale <= 0f) {
+            scrollFrames.stop()
+            scrollSpring.reset(0f)
+        }
+        lastFirstRow = firstRow
+        val isScrolling = scrollSpring.position != 0f || scrollSpring.velocity != 0f
 
         val nextKey = LibraryContentKey(
             profileId = state.activeLayout.currentProfile().id,
@@ -278,7 +356,7 @@ class Library(
         contentKey = nextKey
 
         val prevCenters = lastReorderCenters
-        val currentCenters = if (isReorder) HashMap<ItemId, Pair<Float, Float>>(visibleSlots + 6) else null
+        val currentCenters = if (isReorder) HashMap<ItemId, Pair<Float, Float>>(maxPool + 6) else null
         if (currentCenters != null && showPinnedDock) {
             val pins = state.activeLayout.currentProfile().pins
             for (p in pins.indices) {
@@ -292,15 +370,20 @@ class Library(
             slideStartY[s] = 0f
         }
 
+        val visibleMaxRow = firstRow + if (isScrolling) 3 else 2
+        val visibleMinRow = windowStartRow
+
         for (slot in 0 until maxPool) {
-            val itemIdx = startIdx + slot
+            val itemIdx = windowStartIdx + slot
+            val itemRow = itemIdx / cols
             val cell = cells[slot]
             val label = labels[slot]
-            if (slot >= visibleSlots || itemIdx >= displayedItems.size) {
+            if (itemIdx < 0 || itemIdx >= displayedItems.size || itemRow < visibleMinRow || itemRow > visibleMaxRow) {
                 cell.moveFocus(1f, 1f, 0f, true, sysScale)
                 cell.translationX = 0f
                 cell.translationY = 0f
                 cell.visibility = View.GONE
+                label.animate().cancel()
                 label.visibility = View.GONE
                 continue
             }
@@ -320,7 +403,7 @@ class Library(
                     val dy = (prev.second - newCy) * scale
                     if (kotlin.math.abs(dx) > 1f || kotlin.math.abs(dy) > 1f) {
                         slideStartX[slot] = dx + cell.translationX
-                        slideStartY[slot] = dy + cell.translationY
+                        slideStartY[slot] = dy + (cell.translationY - scrollSpring.position)
                         anySlideMoved = true
                     }
                 }
@@ -350,7 +433,6 @@ class Library(
                 cell.bindArtwork(item, iconLoader, resolveDrawable, baseRect.w, baseRect.h, state, itemsById)
 
                 stage.updateNodeRect(cell, baseRect.x, baseRect.y, baseRect.w, baseRect.h, zOrder = if (isFocused) 5f else 4f)
-                label.visibility = if (isFocused) View.VISIBLE else View.GONE
                 (label.layoutParams as StageLayout.LayoutParams).nodeId = "label$itemIdx"
                 stage.updateNodeRect(label, labelRect.x, labelRect.y, labelRect.w, labelRect.h, zOrder = 3f)
                 label.text = item.name
@@ -367,17 +449,32 @@ class Library(
                 }
             }
 
-            label.visibility = if (isFocused) View.VISIBLE else View.GONE
-
+            label.textShadow = !appearance.highContrast
             label.fontWeight = if (isFocused) 500 else 400
             label.color = if (isFocused) Theme.TEXT_PRIMARY else Theme.TEXT_SECONDARY
+            if (isFocused) {
+                val wasHidden = label.visibility != View.VISIBLE
+                label.visibility = View.VISIBLE
+                if ((wasHidden || slotChanged) && !snap && !appearance.reduceMotion && sysScale > 0f) {
+                    label.animate().cancel()
+                    label.alpha = 0f
+                    label.animate().alpha(1f).setDuration(Motion.LABEL_FADE_MS).setInterpolator(Motion.focusInterpolator).start()
+                } else {
+                    label.animate().cancel()
+                    label.alpha = 1f
+                }
+            } else {
+                label.animate().cancel()
+                label.alpha = 1f
+                label.visibility = View.GONE
+            }
 
             val targetScale = when {
                 !isFocused || appearance.reduceMotion || sysScale <= 0f -> 1.0f
                 isReorder -> 1.08f * Motion.REORDER_GRAB_SCALE_BOOST
                 else -> 1.08f
             }
-            val immediate = snap || appearance.reduceMotion || sysScale <= 0f || rebindContent
+            val immediate = snap || appearance.reduceMotion || sysScale <= 0f || (rebindContent && prevFirstRow == firstRow)
             if (immediate || slotChanged) {
                 val direction = if (isFocused && oldSlot >= 0) (slot % cols - oldSlot % cols).toFloat() else 0f
                 cell.moveFocus(1f, targetScale, direction, immediate, sysScale)
@@ -388,18 +485,17 @@ class Library(
         if (!isReorder) {
             slideAnimator?.cancel()
             slideAnimator = null
+            currentSlideRem = 0f
             for (s in 0 until maxPool) {
                 cells[s].translationX = 0f
-                cells[s].translationY = 0f
             }
         } else if (anySlideMoved && !snap && !appearance.reduceMotion && sysScale > 0f) {
             slideAnimator?.cancel()
             val startsX = slideStartX.copyOf()
-            val startsY = slideStartY.copyOf()
+            currentSlideRem = 1f
             for (s in 0 until maxPool) {
-                if (startsX[s] != 0f || startsY[s] != 0f) {
+                if (startsX[s] != 0f) {
                     cells[s].translationX = startsX[s]
-                    cells[s].translationY = startsY[s]
                 }
             }
             slideAnimator = Motion.animateOrSnap(
@@ -410,30 +506,34 @@ class Library(
                 reduceMotion = false,
                 systemAnimatorScale = sysScale,
                 onUpdate = { rem ->
+                    currentSlideRem = rem
                     for (s in 0 until maxPool) {
-                        if (startsX[s] != 0f || startsY[s] != 0f) {
+                        if (startsX[s] != 0f) {
                             cells[s].translationX = startsX[s] * rem
-                            cells[s].translationY = startsY[s] * rem
                         }
                     }
+                    applyScrollOffsets()
                     stage.invalidate()
                 },
                 onEnd = {
                     slideAnimator = null
+                    currentSlideRem = 0f
                     for (s in 0 until maxPool) {
                         cells[s].translationX = 0f
-                        cells[s].translationY = 0f
+                        slideStartY[s] = 0f
                     }
+                    applyScrollOffsets()
                     stage.invalidate()
                 }
             )
         } else if (snap || appearance.reduceMotion || sysScale <= 0f) {
             slideAnimator?.cancel()
             slideAnimator = null
+            currentSlideRem = 0f
             for (s in 0 until maxPool) {
                 cells[s].translationX = 0f
-                cells[s].translationY = 0f
             }
         }
+        applyScrollOffsets()
     }
 }

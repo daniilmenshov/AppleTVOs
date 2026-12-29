@@ -79,6 +79,23 @@ object GridMath {
             else -> currentFirstRow.coerceAtLeast(0)
         }
     }
+
+    /**
+     * Row-by-row tvOS camera scroll for Library / unified S06a:
+     * keeps the focused row anchored as the top visible row, clamped at (totalRows - 2).
+     */
+    fun libraryFirstRowForFocus(
+        focusIndex: Int,
+        totalItems: Int,
+        columns: Int
+    ): Int {
+        if (columns <= 0 || totalItems <= 0) return 0
+        val clamped = focusIndex.coerceIn(0, totalItems - 1)
+        val row = clamped / columns
+        val totalRows = (totalItems + columns - 1) / columns
+        val maxFirst = (totalRows - 2).coerceAtLeast(0)
+        return row.coerceIn(0, maxFirst)
+    }
 }
 
 data class VirtualRect(

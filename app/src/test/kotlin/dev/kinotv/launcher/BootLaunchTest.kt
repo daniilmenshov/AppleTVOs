@@ -34,7 +34,7 @@ class BootLaunchTest {
 
     @Test
     fun eighthS11RowFitsAt125PercentAndS12StillHasSixRows() {
-        assertEquals(9, PreferencesGeometry.S11_ROW_COUNT)
+        assertEquals(10, PreferencesGeometry.S11_ROW_COUNT)
         assertEquals(8, PreferencesGeometry.S11_VISIBLE_ROWS)
         assertEquals(6, PreferencesGeometry.S12_ROW_COUNT)
         assertEquals(869, PreferencesGeometry.s11RowTop(7))

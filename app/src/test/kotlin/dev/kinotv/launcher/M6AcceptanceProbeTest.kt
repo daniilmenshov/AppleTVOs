@@ -187,7 +187,7 @@ class M6AcceptanceProbeTest {
             var previous = Float.MAX_VALUE
             val bitmap = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            for (ms in listOf(0L, 50L, 100L, 150L, 220L, 320L)) {
+            for (ms in listOf(0L, 50L, 120L, 220L, 340L, 480L)) {
                 main.idleFor(ms - elapsed, java.util.concurrent.TimeUnit.MILLISECONDS)
                 elapsed = ms
                 layout()
@@ -204,7 +204,7 @@ class M6AcceptanceProbeTest {
             val centerBefore = plate.y + plate.height / 2f
             show(library, false)
             assertEquals("Interruption keeps the dock center", centerBefore, plate.y + plate.height / 2f, 2f)
-            main.idleFor(600, java.util.concurrent.TimeUnit.MILLISECONDS)
+            main.idleFor(660, java.util.concurrent.TimeUnit.MILLISECONDS)
             assertEquals(0f, plate.translationY, .01f)
             assertEquals(RouteId.S04, library.top.id)
         } finally {

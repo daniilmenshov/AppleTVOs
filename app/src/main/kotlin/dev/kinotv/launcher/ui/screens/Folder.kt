@@ -50,6 +50,14 @@ class Folder(
     private val tiles: List<TileView> = List(6) {
         TileView(context).apply { cornerRadiusVirtual = 32f; textSizeVirtual = 32f }
     }
+    private val tileLabels: List<ClockView.LabelView> = List(6) {
+        ClockView.LabelView(context).apply {
+            centered = true
+            fontWeight = 500
+            textSizeVirtual = 24f
+            textShadow = true
+        }
+    }
     private val bindSeq = AtomicLong(1L)
     private var attached = false
 
@@ -64,7 +72,10 @@ class Folder(
         for (i in 0 until 6) {
             val r = i / 3
             val c = i % 3
-            stage.addNode(tiles[i], "tile$i", 387 + 394 * c, 354 + 228 * r, 358, 194, zOrder = 6.2f)
+            val tx = 387 + 394 * c
+            val ty = 336 + 242 * r
+            stage.addNode(tiles[i], "tile$i", tx, ty, 358, 186, zOrder = 6.2f)
+            stage.addNode(tileLabels[i], "tileLabel$i", tx, ty + 196, 358, 34, zOrder = 6.3f)
         }
     }
 
@@ -76,6 +87,7 @@ class Folder(
         actionsBtn.visibility = v
         hintLabel.visibility = v
         tiles.forEach { it.visibility = v }
+        tileLabels.forEach { it.visibility = v }
     }
 
     fun modalViews(): List<View> = buildList {
@@ -84,6 +96,7 @@ class Folder(
         add(actionsBtn)
         add(hintLabel)
         addAll(tiles)
+        addAll(tileLabels)
     }
 
     fun focusedTile(state: UiState): TileView? {
@@ -139,15 +152,23 @@ class Folder(
         for (slot in 0 until 6) {
             val memberIdx = startIdx + slot
             val tile = tiles[slot]
+            val label = tileLabels[slot]
+            val isFocused = memberIdx == focusIdx
             val r = slot / 3
             val c = slot % 3
-            stage.updateNodeRect(tile, 387 + 394 * c, 354 + 228 * r, 358, 194, zOrder = if (memberIdx == focusIdx) 6.5f else 6.2f)
+            val tx = 387 + 394 * c
+            val ty = 336 + 242 * r
+            stage.updateNodeRect(tile, tx, ty, 358, 186, zOrder = if (isFocused) 6.5f else 6.2f)
+            stage.updateNodeRect(label, tx, ty + 196, 358, 34, zOrder = 6.3f)
             tile.stageScale = scale
-            tile.tileFocused = memberIdx == focusIdx
+            tile.tileFocused = isFocused
             tile.highContrast = appearance.highContrast
             tile.reduceMotion = appearance.reduceMotion
             tile.isEmptySlot = false
-            tile.showTitleWithIcon = true
+            tile.showTitleWithIcon = false
+            label.stageScale = scale
+            label.textShadow = !appearance.highContrast
+            label.color = Theme.TEXT_PRIMARY
             val reqTag = bindSeq.incrementAndGet()
             tile.iconBindTag = reqTag
 
@@ -162,15 +183,20 @@ class Folder(
                     tile.bgColor = Theme.styleColor(item.styleKey)
                     tile.bannerEdgeColor = null
                     tile.bindArtwork(item, iconLoader, resolveDrawable, 358, 194, state, itemsById)
+                    label.text = item.name
+                    label.visibility = if (isFocused) View.VISIBLE else View.GONE
                 } else {
                     val resolved = FriendlyAppLabels.resolveMissing(memberId, state, str)
                     tile.title = resolved.title
                     tile.subtitle = resolved.subtitle
                     tile.isUnavailableTile = resolved.unavailableStyle
+                    tile.showTitleWithIcon = resolved.unavailableStyle
                     tile.bgColor = Theme.styleColor(resolved.styleKey)
                     tile.iconBitmap = null
                     tile.isBannerDrawable = false
                     tile.iconDrawable = iconLoader.loadBuiltInDrawable(resolved.iconKey)
+                    label.text = resolved.title
+                    label.visibility = if (isFocused) View.VISIBLE else View.GONE
                 }
             } else if (memberIdx == members.size && members.size < Profile.MAX_FOLDER_ITEMS) {
                 tile.visibility = View.VISIBLE
@@ -178,12 +204,16 @@ class Folder(
                 tile.subtitle = null
                 tile.isUnavailableTile = false
                 tile.isEmptySlot = true
+                tile.showTitleWithIcon = false
                 tile.bgColor = Theme.GRAY
                 tile.iconBitmap = null
                 tile.isBannerDrawable = false
                 tile.iconDrawable = iconLoader.loadBuiltInDrawable("add")
+                label.text = str("tile_add")
+                label.visibility = if (isFocused) View.VISIBLE else View.GONE
             } else {
                 tile.visibility = View.GONE
+                label.visibility = View.GONE
             }
         }
     }

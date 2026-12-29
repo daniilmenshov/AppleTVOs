@@ -43,7 +43,8 @@ internal class Control(
         fontWeight = 500
         textSizeVirtual = 32f
         alignEnd = true
-        tabularNums = true
+        tabularNums = false
+        clockStyle = true
         color = 0xEBFFFFFF.toInt()
     }
     private val tabControls: ControlGlassTileView = ControlGlassTileView(context, sharedBackdrop).apply {

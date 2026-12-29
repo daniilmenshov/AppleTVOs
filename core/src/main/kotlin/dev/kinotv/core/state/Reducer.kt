@@ -140,6 +140,32 @@ class KinoReducer(
                     listOf(Effect.ShowToast("avatar_photo_picker_hint", 4000L))
                 )
             }
+            is Action.CustomFontChanged -> {
+                if (a.showToast) {
+                    val reqId = s.nextRequestId
+                    val key = if (a.fontName != null) "font_updated" else "font_reset"
+                    Transition(
+                        s.copy(
+                            customFontName = a.fontName,
+                            toast = ToastMessage(key, id = reqId),
+                            nextRequestId = reqId + 1
+                        ),
+                        listOf(Effect.ShowToast(key))
+                    )
+                } else {
+                    Transition(s.copy(customFontName = a.fontName))
+                }
+            }
+            Action.CustomFontNotFound -> {
+                val reqId = s.nextRequestId
+                Transition(
+                    s.copy(
+                        toast = ToastMessage("font_not_found", id = reqId),
+                        nextRequestId = reqId + 1
+                    ),
+                    listOf(Effect.ShowToast("font_not_found", 4000L))
+                )
+            }
             is Action.StartupFailure -> onStartupFailure(s, a.elapsedMs, a.reason)
             is Action.DebugOpenScenario -> onDebugOpenScenario(s, a.screenId)
         }
@@ -371,7 +397,7 @@ class KinoReducer(
             val recovered = FocusGraph.recoverLibraryFocus(libItems, top.focus.item, idx)
             val cols = next.libraryColumns()
             val newIdx = FocusGraph.cellIndex(recovered.node) ?: 0
-            val firstRow = GridMath.firstRowForFocus(newIdx, cols, top.firstRow, 3)
+            val firstRow = GridMath.libraryFirstRowForFocus(newIdx, libItems.size, cols)
             return Transition(replaceTop(next, top.copy(focus = recovered, firstRow = firstRow)))
         }
         if (top.id == RouteId.S06a) {
@@ -401,7 +427,7 @@ class KinoReducer(
                         val newIdx = FocusGraph.cellIndex(rec.node) ?: 0
                         replaceTop(
                             cleaned,
-                            under.copy(focus = rec, firstRow = GridMath.firstRowForFocus(newIdx, cols, under.firstRow, 3))
+                            under.copy(focus = rec, firstRow = GridMath.libraryFirstRowForFocus(newIdx, libItems.size, cols))
                         )
                     }
                     RouteId.S02 -> {
@@ -434,7 +460,7 @@ class KinoReducer(
                 ?: (next.reorderSlotIndex ?: 0).coerceIn(0, (libItems.size - 1).coerceAtLeast(0))
             val cols = next.libraryColumns()
             val item = libItems.getOrNull(idx)
-            val firstRow = GridMath.firstRowForFocus(idx, cols, top.firstRow, 3)
+            val firstRow = GridMath.libraryFirstRowForFocus(idx, libItems.size, cols)
             return Transition(
                 replaceTop(
                     next.copy(reorderSlotIndex = idx, reorderItemId = item?.id),
@@ -628,7 +654,7 @@ class KinoReducer(
                 val frame = Frame(
                     id = RouteId.S04,
                     focus = targetFocus,
-                    firstRow = GridMath.firstRowForFocus(targetIdx, cols, 0, 3),
+                    firstRow = GridMath.libraryFirstRowForFocus(targetIdx, libItems.size, cols),
                     preferredCol = currentIdx
                 )
                 Transition(s.copy(stack = s.stack + frame))
@@ -718,7 +744,7 @@ class KinoReducer(
                         s,
                         s.top.copy(
                             focus = FocusId(RouteId.S04, FocusGraph.cellNode(savedIdx), libItems[savedIdx].id),
-                            firstRow = GridMath.firstRowForFocus(savedIdx, cols, s.top.firstRow, 3),
+                            firstRow = GridMath.libraryFirstRowForFocus(savedIdx, libItems.size, cols),
                             preferredCol = savedIdx % cols,
                             argument = null
                         )
@@ -783,7 +809,7 @@ class KinoReducer(
             }
         }
         val moved = GridMath.move(currentIdx, s.top.preferredCol, libItems.size, cols, dir)
-        val firstRow = GridMath.firstRowForFocus(moved.index, cols, s.top.firstRow, 3)
+        val firstRow = GridMath.libraryFirstRowForFocus(moved.index, libItems.size, cols)
         val nextItem = libItems[moved.index]
         val nextFrame = s.top.copy(
             focus = FocusId(RouteId.S04, FocusGraph.cellNode(moved.index), nextItem.id),
@@ -869,7 +895,7 @@ class KinoReducer(
             )
         }
         val (updated, newIdx) = Reorder.moveLibraryItem(draftBase, unpinnedOrder, movedId, cols, dir)
-        val firstRow = GridMath.firstRowForFocus(newIdx, cols, s.top.firstRow, 3)
+        val firstRow = GridMath.libraryFirstRowForFocus(newIdx, unpinnedOrder.size, cols)
         val next = s.copy(
             draftLayout = updated,
             reorderSlotIndex = newIdx,
@@ -1499,13 +1525,13 @@ class KinoReducer(
         slotOrIndex: Int,
         targetItemId: ItemId?
     ): Transition {
+        val unpinnedItems = if (parentRoute == RouteId.S04) s.libraryGridItems(libraryItems(s)) else emptyList()
         val sourceIndex = if (parentRoute == RouteId.S04) {
-            val unpinned = s.libraryGridItems(libraryItems(s))
             if (targetItemId != null) {
-                unpinned.indexOfFirst { it.id == targetItemId }.takeIf { it >= 0 }
-                    ?: slotOrIndex.coerceIn(0, (unpinned.size - 1).coerceAtLeast(0))
+                unpinnedItems.indexOfFirst { it.id == targetItemId }.takeIf { it >= 0 }
+                    ?: slotOrIndex.coerceIn(0, (unpinnedItems.size - 1).coerceAtLeast(0))
             } else {
-                slotOrIndex.coerceIn(0, (unpinned.size - 1).coerceAtLeast(0))
+                slotOrIndex.coerceIn(0, (unpinnedItems.size - 1).coerceAtLeast(0))
             }
         } else {
             slotOrIndex.coerceIn(0, Profile.PIN_COUNT - 1)
@@ -1514,7 +1540,7 @@ class KinoReducer(
         val node = if (parentRoute == RouteId.S02) FocusGraph.dockNode(sourceIndex) else FocusGraph.cellNode(sourceIndex)
         val cols = s.libraryColumns()
         val firstRow = if (isUnified) {
-            GridMath.firstRowForFocus(sourceIndex, cols, parentFrame?.firstRow ?: 0, 3)
+            GridMath.libraryFirstRowForFocus(sourceIndex, unpinnedItems.size, cols)
         } else 0
         val preferredCol = if (isUnified) sourceIndex % cols else sourceIndex
         val frame = Frame(
@@ -2302,6 +2328,14 @@ class KinoReducer(
                     )
                 )
             }
+            9 -> { // Custom Interface Font
+                when (valIdx) {
+                    0 -> Transition(s, listOf(Effect.ResetCustomFont))
+                    1 -> Transition(s, listOf(Effect.ImportCustomFontFromFolder))
+                    2 -> Transition(s, listOf(Effect.PickCustomFontFile))
+                    else -> Transition(s)
+                }
+            }
             else -> Transition(s)
         }
     }
@@ -2685,7 +2719,7 @@ class KinoReducer(
                                     s.copy(tileEditMode = false),
                                     s.top.copy(
                                         focus = FocusId(RouteId.S04, FocusGraph.cellNode(savedIdx), libItems[savedIdx].id),
-                                        firstRow = GridMath.firstRowForFocus(savedIdx, cols, s.top.firstRow, 3),
+                                        firstRow = GridMath.libraryFirstRowForFocus(savedIdx, libItems.size, cols),
                                         preferredCol = savedIdx % cols,
                                         argument = null
                                     )
@@ -2877,7 +2911,7 @@ class KinoReducer(
                     val cols = base.libraryColumns()
                     val selectedId = normalItems.getOrNull(idx)?.id
                     val node = FocusGraph.cellNode(idx)
-                    val firstRow = GridMath.firstRowForFocus(idx, cols, base.top.firstRow, 3)
+                    val firstRow = GridMath.libraryFirstRowForFocus(idx, normalItems.size, cols)
                     val libFrame = Frame(RouteId.S04, FocusId(RouteId.S04, node, selectedId), firstRow, idx % cols)
                     val below = base.stack.dropLast(1)
                     val nextStack = when {
@@ -4529,7 +4563,7 @@ class KinoReducer(
                     val recovered = FocusGraph.recoverLibraryFocus(libItems, currentItem, idx)
                     val cols = baseState.libraryColumns()
                     val newIdx = FocusGraph.cellIndex(recovered.node) ?: 0
-                    val firstRow = GridMath.firstRowForFocus(newIdx, cols, revealed.firstRow, 3)
+                    val firstRow = GridMath.libraryFirstRowForFocus(newIdx, libItems.size, cols)
                     replaceTop(baseState, revealed.copy(focus = recovered, firstRow = firstRow))
                 } else baseState
             }
@@ -4673,6 +4707,7 @@ class KinoReducer(
         2 -> s.activeLayout.currentProfile().hidden.size
         7 -> 1 + utilityItems(s).size
         8 -> 1 // Avatar picker button
+        9 -> 3 // Built-in Inter / Load from fonts folder / Pick file
         else -> 0
     }
 
@@ -4774,7 +4809,7 @@ class KinoReducer(
         private const val S05C_ROW_COUNT = 2
         private const val S09_ROW_COUNT = 6
         private const val S09_VISIBLE_ROWS = 5
-        private const val S11_ROW_COUNT = 9
+        private const val S11_ROW_COUNT = 10
         private const val S11_VISIBLE_ROWS = 8
         private const val S12_ROW_COUNT = 6
         private const val S14_ROW_COUNT = 3

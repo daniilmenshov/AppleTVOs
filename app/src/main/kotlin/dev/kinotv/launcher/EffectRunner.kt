@@ -55,7 +55,10 @@ class EffectRunner(
     private val cycleYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
     private val launchTransitionRunner: (onDispatch: (android.os.Bundle?) -> Unit) -> Unit = { it(null) },
     private val onLaunchFailedVisualReset: () -> Unit = {},
-    private val onPickProfilePhoto: (String) -> Unit = {}
+    private val onPickProfilePhoto: (String) -> Unit = {},
+    private val onImportCustomFontFromFolder: () -> Unit = {},
+    private val onPickCustomFontFile: () -> Unit = {},
+    private val onResetCustomFont: () -> Unit = {}
 ) {
     private val generation = AtomicLong(0L)
     private val receiverIntentSeq = AtomicLong(0L)
@@ -156,6 +159,9 @@ class EffectRunner(
                 is Effect.ScheduleSessionReturnGrace -> scheduleSessionReturnGrace(effect.delayMs, effect.requestId)
                 Effect.CancelReceiverTimers -> cancelReceiverTimers()
                 is Effect.PickProfilePhoto -> onPickProfilePhoto(effect.profileId)
+                Effect.ImportCustomFontFromFolder -> onImportCustomFontFromFolder()
+                Effect.PickCustomFontFile -> onPickCustomFontFile()
+                Effect.ResetCustomFont -> onResetCustomFont()
             }
         }
     }

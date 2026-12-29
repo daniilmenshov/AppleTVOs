@@ -88,8 +88,14 @@ class SceneHost(
     val launchMorphOverlay = LaunchMorphOverlay(context)
 
     // S19 screensaver clock/date overlay
-    private val saverClock = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 116f; tabularNums = true }
+    private val saverClock = ClockView.LabelView(context).apply {
+        fontWeight = 700
+        textSizeVirtual = 116f
+        tabularNums = false
+        clockStyle = true
+    }
     private val saverDate = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 36f }
+    private val loadingSpinner = dev.kinotv.launcher.ui.widgets.AppleSpinnerView(context)
 
     // z8 transient Liquid Glass v2 toast
     private val toastPill = TileView(context).apply {
@@ -174,6 +180,8 @@ class SceneHost(
 
         stage.addNode(saverClock, "clock", 106, 794, 650, 138, zOrder = 3f)
         stage.addNode(saverDate, "date", 116, 944, 830, 60, zOrder = 3f)
+        stage.addNode(loadingSpinner, "loadingSpinner", 924, 504, 72, 72, zOrder = 8.4f)
+        loadingSpinner.visibility = View.GONE
         stage.addNode(toastPill, "", 460, 48, 1000, 68, zOrder = 8.50f)
 
         for (i in 0 until stage.childCount) {
@@ -452,6 +460,17 @@ class SceneHost(
         } else if (!shouldWiggle || app.reduceMotion || sysScale <= 0f) {
             wiggleClock.stop()
             clearWiggleRotations()
+        }
+
+        // Catalog loading AppleSpinnerView on Home before initial query completes
+        val showCatalogSpinner = activeRoute == RouteId.S02 && !state.catalogLoaded && !state.safeMode
+        loadingSpinner.visibility = if (showCatalogSpinner) View.VISIBLE else View.GONE
+        loadingSpinner.reduceMotion = app.reduceMotion
+        loadingSpinner.systemAnimatorScale = sysScale
+        if (showCatalogSpinner) {
+            loadingSpinner.start()
+        } else {
+            loadingSpinner.stop()
         }
 
         // z8 transient toast
@@ -799,7 +818,7 @@ class SceneHost(
             dockMotion.reset(0f)
         } else {
             dockMotion.impulse(speed)
-            dockMotion.retarget(0f, 22f, 0.96f)
+            dockMotion.retarget(0f, Motion.DOCK_SCROLL_OMEGA, Motion.DOCK_SCROLL_DAMPING)
             dockFrames.start(sysScale)
         }
         positionDock()
@@ -1082,6 +1101,8 @@ class SceneHost(
         resetTransitionViews()
         homeScreen.dock.cancelAnimations()
         libraryScreen.cancelAnimations()
+        loadingSpinner.stop()
+        receiverScreen.stopSpinners()
         pressedTile?.resetPressImmediate()
         pressedTile = null
         heroView.cancelPendingWallpaperLoad()

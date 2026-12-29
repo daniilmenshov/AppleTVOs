@@ -86,6 +86,8 @@ sealed interface Action {
     data class RemoveRecent(val itemId: ItemId) : Action
     data class ProfileAvatarSelected(val profileId: String, val avatarSpec: String) : Action
     data object ProfilePhotoPickerUnavailable : Action
+    data class CustomFontChanged(val fontName: String?, val showToast: Boolean = false) : Action
+    data object CustomFontNotFound : Action
 
     data class StartupFailure(val elapsedMs: Long, val reason: String) : Action
     data class DebugOpenScenario(val screenId: String) : Action

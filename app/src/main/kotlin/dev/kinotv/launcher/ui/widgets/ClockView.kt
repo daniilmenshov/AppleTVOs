@@ -36,7 +36,8 @@ class ClockView(context: Context, private val stage: StageLayout) {
     }
     val timeText = LabelView(context).apply {
         textShadow = true
-        tabularNums = true
+        tabularNums = false
+        clockStyle = true
     }
     val avatar = AvatarCircleView(context).apply {
         showActiveBadge = false
@@ -65,7 +66,14 @@ class ClockView(context: Context, private val stage: StageLayout) {
     }
 
     fun updateTimeWidth(timeString: String) {
-        Theme.configureTextPaint(measurePaint, weight = 500, textSizeVirtual = 32f, stageScale = 1f, tabularNums = true)
+        Theme.configureTextPaint(
+            measurePaint,
+            weight = 500,
+            textSizeVirtual = 32f,
+            stageScale = 1f,
+            tabularNums = false,
+            clockStyle = true
+        )
         val measured = ceil(measurePaint.measureText(timeString)).toInt()
         val textW = measured.coerceAtLeast(92)
         val plateW = (textW + 104).coerceAtLeast(196)
@@ -239,6 +247,13 @@ class ClockView(context: Context, private val stage: StageLayout) {
                     invalidate()
                 }
             }
+        var clockStyle: Boolean = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
 
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
 
@@ -251,7 +266,8 @@ class ClockView(context: Context, private val stage: StageLayout) {
                 textSizeVirtual = textSizeVirtual,
                 stageScale = stageScale,
                 tabularNums = tabularNums,
-                minPx = 8f
+                minPx = 8f,
+                clockStyle = clockStyle
             )
             val r = android.graphics.Color.red(color)
             val g = android.graphics.Color.green(color)

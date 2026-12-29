@@ -6,18 +6,18 @@ import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 
 object Motion {
-    const val FOCUS_MS = 185L
-    const val BLUR_MS = 140L
+    const val FOCUS_MS = 260L
+    const val BLUR_MS = 210L
     const val PRESS_DOWN_MS = 70L
     const val PRESS_UP_MS = 100L
     const val PRESS_SCALE = 0.965f
     const val HERO_SETTLE_MS = 300L
-    const val HERO_FADE_MS = 220L
-    const val DOCK_GRID_MS = 330L
-    const val PANEL_IN_MS = 215L
-    const val PANEL_OUT_MS = 160L
-    const val CONTROL_OPEN_MS = 310L
-    const val CONTROL_CLOSE_MS = 230L
+    const val HERO_FADE_MS = 320L
+    const val DOCK_GRID_MS = 440L
+    const val PANEL_IN_MS = 280L
+    const val PANEL_OUT_MS = 220L
+    const val CONTROL_OPEN_MS = 360L
+    const val CONTROL_CLOSE_MS = 270L
     const val CONTROL_ROW_STAGGER_MS = 20L
     const val CONTROL_REVEAL_MIN_SCALE = 0.94f
     const val LAUNCH_EXPAND_MS = 260L
@@ -27,6 +27,19 @@ object Motion {
     const val WIGGLE_AMPLITUDE_DEG = 0.55f
     const val REORDER_GRAB_SCALE_BOOST = 1.065f
     const val REORDER_SLIDE_MS = 260L
+    const val LABEL_FADE_MS = 190L
+
+    // Velvety tvOS 26 damped spring curves
+    const val TILE_FOCUS_IN_OMEGA = 16.5f
+    const val TILE_FOCUS_IN_DAMPING = 0.86f
+    const val TILE_FOCUS_OUT_OMEGA = 19.5f
+    const val TILE_FOCUS_OUT_DAMPING = 0.94f
+    const val TILE_TILT_OMEGA = 16f
+    const val TILE_TILT_DAMPING = 0.86f
+    const val DOCK_SCROLL_OMEGA = 13.5f
+    const val DOCK_SCROLL_DAMPING = 0.94f
+    const val LIBRARY_SCROLL_OMEGA = 13.5f
+    const val LIBRARY_SCROLL_DAMPING = 0.95f
 
     val focusInterpolator: Interpolator = PathInterpolator(0.20f, 0.80f, 0.20f, 1.0f)
     val blurInterpolator: Interpolator = PathInterpolator(0.40f, 0.0f, 0.60f, 1.0f)

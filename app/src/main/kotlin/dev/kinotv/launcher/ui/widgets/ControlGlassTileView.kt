@@ -67,14 +67,11 @@ internal class ControlGlassTileView(
         set(value) { if (field != value) { field = value; invalidate() } }
     var accentIconColor: Int? = null
 
-    override val castsFocusShadow: Boolean
-        get() = controlFocused && !highContrast
+    override val castsFocusShadow: Boolean = false
 
-    override val castsAmbientShadow: Boolean
-        get() = !controlFocused && !highContrast
+    override val castsAmbientShadow: Boolean = false
 
-    override val ambientShadowAlphaMultiplier: Float
-        get() = if (activeTab) 0.50f else 0.44f
+    override val ambientShadowAlphaMultiplier: Float = 0f
 
     override val shadowCornerRadiusVirtual: Float
         get() = cornerRadiusVirtual
@@ -145,11 +142,11 @@ internal class ControlGlassTileView(
         } else null
 
         if (controlFocused) {
-            fillPaint.color = if (highContrast || reduceTransparency) Theme.BUTTON_FOCUSED else 0xECFFFFFF.toInt()
+            fillPaint.color = if (highContrast || reduceTransparency) Theme.BUTTON_FOCUSED else 0xFFFFFFFF.toInt()
             canvas.drawRect(rectF, fillPaint)
         } else if (activeTab) {
             // Apple tvOS 26 active Control Center tab in header: crisp bright white circle with dark glyph
-            fillPaint.color = 0xF5FFFFFF.toInt()
+            fillPaint.color = 0xFFFFFFFF.toInt()
             canvas.drawRect(rectF, fillPaint)
         } else {
             fillPaint.color = when {
@@ -175,26 +172,29 @@ internal class ControlGlassTileView(
 
         canvas.restoreToCount(save)
 
-        // Specular Rim / Focus ring
-        val sw = when {
-            controlFocused -> (if (highContrast || reduceMotion) 4f else 1.8f) * stageScale
-            activeTab -> (if (highContrast) 2.5f else 1.2f) * stageScale
-            else -> (if (highContrast) 2f else 1.35f) * stageScale
-        }.coerceAtLeast(1f)
-        val half = sw / 2f
-        rimPaint.strokeWidth = sw
-        if (controlFocused || activeTab || highContrast) {
-            rimPaint.shader = null
-            rimPaint.color = when {
-                controlFocused -> Theme.FOCUS_STROKE
-                activeTab -> 0xFFFFFFFF.toInt()
-                else -> 0xA8FFFFFF.toInt()
+        // Specular Rim (quiet glass border when unfocused; crisp 4px ring only for High Contrast / Reduce Motion)
+        val drawRim = !controlFocused || highContrast || reduceMotion
+        if (drawRim) {
+            val sw = when {
+                controlFocused -> 4f * stageScale
+                activeTab -> (if (highContrast) 2.5f else 1.0f) * stageScale
+                else -> (if (highContrast) 2f else 1.35f) * stageScale
+            }.coerceAtLeast(1f)
+            val half = sw / 2f
+            rimPaint.strokeWidth = sw
+            if (controlFocused || activeTab || highContrast) {
+                rimPaint.shader = null
+                rimPaint.color = when {
+                    controlFocused -> Theme.FOCUS_STROKE
+                    activeTab -> 0xFFFFFFFF.toInt()
+                    else -> 0xA8FFFFFF.toInt()
+                }
+            } else {
+                rimPaint.shader = cachedRim
             }
-        } else {
-            rimPaint.shader = cachedRim
+            rectF.set(half, half, w - half, h - half)
+            canvas.drawRoundRect(rectF, (r - half).coerceAtLeast(0f), (r - half).coerceAtLeast(0f), rimPaint)
         }
-        rectF.set(half, half, w - half, h - half)
-        canvas.drawRoundRect(rectF, (r - half).coerceAtLeast(0f), (r - half).coerceAtLeast(0f), rimPaint)
     }
 
     private fun drawLargeSquare(canvas: Canvas, w: Float, h: Float, fg: Int, iconColor: Int) {

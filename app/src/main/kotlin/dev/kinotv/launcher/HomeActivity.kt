@@ -84,6 +84,7 @@ class HomeActivity : Activity() {
 
         val initialLayout = Layout.safeDefault(locale = activeLocaleTag, onboarded = false)
         val initialState = UiState.initial(initialLayout, appGraph.capabilities)
+            .copy(customFontName = Theme.activeCustomFontName)
 
         sceneHost = SceneHost(
             context = this,
@@ -124,7 +125,10 @@ class HomeActivity : Activity() {
                 sceneHost.runLaunchTransition(store.state, onDispatch)
             },
             onLaunchFailedVisualReset = { sceneHost.resetLaunchMorph() },
-            onPickProfilePhoto = ::startPickProfilePhoto
+            onPickProfilePhoto = ::startPickProfilePhoto,
+            onImportCustomFontFromFolder = ::importCustomFontFromFolder,
+            onPickCustomFontFile = ::startPickCustomFontFile,
+            onResetCustomFont = ::resetCustomFont
         )
         localStore = Store(
             initialState = initialState,
@@ -329,6 +333,24 @@ class HomeActivity : Activity() {
     @Deprecated("Using framework Activity result without adding AndroidX dependency")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_CUSTOM_FONT) {
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) return
+            Thread {
+                val imported = dev.kinotv.launcher.storage.FontStorage.importFromUri(applicationContext, uri)
+                mainHandler.post {
+                    if (isDestroyed) return@post
+                    if (imported != null) {
+                        Theme.reloadFonts(applicationContext)
+                        store.dispatch(Action.CustomFontChanged(Theme.activeCustomFontName, showToast = true))
+                        invalidateStageRecursive()
+                    } else {
+                        store.dispatch(Action.CustomFontNotFound)
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode != REQ_PICK_AVATAR_PHOTO) return
         val profileId = pendingPhotoProfileId ?: return
         pendingPhotoProfileId = null
@@ -347,6 +369,53 @@ class HomeActivity : Activity() {
         }.start()
     }
 
+    private fun importCustomFontFromFolder() {
+        Thread {
+            val imported = dev.kinotv.launcher.storage.FontStorage.importFromDropIn(applicationContext)
+            mainHandler.post {
+                if (isDestroyed) return@post
+                if (imported != null) {
+                    Theme.reloadFonts(applicationContext)
+                    store.dispatch(Action.CustomFontChanged(Theme.activeCustomFontName, showToast = true))
+                    invalidateStageRecursive()
+                } else {
+                    store.dispatch(Action.CustomFontNotFound)
+                }
+            }
+        }.start()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startPickCustomFontFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "application/octet-stream")
+            )
+        }
+        try {
+            startActivityForResult(intent, REQ_PICK_CUSTOM_FONT)
+        } catch (_: android.content.ActivityNotFoundException) {
+            importCustomFontFromFolder()
+        }
+    }
+
+    private fun resetCustomFont() {
+        dev.kinotv.launcher.storage.FontStorage.resetToBuiltIn(applicationContext)
+        Theme.reloadFonts(applicationContext)
+        store.dispatch(Action.CustomFontChanged(null, showToast = true))
+        invalidateStageRecursive()
+    }
+
+    private fun invalidateStageRecursive() {
+        for (i in 0 until stage.childCount) {
+            stage.getChildAt(i).invalidate()
+        }
+        stage.invalidate()
+    }
+
     private fun scheduleNextMinuteTick() {
         mainHandler.removeCallbacks(minuteTickRunnable)
         val now = System.currentTimeMillis()
@@ -357,5 +426,6 @@ class HomeActivity : Activity() {
     companion object {
         const val EXTRA_DEBUG_SCENARIO = "dev.kinotv.DEBUG_SCENARIO"
         private const val REQ_PICK_AVATAR_PHOTO = 6102
+        private const val REQ_PICK_CUSTOM_FONT = 6103
     }
 }

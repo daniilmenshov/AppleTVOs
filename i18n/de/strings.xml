@@ -355,4 +355,15 @@
     <string name="avatar_updated">Profilbild aktualisiert</string>
     <string name="avatar_photo_picker_hint">Foto in den App-Ordner avatars/ legen</string>
     <string name="profile_long_ok_avatar_hint">OK halten — Profilbild ändern</string>
+
+    <!-- M6.10.2e Local custom font loader -->
+    <string name="settings_row_font">Schriftart</string>
+    <string name="settings_font_hint_inter">Aktiv: Inter. Eigene .ttf/.otf-Dateien (z. B. SF Pro) können lokal geladen werden.</string>
+    <string name="settings_font_hint_custom">Aktiv: %1$s (lokale Datei). Inter bleibt als Fallback erhalten.</string>
+    <string name="settings_font_inter">Inter (Standard)</string>
+    <string name="settings_font_load_folder">Aus Ordner fonts/ laden</string>
+    <string name="settings_font_pick_file">Datei .ttf / .otf wählen</string>
+    <string name="font_updated">Schriftart aktualisiert</string>
+    <string name="font_reset">Inter wiederhergestellt</string>
+    <string name="font_not_found">Keine Schriftdateien in fonts/ gefunden</string>
 </resources>

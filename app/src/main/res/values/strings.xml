@@ -355,4 +355,15 @@
     <string name="avatar_updated">Аватар обновлён</string>
     <string name="avatar_photo_picker_hint">Поместите фото в папку приложения avatars/</string>
     <string name="profile_long_ok_avatar_hint">Долгое OK — сменить аватар</string>
+
+    <!-- M6.10.2e Local custom font loader -->
+    <string name="settings_row_font">Шрифт интерфейса</string>
+    <string name="settings_font_hint_inter">Сейчас: встроенный Inter. Можно загрузить свой .ttf / .otf (например, SF Pro) локально.</string>
+    <string name="settings_font_hint_custom">Сейчас: %1$s (локальный файл). Встроенный Inter сохранён как резервный.</string>
+    <string name="settings_font_inter">Inter (встроенный)</string>
+    <string name="settings_font_load_folder">Загрузить из папки fonts/</string>
+    <string name="settings_font_pick_file">Выбрать файл .ttf / .otf</string>
+    <string name="font_updated">Шрифт обновлён</string>
+    <string name="font_reset">Возвращён шрифт Inter</string>
+    <string name="font_not_found">Файлы шрифта не найдены в fonts/</string>
 </resources>

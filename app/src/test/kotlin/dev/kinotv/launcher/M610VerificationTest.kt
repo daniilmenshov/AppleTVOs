@@ -153,15 +153,15 @@ class M610VerificationTest {
 
     @Test
     fun motionConstantsLaunchMorphAndWiggleClock() {
-        assertEquals(185L, Motion.FOCUS_MS)
-        assertEquals(140L, Motion.BLUR_MS)
+        assertEquals(260L, Motion.FOCUS_MS)
+        assertEquals(210L, Motion.BLUR_MS)
         assertEquals(70L, Motion.PRESS_DOWN_MS)
         assertEquals(100L, Motion.PRESS_UP_MS)
         assertEquals(0.965f, Motion.PRESS_SCALE, 0.0001f)
-        assertEquals(220L, Motion.HERO_FADE_MS)
-        assertEquals(330L, Motion.DOCK_GRID_MS)
-        assertEquals(215L, Motion.PANEL_IN_MS)
-        assertEquals(160L, Motion.PANEL_OUT_MS)
+        assertEquals(320L, Motion.HERO_FADE_MS)
+        assertEquals(440L, Motion.DOCK_GRID_MS)
+        assertEquals(280L, Motion.PANEL_IN_MS)
+        assertEquals(220L, Motion.PANEL_OUT_MS)
         assertEquals(260L, Motion.LAUNCH_EXPAND_MS)
         assertEquals(0f, Motion.LAUNCH_DISPATCH_FRACTION, 0.0001f)
         assertEquals(480L, Motion.WIGGLE_PERIOD_MS)

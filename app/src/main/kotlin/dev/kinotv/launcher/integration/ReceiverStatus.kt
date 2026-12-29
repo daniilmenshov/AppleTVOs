@@ -37,6 +37,7 @@ class ReceiverStatus(
     }
     private val deviceLabel = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 56f }
     private val panel = SidePanel(context, stage, maxRows = 3)
+    private val s14Spinner = dev.kinotv.launcher.ui.widgets.AppleSpinnerView(context)
     private val stateLabel = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 32f }
 
     // S15 Pairing dialog
@@ -45,6 +46,7 @@ class ReceiverStatus(
     private val pairTitle = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
     private val pairHint = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 38f }
     private val pairCode = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 110f; centered = true }
+    private val s15Spinner = dev.kinotv.launcher.ui.widgets.AppleSpinnerView(context)
     private val pairCancel = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
 
     // S16 Streaming bar
@@ -68,6 +70,7 @@ class ReceiverStatus(
         stage.addNode(screenTile, "screen", 154, 306, 620, 348, zOrder = 3f)
         stage.addNode(deviceLabel, "device", 152, 700, 700, 90, zOrder = 3f)
         panel.attach(withScrim = false)
+        stage.addNode(s14Spinner, "stateSpinner", 1230, 648, 44, 44, zOrder = 6.3f)
         stage.addNode(stateLabel, "state", 1230, 640, 570, 64, zOrder = 6.3f)
 
         // S15
@@ -76,6 +79,7 @@ class ReceiverStatus(
         stage.addNode(pairTitle, "title", 490, 270, 920, 84, zOrder = 7.2f)
         stage.addNode(pairHint, "hint", 490, 400, 934, 60, zOrder = 7.2f)
         stage.addNode(pairCode, "code", 500, 480, 920, 150, zOrder = 7.2f)
+        stage.addNode(s15Spinner, "pairSpinner", 930, 628, 60, 60, zOrder = 7.2f)
         stage.addNode(pairCancel, "cancel", 716, 716, 488, 90, zOrder = 7.2f)
 
         // S16
@@ -91,12 +95,21 @@ class ReceiverStatus(
         setS16Visible(visible)
     }
 
+    fun stopSpinners() {
+        s14Spinner.stop()
+        s15Spinner.stop()
+    }
+
     private fun setS14Visible(visible: Boolean) {
         val v = if (visible) View.VISIBLE else View.GONE
         title.visibility = v
         screenTile.visibility = v
         deviceLabel.visibility = v
         panel.setVisible(visible)
+        if (!visible) {
+            s14Spinner.stop()
+            s14Spinner.visibility = View.GONE
+        }
         stateLabel.visibility = v
     }
 
@@ -107,6 +120,10 @@ class ReceiverStatus(
         pairTitle.visibility = v
         pairHint.visibility = v
         pairCode.visibility = v
+        if (!visible) {
+            s15Spinner.stop()
+            s15Spinner.visibility = View.GONE
+        }
         pairCancel.visibility = v
     }
 
@@ -168,6 +185,20 @@ class ReceiverStatus(
 
                 // Honest status only — NEVER claim ADVERTISED/STREAMING without confirmed registration/IPC
                 val snap = state.receiverStatus
+                val showS14Spinner = snap.state == ReceiverConnectionState.STARTING ||
+                    snap.state == ReceiverConnectionState.PAIRING ||
+                    snap.state == ReceiverConnectionState.CONNECTING
+                s14Spinner.visibility = if (showS14Spinner) View.VISIBLE else View.GONE
+                s14Spinner.reduceMotion = appearance.reduceMotion
+                s14Spinner.systemAnimatorScale = state.capabilities.systemAnimatorScale
+                if (showS14Spinner) {
+                    s14Spinner.spinnerColor = Theme.TEXT_SECONDARY
+                    s14Spinner.start()
+                    stage.updateNodeRect(stateLabel, 1286, 640, 514, 64, zOrder = 6.3f)
+                } else {
+                    s14Spinner.stop()
+                    stage.updateNodeRect(stateLabel, 1230, 640, 570, 64, zOrder = 6.3f)
+                }
                 stateLabel.text = when {
                     snap.state == ReceiverConnectionState.MISSING -> str("receiver_state_missing")
                     snap.state == ReceiverConnectionState.STOPPING -> str("receiver_state_stopping")
@@ -205,6 +236,17 @@ class ReceiverStatus(
                     "• • • •"
                 }
                 pairCode.stageScale = scale
+                val showS15Spinner = state.receiverStatus.state == ReceiverConnectionState.PAIRING ||
+                    state.receiverStatus.state == ReceiverConnectionState.CONNECTING
+                s15Spinner.visibility = if (showS15Spinner) View.VISIBLE else View.GONE
+                s15Spinner.reduceMotion = appearance.reduceMotion
+                s15Spinner.systemAnimatorScale = state.capabilities.systemAnimatorScale
+                if (showS15Spinner) {
+                    s15Spinner.spinnerColor = Theme.TEXT_SECONDARY
+                    s15Spinner.start()
+                } else {
+                    s15Spinner.stop()
+                }
                 pairCancel.title = str("receiver_pair_cancel")
                 pairCancel.bgColor = Theme.BUTTON
                 pairCancel.tileFocused = true

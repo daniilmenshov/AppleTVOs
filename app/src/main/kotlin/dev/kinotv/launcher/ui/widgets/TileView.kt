@@ -351,10 +351,14 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             press.reset(1f)
             isPressActive = false
         } else {
-            focus.retarget(target, if (tileFocused) 26f else 32f, if (tileFocused) 0.88f else 1f)
+            focus.retarget(
+                target,
+                if (tileFocused) Motion.TILE_FOCUS_IN_OMEGA else Motion.TILE_FOCUS_OUT_OMEGA,
+                if (tileFocused) Motion.TILE_FOCUS_IN_DAMPING else Motion.TILE_FOCUS_OUT_DAMPING
+            )
             if (tileFocused && direction != 0f && !highContrast) {
                 tilt.impulse(direction.coerceIn(-1f, 1f) * 48f)
-                tilt.retarget(0f, 24f, .85f)
+                tilt.retarget(0f, Motion.TILE_TILT_OMEGA, Motion.TILE_TILT_DAMPING)
             } else if (!tileFocused) {
                 tilt.reset(0f)
                 if (isPressActive) {

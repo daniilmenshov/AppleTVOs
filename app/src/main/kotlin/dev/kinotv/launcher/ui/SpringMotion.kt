@@ -64,12 +64,13 @@ internal class SpringValue(initial: Float) {
 
 /** Android's animation clock applies the system scale once. Retargeting keeps velocity. */
 internal class SpringFrames(
+    private val maxDurationMs: Long = 650L,
     private val finish: () -> Unit,
     private val update: (Float) -> Boolean
 ) {
     private var lastTime = 0L
     private val clock = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 500L
+        duration = maxDurationMs
         interpolator = LinearInterpolator()
         addUpdateListener { animator ->
             val time = animator.currentPlayTime

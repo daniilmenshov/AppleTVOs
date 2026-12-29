@@ -187,6 +187,7 @@ class DockView(
     private var slideAnimator: ValueAnimator? = null
     private val slideStartX = FloatArray(Profile.PIN_COUNT)
     private val bindSeq = AtomicLong(1L)
+    private var lastScale = 1f
 
     fun attach() {
         if (attached) return
@@ -237,11 +238,14 @@ class DockView(
     ) {
         val positionModeChanged = this.libraryMode != libraryMode
         this.libraryMode = libraryMode
+        this.lastScale = scale
         if (positionModeChanged) {
             if (libraryMode) {
                 stage.updateNodeRect(plate, 39, 20, 1832, 200, zOrder = 3f)
             } else {
                 stage.updateNodeRect(plate, 39, 784, 1832, 230, zOrder = 3f)
+                plate.translationY = 0f
+                tiles.forEach { it.translationY = 0f }
             }
         }
         plate.stageScale = scale
@@ -458,14 +462,29 @@ class DockView(
         stage.updateNodeRect(tile, x, y, w, h, zOrder = if (t > 0.05f) 5f else 4f)
     }
 
+    /** Translates the docked top row smoothly upward as Library scrolls row-by-row. */
+    fun applyLibraryScrollY(offsetPx: Float) {
+        if (!libraryMode) return
+        val hiddenOffscreen = offsetPx <= -245f * lastScale
+        val vis = if (hiddenOffscreen) View.GONE else View.VISIBLE
+        if (plate.visibility != vis) plate.visibility = vis
+        plate.translationY = offsetPx
+        for (tile in tiles) {
+            if (tile.visibility != vis) tile.visibility = vis
+            tile.translationY = offsetPx
+        }
+    }
+
     fun cancelAnimations() {
         slideAnimator?.cancel()
         slideAnimator = null
         lastReorderPins = null
         contentKey = null
+        plate.translationY = 0f
         tiles.forEach {
             it.animate().cancel()
             it.translationX = 0f
+            it.translationY = 0f
             it.resetPressImmediate()
         }
         geometryInitialized = false
