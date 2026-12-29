@@ -333,4 +333,26 @@
     <!-- M6.10.1 Capsule two-node accessibility -->
     <string name="a11y_capsule_controls">Центр управления</string>
     <string name="a11y_capsule_avatar_fmt">Профили, %1$s</string>
+
+    <!-- M6.10.2d Avatar system & S10b picker -->
+    <string name="settings_row_avatar">Аватар профиля</string>
+    <string name="settings_avatar_hint">Memoji, животные, инициалы или своё фото</string>
+    <string name="settings_avatar_choose">Выбрать аватар</string>
+    <string name="avatar_picker_title">Аватар · %1$s</string>
+    <string name="avatar_picker_hint">Выберите Memoji, животное, инициалы или своё фото</string>
+    <string name="avatar_memoji_1">Портрет 1</string>
+    <string name="avatar_memoji_2">Портрет 2</string>
+    <string name="avatar_animal_cat">Кот</string>
+    <string name="avatar_animal_dog">Щенок</string>
+    <string name="avatar_animal_mouse">Мышка</string>
+    <string name="avatar_animal_frog">Лягушка</string>
+    <string name="avatar_animal_fox">Лиса</string>
+    <string name="avatar_animal_panda">Панда</string>
+    <string name="avatar_initials">Инициалы</string>
+    <string name="avatar_custom_photo">Своё фото</string>
+    <string name="avatar_btn_initials_color">Цвет инициалов</string>
+    <string name="avatar_btn_pick_photo">Выбрать своё фото</string>
+    <string name="avatar_updated">Аватар обновлён</string>
+    <string name="avatar_photo_picker_hint">Поместите фото в папку приложения avatars/</string>
+    <string name="profile_long_ok_avatar_hint">Долгое OK — сменить аватар</string>
 </resources>

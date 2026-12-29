@@ -88,6 +88,7 @@ class Recovery(
             r.bgColor = Theme.BUTTON
             r.tileFocused = i == focusIdx
             r.highContrast = appearance.highContrast
+            r.reduceTransparency = appearance.reduceTransparency
             r.reduceMotion = appearance.reduceMotion
             r.stageScale = scale
             r.contentDescription = labels[i]

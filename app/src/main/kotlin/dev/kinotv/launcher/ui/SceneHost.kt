@@ -17,6 +17,7 @@ import dev.kinotv.launcher.integration.ReceiverStatus
 import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.storage.ImageCache
 import dev.kinotv.launcher.system.LaunchTransitionOptions
+import dev.kinotv.launcher.ui.screens.AvatarPicker
 import dev.kinotv.launcher.ui.screens.Control
 import dev.kinotv.launcher.ui.screens.Folder
 import dev.kinotv.launcher.ui.screens.Home
@@ -58,7 +59,7 @@ class SceneHost(
     iconLoader: AppIconLoader = AppIconLoader(context, imageCache, queryPackageManager = false)
 ) {
     private enum class ScreenSlot {
-        SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, RECENTS, SEARCH, CONTROL, PROFILE_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
+        SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, RECENTS, SEARCH, CONTROL, PROFILE_PICKER, AVATAR_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
     }
 
     enum class ExternalLaunchTransitionMode {
@@ -79,6 +80,7 @@ class SceneHost(
     private val searchScreen = Search(context, stage, str, strFmt)
     private val controlScreen = Control(context, stage, heroView.glass, str, strFmt)
     private val profilePickerScreen = ProfilePicker(context, stage, str)
+    private val avatarPickerScreen = AvatarPicker(context, stage, heroView.glass, str, strFmt)
     private val preferencesScreen = Preferences(context, stage, str, strFmt)
     private val recoveryScreen = Recovery(context, stage, str)
     private val receiverScreen = ReceiverStatus(context, stage, str)
@@ -89,12 +91,13 @@ class SceneHost(
     private val saverClock = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 116f; tabularNums = true }
     private val saverDate = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 36f }
 
-    // z8 transient toast
+    // z8 transient Liquid Glass v2 toast
     private val toastPill = TileView(context).apply {
         isButton = false
-        cornerRadiusVirtual = 26f
+        isGlassToast = true
+        cornerRadiusVirtual = 34f
         textSizeVirtual = 28f
-        bgColor = 0xE6192233.toInt()
+        bgColor = 0x52101B29
         drawStrokeWhenUnfocused = true
     }
 
@@ -162,6 +165,7 @@ class SceneHost(
         searchScreen.attach()
         controlScreen.attach()
         profilePickerScreen.attach()
+        avatarPickerScreen.attach()
         preferencesScreen.attach()
         recoveryScreen.attach()
         receiverScreen.attach()
@@ -175,10 +179,33 @@ class SceneHost(
         for (i in 0 until stage.childCount) {
             (stage.getChildAt(i) as? GlassPlate)?.backdrop = heroView.glass
         }
+        fun attachGlass(v: TileView) {
+            v.glassBackdrop = heroView.glass
+            val vr = (v.layoutParams as? StageLayout.LayoutParams)?.virtualRect ?: return
+            v.glassVirtualX = vr.x
+            v.glassVirtualY = vr.y
+            v.glassVirtualW = vr.w
+            v.glassVirtualH = vr.h
+        }
+        attachGlass(toastPill)
+        attachGlass(homeScreen.actionsBtn)
+        attachGlass(libraryScreen.actionsBtn)
+        attachGlass(libraryScreen.emptyBtn)
+        attachGlass(shelfScreen.openBtn)
+        attachGlass(shelfScreen.downBtn)
+        attachGlass(searchScreen.keyGrid.queryBox)
+        searchScreen.keyGrid.keys.forEach(::attachGlass)
+        searchScreen.keyGrid.funcKeys.forEach(::attachGlass)
+        searchScreen.keyGrid.results.forEach(::attachGlass)
+        preferencesScreen.values.forEach(::attachGlass)
+        attachGlass(preferencesScreen.sample)
+
         heroView.onGlassChanged = {
             for (i in 0 until stage.childCount) {
                 val child = stage.getChildAt(i)
-                if (child.visibility == View.VISIBLE && (child is GlassPlate || child is dev.kinotv.launcher.ui.widgets.ControlGlassTileView)) {
+                if (child.visibility == View.VISIBLE &&
+                    (child is GlassPlate || child is dev.kinotv.launcher.ui.widgets.ControlGlassTileView || (child is TileView && child.glassBackdrop != null))
+                ) {
                     child.invalidate()
                 }
             }
@@ -212,6 +239,7 @@ class SceneHost(
             ScreenSlot.SEARCH -> searchScreen.setVisible(visible)
             ScreenSlot.CONTROL -> controlScreen.setVisible(visible)
             ScreenSlot.PROFILE_PICKER -> profilePickerScreen.setVisible(visible)
+            ScreenSlot.AVATAR_PICKER -> avatarPickerScreen.setVisible(visible)
             ScreenSlot.PREFERENCES -> preferencesScreen.setVisible(visible)
             ScreenSlot.RECOVERY -> recoveryScreen.setVisible(visible)
             ScreenSlot.RECEIVER -> receiverScreen.setVisible(visible)
@@ -236,6 +264,7 @@ class SceneHost(
         RouteId.S08 -> ScreenSlot.SEARCH
         RouteId.S09 -> ScreenSlot.CONTROL
         RouteId.S10 -> ScreenSlot.PROFILE_PICKER
+        RouteId.S10b -> ScreenSlot.AVATAR_PICKER
         RouteId.S11, RouteId.S12 -> ScreenSlot.PREFERENCES
         RouteId.S13, RouteId.S17, RouteId.S25b -> ScreenSlot.SHEET
         RouteId.S14, RouteId.S15, RouteId.S16 -> ScreenSlot.RECEIVER
@@ -436,10 +465,16 @@ class SceneHost(
                 else -> 48 to 68
             }
             stage.updateNodeRect(toastPill, 460, toastY, 1000, toastH, zOrder = 8.50f)
+            toastPill.glassVirtualX = 460
+            toastPill.glassVirtualY = toastY
+            toastPill.glassVirtualW = 1000
+            toastPill.glassVirtualH = toastH
+            toastPill.cornerRadiusVirtual = toastH / 2f
             toastPill.visibility = View.VISIBLE
             toastPill.title = if (toast.arg != null) strFmt(toast.key, arrayOf(toast.arg!!)) else str(toast.key)
             toastPill.stageScale = scale
             toastPill.highContrast = app.highContrast
+            toastPill.reduceTransparency = app.reduceTransparency
         } else {
             toastPill.visibility = View.GONE
         }
@@ -492,6 +527,7 @@ class SceneHost(
             RouteId.S08 -> searchScreen.bind(state, model.searchResults, app, scale)
             RouteId.S09 -> controlScreen.bind(state, app, scale, model.timeText)
             RouteId.S10 -> profilePickerScreen.bind(state, app, scale, snap = snap)
+            RouteId.S10b -> avatarPickerScreen.bind(state, app, scale, heroBmp)
             RouteId.S11, RouteId.S12 -> preferencesScreen.bind(state, model.itemsById, app, scale, heroBmp)
             RouteId.S13 -> {
                 sheet.bindS13(
@@ -568,6 +604,7 @@ class SceneHost(
             ScreenSlot.FOLDER -> folderScreen.modalViews()
             ScreenSlot.RECENTS -> recentsScreen.modalViews()
             ScreenSlot.CONTROL -> controlScreen.panelViews()
+            ScreenSlot.AVATAR_PICKER -> avatarPickerScreen.modalViews()
             ScreenSlot.RECOVERY -> recoveryScreen.modalViews()
             ScreenSlot.SHEET -> sheet.modalViews()
             else -> return
@@ -640,6 +677,10 @@ class SceneHost(
             }
             activeRoute == RouteId.S10 -> {
                 val targets = profilePickerScreen.contentViews().filter { it.visibility == View.VISIBLE }
+                animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
+            }
+            activeRoute == RouteId.S10b -> {
+                val targets = avatarPickerScreen.modalViews().filter { it.visibility == View.VISIBLE }
                 animateScaleAlpha(targets, 0.96f, Motion.PANEL_IN_MS, Motion.focusInterpolator, reduceMotion, sysScale)
             }
             activeRoute == RouteId.S05 || activeRoute == RouteId.S05b || activeRoute == RouteId.S05c -> {
@@ -1053,6 +1094,7 @@ class SceneHost(
         RouteId.S06b,
         RouteId.S07,
         RouteId.S09,
+        RouteId.S10b,
         RouteId.S13,
         RouteId.S15,
         RouteId.S17,

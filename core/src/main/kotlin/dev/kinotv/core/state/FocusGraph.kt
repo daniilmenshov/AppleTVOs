@@ -50,6 +50,8 @@ object FocusGraph {
     const val S09_RECOVERY = "ctrl_recovery"
     const val S09_PROFILES = "ctrl_profiles"
     const val PROFILE_ADD = "profile_add"
+    const val AVATAR_BTN_COLOR = "avatar_btn_color"
+    const val AVATAR_BTN_PHOTO = "avatar_btn_photo"
 
     fun profileNode(index: Int): String = "profile$index"
     fun profileIndex(node: String): Int? = node.removePrefix("profile").toIntOrNull()?.takeIf { node.startsWith("profile") && it >= 0 }

@@ -79,6 +79,7 @@ class Setup(
             row0.tileFocused = focusNode == "row0"
             row0.stageScale = scale
             row0.highContrast = appearance.highContrast
+            row0.reduceTransparency = appearance.reduceTransparency
             row0.reduceMotion = appearance.reduceMotion
             row0.drawStrokeWhenUnfocused = true
 
@@ -90,6 +91,7 @@ class Setup(
             row1.tileFocused = focusNode == "row1"
             row1.stageScale = scale
             row1.highContrast = appearance.highContrast
+            row1.reduceTransparency = appearance.reduceTransparency
             row1.reduceMotion = appearance.reduceMotion
             row1.drawStrokeWhenUnfocused = true
 
@@ -108,6 +110,7 @@ class Setup(
                 row0.tileFocused = focusNode == "row0"
                 row0.stageScale = scale
                 row0.highContrast = appearance.highContrast
+                row0.reduceTransparency = appearance.reduceTransparency
                 row0.reduceMotion = appearance.reduceMotion
                 row0.drawStrokeWhenUnfocused = true
 
@@ -117,6 +120,7 @@ class Setup(
                 row1.tileFocused = focusNode == "row1"
                 row1.stageScale = scale
                 row1.highContrast = appearance.highContrast
+                row1.reduceTransparency = appearance.reduceTransparency
                 row1.reduceMotion = appearance.reduceMotion
 
                 hint.text = str("setup_hint_step1")
@@ -138,6 +142,7 @@ class Setup(
                 row1.tileFocused = true
                 row1.stageScale = scale
                 row1.highContrast = appearance.highContrast
+                row1.reduceTransparency = appearance.reduceTransparency
                 row1.reduceMotion = appearance.reduceMotion
 
                 hint.text = str("setup_hint_step2")
@@ -159,6 +164,7 @@ class Setup(
                 row1.tileFocused = true
                 row1.stageScale = scale
                 row1.highContrast = appearance.highContrast
+                row1.reduceTransparency = appearance.reduceTransparency
                 row1.reduceMotion = appearance.reduceMotion
 
                 hint.text = str("setup_hint_step3")

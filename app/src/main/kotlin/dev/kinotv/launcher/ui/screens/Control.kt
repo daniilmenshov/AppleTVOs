@@ -265,6 +265,8 @@ internal class Control(
         val activePalette = Theme.avatarPalette(activeProfile.id, profileIds)
         tabProfiles.visibility = View.VISIBLE
         tabProfiles.initial = activeProfile.avatarInitial
+        tabProfiles.monogram = activeProfile.avatarMonogram
+        tabProfiles.avatarSpec = activeProfile.avatar
         tabProfiles.profileId = activeProfile.id
         tabProfiles.profileIds = profileIds
         tabProfiles.gradientTop = activePalette.top
@@ -402,6 +404,8 @@ internal class Control(
                 val palette = Theme.avatarPalette(p.id, profileIds)
                 avatar.isAddButton = false
                 avatar.initial = p.avatarInitial
+                avatar.monogram = p.avatarMonogram
+                avatar.avatarSpec = p.avatar
                 avatar.profileId = p.id
                 avatar.profileIds = profileIds
                 avatar.gradientTop = palette.top

@@ -14,6 +14,7 @@ object RouteId {
     const val S08 = "S08"
     const val S09 = "S09"
     const val S10 = "S10"
+    const val S10b = "S10b"
     const val S11 = "S11"
     const val S12 = "S12"
     const val S13 = "S13"

@@ -129,6 +129,17 @@ class KinoReducer(
                 s.copy(ytMusicStrategy = a.strategy)
             )
             is Action.RemoveRecent -> onRemoveRecent(s, a.itemId)
+            is Action.ProfileAvatarSelected -> onProfileAvatarSelected(s, a.profileId, a.avatarSpec)
+            is Action.ProfilePhotoPickerUnavailable -> {
+                val reqId = s.nextRequestId
+                Transition(
+                    s.copy(
+                        toast = ToastMessage("avatar_photo_picker_hint", id = reqId),
+                        nextRequestId = reqId + 1
+                    ),
+                    listOf(Effect.ShowToast("avatar_photo_picker_hint", 4000L))
+                )
+            }
             is Action.StartupFailure -> onStartupFailure(s, a.elapsedMs, a.reason)
             is Action.DebugOpenScenario -> onDebugOpenScenario(s, a.screenId)
         }
@@ -497,6 +508,7 @@ class KinoReducer(
             RouteId.S08 -> moveS08(s, dir)
             RouteId.S09 -> moveS09(s, dir)
             RouteId.S10 -> moveS10(s, dir)
+            RouteId.S10b -> moveS10b(s, dir)
             RouteId.S11 -> moveS11(s, dir)
             RouteId.S12 -> moveVerticalMenu(s, S12_ROW_COUNT, dir)
             RouteId.S13 -> moveTwoButtons(s, "open", "cancel", dir)
@@ -523,28 +535,8 @@ class KinoReducer(
         val node = s.top.focus.node
         if (FocusGraph.isCapsuleNode(node)) {
             return when (dir) {
-                Direction.RIGHT -> if (node == FocusGraph.CAPSULE_CONTROLS) {
-                    Transition(
-                        replaceTop(
-                            s,
-                            s.top.copy(focus = FocusId(RouteId.S02, FocusGraph.CAPSULE_AVATAR, null))
-                        ).copy(userMovedHomeFocus = true)
-                    )
-                } else {
-                    Transition(s)
-                }
-                Direction.LEFT -> if (node == FocusGraph.CAPSULE_AVATAR) {
-                    Transition(
-                        replaceTop(
-                            s,
-                            s.top.copy(focus = FocusId(RouteId.S02, FocusGraph.CAPSULE_CONTROLS, null))
-                        ).copy(userMovedHomeFocus = true)
-                    )
-                } else {
-                    Transition(s)
-                }
+                Direction.LEFT, Direction.RIGHT, Direction.UP -> Transition(s)
                 Direction.DOWN -> if (isRepeat) Transition(s) else restoreDockFromCapsule(s)
-                Direction.UP -> Transition(s)
             }
         }
         if (node == FocusGraph.TILE_EDIT_ACTIONS) {
@@ -1034,8 +1026,15 @@ class KinoReducer(
                 when (dir) {
                     Direction.UP, Direction.DOWN -> {
                         val nextIdx = FocusGraph.moveVerticalList(idx, S11_ROW_COUNT, dir)
+                        val maxFirst = (S11_ROW_COUNT - S11_VISIBLE_ROWS).coerceAtLeast(0)
+                        val curFirst = s.top.firstRow.coerceIn(0, maxFirst)
+                        val nextFirst = when {
+                            nextIdx < curFirst -> nextIdx
+                            nextIdx >= curFirst + S11_VISIBLE_ROWS -> nextIdx - S11_VISIBLE_ROWS + 1
+                            else -> curFirst
+                        }
                         val updated = s.copy(settingsDetailRow = nextIdx)
-                        Transition(replaceTop(updated, updated.top.copy(focus = FocusId(RouteId.S11, FocusGraph.rowNode(nextIdx)))))
+                        Transition(replaceTop(updated, updated.top.copy(focus = FocusId(RouteId.S11, FocusGraph.rowNode(nextIdx)), firstRow = nextFirst)))
                     }
                     Direction.RIGHT -> if (valuesCount > 0) {
                         Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S11, FocusGraph.valueNode(0)))))
@@ -1229,6 +1228,7 @@ class KinoReducer(
             RouteId.S08 -> selectS08(s)
             RouteId.S09 -> selectS09(s)
             RouteId.S10 -> selectS10(s)
+            RouteId.S10b -> selectS10b(s)
             RouteId.S11 -> selectS11(s)
             RouteId.S12 -> selectS12(s)
             RouteId.S13 -> selectS13(s)
@@ -2117,6 +2117,93 @@ class KinoReducer(
         return if (target != null) applySelectedProfile(s, target.id) else onBack(s)
     }
 
+    private fun moveS10b(s: UiState, dir: Direction): Transition {
+        val node = s.top.focus.node
+        val nextNode: String = when {
+            node.startsWith("cell") -> {
+                val idx = (FocusGraph.cellIndex(node) ?: 0).coerceIn(0, 9)
+                val row = idx / 5
+                val col = idx % 5
+                when (dir) {
+                    Direction.LEFT -> FocusGraph.cellNode(row * 5 + (col - 1).coerceAtLeast(0))
+                    Direction.RIGHT -> FocusGraph.cellNode(row * 5 + (col + 1).coerceAtMost(4))
+                    Direction.UP -> if (row == 1) FocusGraph.cellNode(col) else node
+                    Direction.DOWN -> if (row == 0) {
+                        FocusGraph.cellNode(5 + col)
+                    } else {
+                        if (col <= 2) FocusGraph.AVATAR_BTN_COLOR else FocusGraph.AVATAR_BTN_PHOTO
+                    }
+                }
+            }
+            node == FocusGraph.AVATAR_BTN_COLOR -> when (dir) {
+                Direction.RIGHT -> FocusGraph.AVATAR_BTN_PHOTO
+                Direction.UP -> FocusGraph.cellNode(8)
+                else -> node
+            }
+            node == FocusGraph.AVATAR_BTN_PHOTO -> when (dir) {
+                Direction.LEFT -> FocusGraph.AVATAR_BTN_COLOR
+                Direction.UP -> FocusGraph.cellNode(9)
+                else -> node
+            }
+            else -> FocusGraph.cellNode(0)
+        }
+        return if (nextNode == node) Transition(s) else Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S10b, nextNode))))
+    }
+
+    private fun nextInitialsAvatarSpec(currentAvatar: String?, profileId: String, profileIds: Collection<String>): String {
+        val currentIdx = when {
+            currentAvatar?.startsWith("initials:") == true -> currentAvatar.removePrefix("initials:").toIntOrNull()
+            currentAvatar == "initials" -> 0
+            else -> null
+        }
+        val nextIdx = if (currentIdx != null) {
+            (currentIdx + 1) % Profile.INITIALS_PALETTE_COUNT
+        } else {
+            val base = (profileId.hashCode() and Int.MAX_VALUE) % Profile.INITIALS_PALETTE_COUNT
+            if (profileIds.isEmpty()) 0 else base
+        }
+        return "initials:$nextIdx"
+    }
+
+    private fun selectS10b(s: UiState): Transition {
+        val targetId = s.top.argument?.takeIf { it.isNotBlank() } ?: s.activeLayout.activeProfile
+        val profile = s.activeLayout.profiles.firstOrNull { it.id == targetId } ?: return onBack(s)
+        val node = s.top.focus.node
+        return when {
+            node == FocusGraph.AVATAR_BTN_PHOTO || node == FocusGraph.cellNode(9) -> {
+                Transition(s, listOf(Effect.PickProfilePhoto(profile.id)))
+            }
+            node == FocusGraph.AVATAR_BTN_COLOR || node == FocusGraph.cellNode(8) -> {
+                val spec = nextInitialsAvatarSpec(profile.avatar, profile.id, s.activeLayout.profiles.map { it.id })
+                onProfileAvatarSelected(s, profile.id, spec)
+            }
+            node.startsWith("cell") -> {
+                val idx = FocusGraph.cellIndex(node) ?: 0
+                if (idx in 0 until Profile.MEMOJI_COUNT) {
+                    onProfileAvatarSelected(s, profile.id, "memoji:$idx")
+                } else {
+                    Transition(s)
+                }
+            }
+            else -> Transition(s)
+        }
+    }
+
+    private fun onProfileAvatarSelected(s: UiState, profileId: String, avatarSpec: String): Transition {
+        if (!Profile.isValidAvatarSpec(avatarSpec)) return Transition(s)
+        if (s.activeLayout.profiles.none { it.id == profileId }) return Transition(s)
+        val updated = s.activeLayout.copy(
+            profiles = s.activeLayout.profiles.map { p ->
+                if (p.id == profileId) p.copy(avatar = avatarSpec) else p
+            }
+        )
+        val (persisting, reqId) = beginPersist(s, updated)
+        val next = persisting.copy(
+            toast = ToastMessage("avatar_updated", id = reqId)
+        )
+        return Transition(next, listOf(Effect.Persist(updated, reqId), Effect.ShowToast("avatar_updated")))
+    }
+
     private fun selectS11(s: UiState): Transition {
         val node = s.top.focus.node
         if (node.startsWith("row")) {
@@ -2138,6 +2225,15 @@ class KinoReducer(
                     s.copy(settingsDetailRow = 6),
                     listOf(Effect.OpenBootLaunchSettings(s.activeLayout.locale))
                 )
+                8 -> {
+                    val activeId = s.activeLayout.activeProfile
+                    Transition(
+                        s.copy(
+                            settingsDetailRow = 8,
+                            stack = s.stack + Frame(RouteId.S10b, FocusId(RouteId.S10b, FocusGraph.cellNode(0)), argument = activeId)
+                        )
+                    )
+                }
                 else -> {
                     val valuesCount = s11ValuesCount(s.copy(settingsDetailRow = row))
                     val targetFocus = if (valuesCount > 0) FocusId(RouteId.S11, "value0") else FocusId(RouteId.S11, FocusGraph.rowNode(row))
@@ -2197,6 +2293,14 @@ class KinoReducer(
                     val util = utilityItems(s).getOrNull(valIdx - 1) ?: return Transition(s)
                     launchItem(s, util.id)
                 }
+            }
+            8 -> { // Profile Avatar picker
+                val activeId = s.activeLayout.activeProfile
+                Transition(
+                    s.copy(
+                        stack = s.stack + Frame(RouteId.S10b, FocusId(RouteId.S10b, FocusGraph.cellNode(0)), argument = activeId)
+                    )
+                )
             }
             else -> Transition(s)
         }
@@ -2485,6 +2589,25 @@ class KinoReducer(
                         titleKey = "confirm_hide_title",
                         hintKey = "confirm_hide_hint",
                         applyKey = "action_continue"
+                    )
+                )
+            }
+            RouteId.S09 -> {
+                if (s.s09Tab != ControlTab.PROFILES) return Transition(s)
+                val idx = FocusGraph.profileIndex(s.top.focus.node) ?: return Transition(s)
+                val profile = s.activeLayout.profiles.getOrNull(idx) ?: return Transition(s)
+                Transition(
+                    s.copy(
+                        stack = s.stack + Frame(RouteId.S10b, FocusId(RouteId.S10b, FocusGraph.cellNode(0)), argument = profile.id)
+                    )
+                )
+            }
+            RouteId.S10 -> {
+                val idx = FocusGraph.profileIndex(s.top.focus.node) ?: return Transition(s)
+                val profile = s.activeLayout.profiles.getOrNull(idx) ?: return Transition(s)
+                Transition(
+                    s.copy(
+                        stack = s.stack + Frame(RouteId.S10b, FocusId(RouteId.S10b, FocusGraph.cellNode(0)), argument = profile.id)
                     )
                 )
             }
@@ -4193,6 +4316,7 @@ class KinoReducer(
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
                 Frame(RouteId.S10, FocusId(RouteId.S10, FocusGraph.profileNode(activeIdx)))
             }
+            RouteId.S10b -> Frame(RouteId.S10b, FocusId(RouteId.S10b, FocusGraph.cellNode(0)), argument = s.activeLayout.activeProfile)
             RouteId.S11 -> Frame(RouteId.S11, FocusId(RouteId.S11, "row0"))
             RouteId.S12 -> Frame(RouteId.S12, FocusId(RouteId.S12, "row0"))
             RouteId.S13 -> Frame(RouteId.S13, FocusId(RouteId.S13, "open"))
@@ -4548,6 +4672,7 @@ class KinoReducer(
         1 -> Layout.BUILTIN_WALLPAPERS.size
         2 -> s.activeLayout.currentProfile().hidden.size
         7 -> 1 + utilityItems(s).size
+        8 -> 1 // Avatar picker button
         else -> 0
     }
 
@@ -4649,7 +4774,8 @@ class KinoReducer(
         private const val S05C_ROW_COUNT = 2
         private const val S09_ROW_COUNT = 6
         private const val S09_VISIBLE_ROWS = 5
-        private const val S11_ROW_COUNT = 8
+        private const val S11_ROW_COUNT = 9
+        private const val S11_VISIBLE_ROWS = 8
         private const val S12_ROW_COUNT = 6
         private const val S14_ROW_COUNT = 3
         private const val S25_ROW_COUNT = 3

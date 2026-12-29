@@ -74,7 +74,6 @@ class Home(
         add(largeNameBar)
         add(clock.plate)
         add(clock.timeText)
-        add(clock.controlsIcon)
         add(clock.avatar)
         addAll(dock.allViews())
     }
@@ -164,6 +163,7 @@ class Home(
                 actionsBtn.tileFocused = actionsFocused
                 actionsBtn.stageScale = scale
                 actionsBtn.highContrast = appearance.highContrast
+                actionsBtn.reduceTransparency = appearance.reduceTransparency
                 actionsBtn.reduceMotion = appearance.reduceMotion
                 actionsBtn.contentDescription = str("folder_actions_btn")
             } else {
@@ -182,15 +182,17 @@ class Home(
                     appearance = appearance,
                     scale = scale,
                     heroBitmap = heroBitmap,
-                    focused = false,
+                    focused = inCapsule && !suppressVisualFocus,
                     controlsFocused = controlsFocused,
                     avatarFocused = avatarFocused,
                     profileIndex = profileIndex,
                     avatarProfileId = profile.id,
                     profileIds = state.activeLayout.profiles.map { it.id },
                     avatarLabel = profile.title,
-                    controlsLabel = str("a11y_capsule_controls"),
-                    profilesLabel = "${str("control_profiles")}, ${profile.title}"
+                    controlsLabel = "${str("a11y_capsule_controls")}, ${profile.title}",
+                    profilesLabel = "${str("control_profiles")}, ${profile.title}",
+                    avatarSpec = profile.avatar,
+                    avatarMonogram = profile.avatarMonogram
                 )
             }
 
@@ -200,8 +202,7 @@ class Home(
                 stage.updateNodeRect(largeNameBar, 96, barY, 1728, 62, zOrder = 3f)
                 val activeId = profile.pins.getOrNull(focusedSlot)
                 val activeName = when {
-                    focusNode == FocusGraph.CAPSULE_CONTROLS -> str("a11y_capsule_controls")
-                    focusNode == FocusGraph.CAPSULE_AVATAR -> "${str("control_profiles")}: ${profile.title}"
+                    FocusGraph.isCapsuleNode(focusNode) -> "${str("a11y_capsule_controls")}, ${profile.title}"
                     focusNode == FocusGraph.TILE_EDIT_ACTIONS -> str("folder_actions_btn")
                     activeId == null -> str("tile_add")
                     itemsById[activeId] != null -> itemsById[activeId]!!.name

@@ -21,25 +21,22 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Top-right clock capsule matching M6.8 outer geometry & M6.10.1 two-node focus:
- * - Default ("21:41"): clock [1629, 46, 241, 72, r=36]
- * - time [1641, 52, 92, 60, T=32] (never receives focus)
- * - capsule_controls [1740, 54, 56, 56] (opens S09 Controls)
- * - avatar [1804, 52, 60, 60] (opens S09 Profiles)
- * - Longer time strings expand the pill leftward while keeping controls and avatar anchored right.
+ * Top-right closed Liquid Glass v2 clock pill matching Apple tvOS 26 (IMG_2607.png):
+ * - Default ("21:41"): clock [1674, 46, 196, 72, r=36]
+ * - time [1698, 52, 92, 60, T=32] (never receives focus independently)
+ * - avatar [1804, 52, 60, 60] (right edge anchored at 1870)
+ * - No controls icon inside the closed pill; controls/profiles tabs appear only inside opened S09.
+ * - Longer time strings expand the pill leftward while keeping avatar anchored at x=1804.
  */
 class ClockView(context: Context, private val stage: StageLayout) {
-    val plate = GlassPlate(context).apply { cornerRadiusVirtual = 36f }
-    val timeText = LabelView(context).apply {
-        textShadow = false
-        tabularNums = true
+    val plate = GlassPlate(context).apply {
+        cornerRadiusVirtual = 36f
+        clearGlassMode = true
+        castsPlateShadow = true
     }
-    val controlsIcon = CapsuleControlsIconView(context).apply {
-        icon = try {
-            context.getDrawable(R.drawable.ic_panel_controls)?.mutate()
-        } catch (_: Exception) {
-            null
-        }
+    val timeText = LabelView(context).apply {
+        textShadow = true
+        tabularNums = true
     }
     val avatar = AvatarCircleView(context).apply {
         showActiveBadge = false
@@ -48,15 +45,15 @@ class ClockView(context: Context, private val stage: StageLayout) {
 
     private val measurePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private var attached = false
-    private var lastPlateX = 1629
-    private var lastPlateW = 241
+    private var lastPlateX = 1674
+    private var lastPlateW = 196
+    private var lastTextW = 92
 
     fun attach() {
         if (attached) return
         attached = true
-        stage.addNode(plate, "clock", 1629, 46, 241, 72, zOrder = 3f)
-        stage.addNode(timeText, "time", 1641, 52, 92, 60, zOrder = 4f)
-        stage.addNode(controlsIcon, FocusGraph.CAPSULE_CONTROLS, 1740, 54, 56, 56, zOrder = 4f)
+        stage.addNode(plate, "clock", 1674, 46, 196, 72, zOrder = 3f)
+        stage.addNode(timeText, "time", 1698, 52, 92, 60, zOrder = 4f)
         stage.addNode(avatar, "avatar", 1804, 52, 60, 60, zOrder = 4f)
     }
 
@@ -64,7 +61,6 @@ class ClockView(context: Context, private val stage: StageLayout) {
         val v = if (visible) View.VISIBLE else View.GONE
         plate.visibility = v
         timeText.visibility = v
-        controlsIcon.visibility = v
         avatar.visibility = v
     }
 
@@ -72,14 +68,14 @@ class ClockView(context: Context, private val stage: StageLayout) {
         Theme.configureTextPaint(measurePaint, weight = 500, textSizeVirtual = 32f, stageScale = 1f, tabularNums = true)
         val measured = ceil(measurePaint.measureText(timeString)).toInt()
         val textW = measured.coerceAtLeast(92)
-        val plateW = (textW + 149).coerceAtLeast(241)
+        val plateW = (textW + 104).coerceAtLeast(196)
         val plateX = 1870 - plateW
-        if (plateX != lastPlateX || plateW != lastPlateW) {
+        if (plateX != lastPlateX || plateW != lastPlateW || textW != lastTextW) {
             lastPlateX = plateX
             lastPlateW = plateW
+            lastTextW = textW
             stage.updateNodeRect(plate, plateX, 46, plateW, 72)
-            stage.updateNodeRect(timeText, plateX + 12, 52, textW, 60)
-            stage.updateNodeRect(controlsIcon, 1740, 54, 56, 56)
+            stage.updateNodeRect(timeText, plateX + 24, 52, textW, 60)
             stage.updateNodeRect(avatar, 1804, 52, 60, 60)
         }
     }
@@ -98,14 +94,26 @@ class ClockView(context: Context, private val stage: StageLayout) {
         profileIds: List<String> = emptyList(),
         avatarLabel: String? = null,
         controlsLabel: String? = null,
-        profilesLabel: String? = null
+        profilesLabel: String? = null,
+        avatarSpec: String? = null,
+        avatarMonogram: String = ""
     ) {
         updateTimeWidth(timeString)
+        val pillFocused = focused || controlsFocused || avatarFocused
+        val pillScale = if (pillFocused && !appearance.reduceMotion) 1.06f else 1f
+        val pillCenterX = lastPlateX + lastPlateW / 2f
+        val textCenterX = lastPlateX + 24f + lastTextW / 2f
+        val avatarCenterX = 1804f + 30f
+
         plate.stageScale = scale
         plate.reduceTransparency = appearance.reduceTransparency
         plate.highContrast = appearance.highContrast
-        // Outer capsule never highlights as a single block; sub-nodes highlight independently.
-        plate.focused = false
+        plate.clearGlassMode = true
+        plate.castsPlateShadow = true
+        plate.focused = pillFocused
+        plate.scaleX = pillScale
+        plate.scaleY = pillScale
+        plate.translationX = 0f
         plate.updateBackdrop(heroBitmap, lastPlateX, 46, lastPlateW, 72)
 
         timeText.text = timeString
@@ -114,118 +122,60 @@ class ClockView(context: Context, private val stage: StageLayout) {
         timeText.centered = true
         timeText.stageScale = scale
         timeText.color = Theme.TEXT_PRIMARY
-
-        controlsIcon.controlFocused = controlsFocused
-        controlsIcon.highContrast = appearance.highContrast
-        controlsIcon.reduceMotion = appearance.reduceMotion
-        controlsIcon.stageScale = scale
-        val controlsScale = if (controlsFocused && !appearance.reduceMotion) 1.08f else 1f
-        controlsIcon.scaleX = controlsScale
-        controlsIcon.scaleY = controlsScale
-        val controlsLp = controlsIcon.layoutParams as? StageLayout.LayoutParams
-        val targetControlsZ = if (controlsFocused) 5f else 4f
-        if (controlsLp != null && controlsLp.zOrder != targetControlsZ) {
-            controlsLp.zOrder = targetControlsZ
-            stage.invalidateDrawingOrder()
-        }
-        controlsIcon.contentDescription = controlsLabel ?: ""
+        timeText.textShadow = !appearance.highContrast
+        timeText.scaleX = pillScale
+        timeText.scaleY = pillScale
+        timeText.translationX = (textCenterX - pillCenterX) * (pillScale - 1f) * scale
 
         val palette = avatarProfileId?.let { id -> Theme.avatarPalette(id, profileIds.ifEmpty { listOf(id) }) }
             ?: Theme.avatarPalette(profileIndex)
         avatar.initial = avatarInitial
+        avatar.monogram = avatarMonogram
+        avatar.avatarSpec = avatarSpec
         avatar.profileId = avatarProfileId
         avatar.profileIds = profileIds
         avatar.gradientTop = palette.top
         avatar.gradientBottom = palette.bottom
         avatar.stageScale = scale
-        avatar.avatarFocused = avatarFocused
-        avatar.showFocusRingInNormalMode = true
+        avatar.avatarFocused = false
+        avatar.showFocusRingInNormalMode = false
         avatar.highContrast = appearance.highContrast
+        avatar.reduceTransparency = appearance.reduceTransparency
         avatar.reduceMotion = appearance.reduceMotion
-        val avatarScale = if (avatarFocused && !appearance.reduceMotion) 1.08f else 1f
-        avatar.scaleX = avatarScale
-        avatar.scaleY = avatarScale
+        avatar.scaleX = pillScale
+        avatar.scaleY = pillScale
+        avatar.translationX = (avatarCenterX - pillCenterX) * (pillScale - 1f) * scale
+
+        val plateLp = plate.layoutParams as? StageLayout.LayoutParams
+        val timeLp = timeText.layoutParams as? StageLayout.LayoutParams
         val avatarLp = avatar.layoutParams as? StageLayout.LayoutParams
-        val targetAvatarZ = if (avatarFocused) 5f else 4f
-        if (avatarLp != null && avatarLp.zOrder != targetAvatarZ) {
-            avatarLp.zOrder = targetAvatarZ
-            stage.invalidateDrawingOrder()
+        val targetPlateZ = if (pillFocused) 4.8f else 3f
+        val targetChildZ = if (pillFocused) 5.0f else 4f
+        var zChanged = false
+        if (plateLp != null && plateLp.zOrder != targetPlateZ) {
+            plateLp.zOrder = targetPlateZ
+            zChanged = true
         }
-        avatar.contentDescription = profilesLabel?.takeIf { it.isNotBlank() }?.let { "$timeString, $it" }
-            ?: "$timeString, ${avatarLabel?.takeIf { it.isNotBlank() } ?: avatarInitial}"
-    }
-
-    class CapsuleControlsIconView(context: Context) : View(context), FocusShadowProvider {
-        var icon: Drawable? = null
-            set(value) {
-                field = value
-                invalidate()
-            }
-        var controlFocused: Boolean = false
-            set(value) {
-                if (field != value) {
-                    field = value
-                    invalidate()
-                }
-            }
-        var highContrast: Boolean = false
-            set(value) {
-                if (field != value) {
-                    field = value
-                    invalidate()
-                }
-            }
-        var reduceMotion: Boolean = false
-            set(value) {
-                if (field != value) {
-                    field = value
-                    invalidate()
-                }
-            }
-        var stageScale: Float = 1f
-            set(value) {
-                if (field != value) {
-                    field = value
-                    invalidate()
-                }
-            }
-
-        override val castsFocusShadow: Boolean
-            get() = controlFocused
-        override val shadowCornerRadiusVirtual: Float = 28f
-        override val shadowCircular: Boolean = true
-
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-        private val boundsRect = RectF()
-
-        override fun onDraw(canvas: Canvas) {
-            if (width <= 0 || height <= 0) return
-            val cx = width / 2f
-            val cy = height / 2f
-            val r = min(width, height) / 2f
-
-            if (controlFocused) {
-                fillPaint.color = if (highContrast) Theme.BUTTON_FOCUSED else 0xF5FFFFFF.toInt()
-                canvas.drawCircle(cx, cy, r, fillPaint)
-                if (highContrast || reduceMotion) {
-                    val stroke = (if (highContrast) 4f else 2.5f) * stageScale
-                    ringPaint.strokeWidth = stroke.coerceAtLeast(1.5f)
-                    ringPaint.color = if (highContrast) Theme.TEXT_ON_LIGHT else 0xFFFFFFFF.toInt()
-                    boundsRect.set(stroke / 2f, stroke / 2f, width - stroke / 2f, height - stroke / 2f)
-                    canvas.drawOval(boundsRect, ringPaint)
-                }
-            }
-
-            icon?.let { dr ->
-                val iconSize = (min(width, height) * 0.56f).roundToInt().coerceAtLeast(10)
-                val left = (width - iconSize) / 2
-                val top = (height - iconSize) / 2
-                dr.setBounds(left, top, left + iconSize, top + iconSize)
-                dr.setTint(if (controlFocused) Theme.TEXT_ON_LIGHT else 0xD8F8FAFF.toInt())
-                dr.draw(canvas)
-            }
+        if (timeLp != null && timeLp.zOrder != targetChildZ) {
+            timeLp.zOrder = targetChildZ
+            zChanged = true
         }
+        if (avatarLp != null && avatarLp.zOrder != targetChildZ) {
+            avatarLp.zOrder = targetChildZ
+            zChanged = true
+        }
+        if (zChanged) stage.invalidateDrawingOrder()
+
+        val plateSuffix = controlsLabel?.takeIf { it.isNotBlank() }
+            ?: profilesLabel?.takeIf { it.isNotBlank() }
+            ?: avatarLabel?.takeIf { it.isNotBlank() }
+            ?: avatarInitial
+        plate.contentDescription = "$timeString, $plateSuffix"
+        val avatarSuffix = profilesLabel?.takeIf { it.isNotBlank() }
+            ?: controlsLabel?.takeIf { it.isNotBlank() }
+            ?: avatarLabel?.takeIf { it.isNotBlank() }
+            ?: avatarInitial
+        avatar.contentDescription = "$timeString, $avatarSuffix"
     }
 
     class LabelView(context: Context) : View(context) {

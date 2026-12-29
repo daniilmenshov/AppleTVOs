@@ -176,8 +176,8 @@ class SceneProbeTest {
                 continue
             }
             val expected = when (nid) {
-                "clock" -> listOf(1629, 46, 241, 72)
-                "time" -> listOf(1641, 52, 92, 60)
+                "clock" -> listOf(1674, 46, 196, 72)
+                "time" -> listOf(1698, 52, 92, 60)
                 "avatar" -> listOf(1804, 52, 60, 60)
                 else -> (node["rect"] as List<Number>).map { it.toInt() }
             }
@@ -187,9 +187,9 @@ class SceneProbeTest {
             assertEquals("S02 $nid w", expected[2], actual[2])
             assertEquals("S02 $nid h", expected[3], actual[3])
         }
-        assertTrue(
-            "S02 capsule_controls must be [1740,54,56,56]",
-            actualS02["capsule_controls"]!!.contentEquals(intArrayOf(1740, 54, 56, 56))
+        assertFalse(
+            "M6.10.2d removes capsule_controls from closed pill",
+            actualS02.containsKey("capsule_controls")
         )
 
         // Verify overlay ID disambiguation: S05 & S09 expose foreground "plate" AND background "bg:plate" without collision

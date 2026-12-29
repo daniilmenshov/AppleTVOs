@@ -832,9 +832,9 @@ class M6AcceptanceProbeTest {
         assertTrue("Amazon Photos must remain visible in Library", ItemId.app("com.amazon.bueller.photos") in libIds)
         assertTrue("Relocated utilities are exposed in Settings S11", red.utilityItems(base).size >= 7)
 
-        // 2. Enlarged clock capsule & no hero title & no S03 up chevron on Home
+        // 2. Closed clock pill (time + avatar only) & no hero title & no S03 up chevron on Home
         val (_, homeBounds) = render("M68_S02_enlarged_clock_no_hero", base.copy(heroKey = "app:com.netflix.ninja"), dest)
-        assertEquals(listOf(1629, 46, 241, 72), homeBounds["clock"]!!.toList())
+        assertEquals(listOf(1674, 46, 196, 72), homeBounds["clock"]!!.toList())
         assertEquals(listOf(1804, 52, 60, 60), homeBounds["avatar"]!!.toList())
         assertFalse("Home must not show heroTitle", homeBounds.containsKey("heroTitle"))
         assertFalse("Home must not show S03 up chevron", homeBounds.containsKey("up"))

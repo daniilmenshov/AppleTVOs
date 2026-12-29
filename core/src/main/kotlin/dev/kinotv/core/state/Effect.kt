@@ -46,4 +46,5 @@ sealed interface Effect {
     data class ScheduleStreamBarHide(val delayMs: Long = 3_000L) : Effect
     data class ScheduleSessionReturnGrace(val delayMs: Long = 1_500L, val requestId: Long) : Effect
     data object CancelReceiverTimers : Effect
+    data class PickProfilePhoto(val profileId: String) : Effect
 }

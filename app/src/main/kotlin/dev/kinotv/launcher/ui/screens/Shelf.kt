@@ -23,8 +23,8 @@ class Shelf(
 ) {
     private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
     private val sub = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 38f }
-    private val openBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
-    private val downBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    val openBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    val downBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
     val clock = ClockView(context, stage)
 
     private var attached = false
@@ -75,6 +75,7 @@ class Shelf(
         openBtn.tileFocused = focusNode == "open"
         openBtn.stageScale = scale
         openBtn.highContrast = appearance.highContrast
+        openBtn.reduceTransparency = appearance.reduceTransparency
         openBtn.reduceMotion = appearance.reduceMotion
 
         downBtn.title = str("shelf_to_apps")
@@ -82,6 +83,7 @@ class Shelf(
         downBtn.tileFocused = focusNode == "down"
         downBtn.stageScale = scale
         downBtn.highContrast = appearance.highContrast
+        downBtn.reduceTransparency = appearance.reduceTransparency
         downBtn.reduceMotion = appearance.reduceMotion
 
         val profile = state.activeLayout.currentProfile()
@@ -93,7 +95,9 @@ class Shelf(
             heroBitmap = heroBitmap,
             avatarProfileId = profile.id,
             profileIds = state.activeLayout.profiles.map { it.id },
-            avatarLabel = profile.title
+            avatarLabel = profile.title,
+            avatarSpec = profile.avatar,
+            avatarMonogram = profile.avatarMonogram
         )
     }
 }

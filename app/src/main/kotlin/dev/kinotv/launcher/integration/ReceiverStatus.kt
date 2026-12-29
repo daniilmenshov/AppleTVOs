@@ -210,6 +210,7 @@ class ReceiverStatus(
                 pairCancel.tileFocused = true
                 pairCancel.stageScale = scale
                 pairCancel.highContrast = appearance.highContrast
+                pairCancel.reduceTransparency = appearance.reduceTransparency
                 pairCancel.reduceMotion = appearance.reduceMotion
             }
             RouteId.S16 -> {
@@ -225,8 +226,9 @@ class ReceiverStatus(
                 streamStop.visibility = barVis
                 if (state.s16ControlsVisible) {
                     streamPlate.stageScale = scale
-                    streamPlate.reduceTransparency = true
+                    streamPlate.reduceTransparency = appearance.reduceTransparency
                     streamPlate.highContrast = appearance.highContrast
+                    streamPlate.updateBackdrop(heroBitmap, 96, 854, 1728, 160)
                     streamSender.text = state.receiverStatus.senderName ?: "MacBook"
                     streamSender.stageScale = scale
                     streamStop.title = str("receiver_stream_stop")
@@ -234,6 +236,7 @@ class ReceiverStatus(
                     streamStop.tileFocused = true
                     streamStop.stageScale = scale
                     streamStop.highContrast = appearance.highContrast
+                    streamStop.reduceTransparency = appearance.reduceTransparency
                     streamStop.reduceMotion = appearance.reduceMotion
                 }
             }

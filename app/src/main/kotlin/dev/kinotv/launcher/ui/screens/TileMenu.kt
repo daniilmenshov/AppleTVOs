@@ -168,6 +168,7 @@ class TileMenu(
                 row.tileFocused = i == focusIdx
                 row.stageScale = scale
                 row.highContrast = appearance.highContrast
+                row.reduceTransparency = appearance.reduceTransparency
                 row.reduceMotion = appearance.reduceMotion
                 row.contentDescription = row.title
             }
@@ -237,6 +238,7 @@ class TileMenu(
                 row.stageScale = scale
                 row.textSizeVirtual = 30f * appearance.effectiveFontScale
                 row.highContrast = appearance.highContrast
+                row.reduceTransparency = appearance.reduceTransparency
                 row.reduceMotion = appearance.reduceMotion
                 row.contentDescription = text
             }
@@ -285,6 +287,7 @@ class TileMenu(
                 row.stageScale = scale
                 row.textSizeVirtual = 32f * appearance.effectiveFontScale
                 row.highContrast = appearance.highContrast
+                row.reduceTransparency = appearance.reduceTransparency
                 row.reduceMotion = appearance.reduceMotion
                 row.contentDescription = text
             }

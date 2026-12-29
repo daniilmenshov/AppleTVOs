@@ -41,6 +41,7 @@ import dev.kinotv.launcher.ui.widgets.TileView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -188,32 +189,24 @@ class M6101VerificationTest {
         settle(scene, stage, onControls, red, routeChanged = false, snap = true)
 
         val plate = findByNode(stage, "clock") as GlassPlate
-        val ctrlIcon = findByNode(stage, FocusGraph.CAPSULE_CONTROLS) as ClockView.CapsuleControlsIconView
         val avatar = findByNode(stage, "avatar") as AvatarCircleView
-        assertFalse("Outer capsule plate must NOT highlight", plate.focused)
-        assertTrue("Controls icon MUST highlight", ctrlIcon.controlFocused)
-        assertFalse("Avatar must NOT highlight when controls focused", avatar.avatarFocused)
+        assertNull("Closed pill must NOT contain CapsuleControlsIconView", findByNode(stage, FocusGraph.CAPSULE_CONTROLS))
+        assertTrue("Closed pill plate MUST highlight when focused", plate.focused)
+        assertFalse("Avatar must NOT draw separate focus ring inside unified pill", avatar.avatarFocused)
         for (slot in 0..5) {
             val dockTile = findByNode(stage, "pin$slot") as? TileView
             if (dockTile != null) assertFalse("Dock pin$slot must be unfocused in capsule", dockTile.tileFocused)
         }
-        assertEquals(str("a11y_capsule_controls"), ctrlIcon.contentDescription)
-        assertEquals(str("a11y_capsule_controls"), AccessibilityLabels.activeDescription(onControls, str))
+        assertTrue(plate.contentDescription.toString().contains(str("a11y_capsule_controls")))
+        assertTrue(avatar.contentDescription.toString().contains("Дом"))
+        assertTrue(AccessibilityLabels.activeDescription(onControls, str).contains("Дом"))
         saveShot(stage, "M6101_capsule_controls_focus", dir)
 
-        val onAvatar = red.reduce(onControls, Action.Move(Direction.RIGHT)).next
-        settle(scene, stage, onAvatar, red, routeChanged = false, snap = true)
-        assertFalse(plate.focused)
-        assertFalse(ctrlIcon.controlFocused)
-        assertTrue(avatar.avatarFocused)
-        assertTrue(avatar.contentDescription.toString().contains("Профили"))
-        assertTrue(avatar.contentDescription.toString().contains("Дом"))
-        assertTrue(AccessibilityLabels.activeDescription(onAvatar, str).contains("Дом"))
-        saveShot(stage, "M6101_capsule_avatar_focus", dir)
-
-        // Open S09 Controls -> Wi-Fi focused
+        // Open S09 Controls -> Wi-Fi focused; header tabs appear inside opened S09
         val s09Wifi = red.reduce(onControls, Action.Select).next
         settle(scene, stage, s09Wifi, red, routeChanged = true, snap = true)
+        assertNotNull("S09 Controls tab visible inside opened panel", findByNode(stage, FocusGraph.S09_TAB_CONTROLS))
+        assertNotNull("S09 Profiles tab visible inside opened panel", findByNode(stage, FocusGraph.S09_TAB_PROFILES))
         saveShot(stage, "M6101_S09_from_controls_wifi", dir)
 
         // Open embedded Profiles via S09_PROFILES

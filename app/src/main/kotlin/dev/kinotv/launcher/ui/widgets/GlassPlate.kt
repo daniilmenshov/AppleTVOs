@@ -9,11 +9,17 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.View
+import dev.kinotv.launcher.ui.FocusShadowProvider
 import dev.kinotv.launcher.ui.Theme
 import kotlin.math.min
 
-/** Local glass sampling from the shared blurred wallpaper, with an inset light-catching rim. */
-class GlassPlate(context: Context) : View(context) {
+/**
+ * Shared Apple tvOS 26 Liquid Glass v2 plate matching ControlGlassTileView:
+ * - Clear refracted SharedGlassBackdrop slice (1.06x lens magnification) when clearGlassMode = true
+ * - 45-degree diagonal specular catch-light rim + delicate inner sheen
+ * - Ambient & focus shadows via FocusShadowProvider (no muddy hardcoded pill overrides)
+ */
+class GlassPlate(context: Context) : View(context), FocusShadowProvider {
     internal var backdrop: SharedGlassBackdrop? = null
     private var leftVirtual = 0
     private var topVirtual = 0
@@ -64,69 +70,97 @@ class GlassPlate(context: Context) : View(context) {
         set(value) {
             if (field != value) {
                 field = value
+                lastShaderW = -1
                 lastShaderH = -1
                 invalidate()
             }
         }
+
+    /** True for pills/dialogs/panels (Liquid Glass v2); false for deep high-contrast dock bar. */
+    var clearGlassMode: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var castsPlateShadow: Boolean = true
+
+    override val castsFocusShadow: Boolean
+        get() = focused && !highContrast
+
+    override val castsAmbientShadow: Boolean
+        get() = castsPlateShadow && !focused && !highContrast
+
+    override val ambientShadowAlphaMultiplier: Float
+        get() = if (heightVirtual <= 80) 0.44f else 0.36f
+
+    override val shadowCornerRadiusVirtual: Float
+        get() = cornerRadiusVirtual
 
     private val clipPath = Path()
     private val rectF = RectF()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private var lastShaderW = -1
     private var lastShaderH = -1
     private var lastShaderContrast = false
     private var lastShaderFocused = false
 
-    private fun ensureShaders(h: Int) {
-        if (h <= 0) return
-        if (h == lastShaderH && highContrast == lastShaderContrast && focused == lastShaderFocused &&
+    private fun ensureShaders(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        if (w == lastShaderW && h == lastShaderH &&
+            highContrast == lastShaderContrast && focused == lastShaderFocused &&
             rimPaint.shader != null && sheenPaint.shader != null
         ) {
             return
         }
+        lastShaderW = w
         lastShaderH = h
         lastShaderContrast = highContrast
         lastShaderFocused = focused
+        val wf = w.toFloat()
+        val hf = h.toFloat()
         sheenPaint.shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
+            0f, 0f, wf * 0.65f, hf,
             intArrayOf(
-                if (highContrast) 0x16FFFFFF else if (focused) 0x28FFFFFF else 0x18FFFFFF, // <= 14% top sheen
-                if (focused) 0x0EFFFFFF else 0x08FFFFFF,
+                when {
+                    highContrast -> 0x16FFFFFF
+                    focused -> 0x34FFFFFF
+                    else -> 0x1CFFFFFF
+                },
+                if (focused) 0x12FFFFFF else 0x05FFFFFF,
                 0x00FFFFFF,
                 0x00FFFFFF,
-                if (focused) 0x18FFFFFF else 0x0CFFFFFF // subtle bottom catch-light
+                if (focused) 0x1CFFFFFF else 0x0FFFFFFF
             ),
-            floatArrayOf(0f, 0.18f, 0.36f, 0.86f, 1f),
+            floatArrayOf(0f, 0.24f, 0.50f, 0.84f, 1f),
             Shader.TileMode.CLAMP
         )
+        // 45-degree diagonal specular rim light matching ControlGlassTileView
         rimPaint.shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            intArrayOf(
-                when {
-                    highContrast -> 0xD0FFFFFF.toInt()
-                    focused -> 0xCCFFFFFF.toInt()
-                    else -> 0x52FFFFFF // 32%
-                },
-                when {
-                    highContrast -> 0x99FFFFFF.toInt()
-                    focused -> 0x99FFFFFF.toInt()
-                    else -> 0x32FFFFFF // 20%
-                },
-                when {
-                    highContrast -> 0x66FFFFFF
-                    focused -> 0x77FFFFFF
-                    else -> 0x1CFFFFFF // 11%
-                }
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
+            0f, 0f, wf, hf,
+            when {
+                highContrast -> intArrayOf(
+                    0xD8FFFFFF.toInt(), 0xA8FFFFFF.toInt(), 0x80FFFFFF.toInt(), 0xA8FFFFFF.toInt(), 0xD8FFFFFF.toInt()
+                )
+                focused -> intArrayOf(
+                    0xF5FFFFFF.toInt(), 0xBAFFFFFF.toInt(), 0x99FFFFFF.toInt(), 0xBAFFFFFF.toInt(), 0xECFFFFFF.toInt()
+                )
+                else -> intArrayOf(
+                    0xAAFFFFFF.toInt(), 0x34FFFFFF, 0x1CFFFFFF, 0x40FFFFFF, 0x86FFFFFF.toInt()
+                )
+            },
+            floatArrayOf(0f, 0.25f, 0.50f, 0.77f, 1f),
             Shader.TileMode.CLAMP
         )
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        ensureShaders(h)
+        ensureShaders(w, h)
     }
 
     fun updateBackdrop(@Suppress("UNUSED_PARAMETER") heroBitmap: Bitmap?, virtualRectX: Int, virtualRectY: Int, virtualW: Int, virtualH: Int) {
@@ -146,7 +180,7 @@ class GlassPlate(context: Context) : View(context) {
         val r = (cornerRadiusVirtual * stageScale).coerceAtMost(min(w, h) / 2f)
         rectF.set(0f, 0f, w, h)
 
-        ensureShaders(height)
+        ensureShaders(width, height)
 
         val save = canvas.save()
         clipPath.reset()
@@ -156,24 +190,30 @@ class GlassPlate(context: Context) : View(context) {
         val material = if (!reduceTransparency && !highContrast && !memoryLowDisableBlur) backdrop else null
         val x = leftVirtual + translationX / stageScale
         val y = topVirtual + translationY / stageScale
-        val tint = material?.drawSlice(canvas, x, y, widthVirtual, heightVirtual, rectF)
+        val lens = if (clearGlassMode) 1.06f else 1.0f
+        val tint = material?.drawSlice(canvas, x, y, widthVirtual, heightVirtual, rectF, refractScale = lens, clearGlass = clearGlassMode)
         if (tint != null) {
-            val edge = (8f * stageScale).coerceAtMost(h / 4f)
-            val delta = 2f * stageScale
-            val rimSave = canvas.save()
-            canvas.clipRect(0f, 0f, w, edge)
-            material.drawSlice(canvas, x, y + delta / stageScale, widthVirtual, heightVirtual, rectF)
-            canvas.restoreToCount(rimSave)
-            val bottomSave = canvas.save()
-            canvas.clipRect(0f, h - edge, w, h)
-            material.drawSlice(canvas, x, y - delta / stageScale, widthVirtual, heightVirtual, rectF)
-            canvas.restoreToCount(bottomSave)
-            fillPaint.color = if (heightVirtual <= 80) 0x7A101E32 else tint
-            canvas.drawRect(rectF, fillPaint)
-            canvas.drawRect(rectF, sheenPaint)
+            if (focused && clearGlassMode) {
+                fillPaint.color = 0x3AFFFFFF
+                canvas.drawRect(rectF, fillPaint)
+                canvas.drawRect(rectF, sheenPaint)
+            } else {
+                fillPaint.color = tint
+                canvas.drawRect(rectF, fillPaint)
+                // Gentle dark readability veil on larger modal/panel plates while preserving clear glass refraction
+                if (clearGlassMode && heightVirtual > 80) {
+                    fillPaint.color = 0x260A121C
+                    canvas.drawRect(rectF, fillPaint)
+                }
+                canvas.drawRect(rectF, sheenPaint)
+            }
         } else {
             fillPaint.shader = null
-            fillPaint.color = if (highContrast) Theme.GLASS_HIGH_CONTRAST else Theme.GLASS_SOLID
+            fillPaint.color = when {
+                highContrast -> Theme.GLASS_HIGH_CONTRAST
+                focused && clearGlassMode -> 0x48FFFFFF
+                else -> Theme.GLASS_SOLID
+            }
             canvas.drawRect(rectF, fillPaint)
             if (!highContrast) {
                 canvas.drawRect(rectF, sheenPaint)
@@ -181,8 +221,11 @@ class GlassPlate(context: Context) : View(context) {
         }
         canvas.restoreToCount(save)
 
-        // Subtle luminous vertical specular bevel rim (1.5px inset)
-        val strokeW = (if (highContrast) 2.5f else 1.5f) * stageScale
+        val strokeW = when {
+            highContrast -> 2.5f
+            focused -> 2.0f
+            else -> 1.35f
+        } * stageScale
         val effectiveStroke = strokeW.coerceAtLeast(1f)
         val half = effectiveStroke / 2f
         val innerR = (r - half).coerceIn(0f, min(w, h) / 2f)

@@ -111,6 +111,7 @@ class SidePanel(context: Context, private val stage: StageLayout, private val ma
                 row.textSizeVirtual = 32f * appearance.effectiveFontScale
                 row.tileFocused = actualIdx == focusedRow
                 row.highContrast = appearance.highContrast
+                row.reduceTransparency = appearance.reduceTransparency
                 row.reduceMotion = appearance.reduceMotion
                 row.bgColor = Theme.BUTTON
                 row.contentDescription = visibleLabels[slot]
@@ -139,6 +140,8 @@ class SidePanel(context: Context, private val stage: StageLayout, private val ma
             badge.stageScale = scale
             badge.textSizeVirtual = 32f * appearance.effectiveFontScale
             badge.tileFocused = false
+            badge.highContrast = appearance.highContrast
+            badge.reduceTransparency = appearance.reduceTransparency
             badge.bgColor = Theme.BUTTON
         } else {
             badge.visibility = View.GONE

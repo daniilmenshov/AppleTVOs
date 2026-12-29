@@ -119,6 +119,7 @@ class Folder(
         actionsBtn.stageScale = scale
         actionsBtn.textSizeVirtual = 28f * appearance.effectiveFontScale
         actionsBtn.highContrast = appearance.highContrast
+        actionsBtn.reduceTransparency = appearance.reduceTransparency
         actionsBtn.reduceMotion = appearance.reduceMotion
         actionsBtn.contentDescription = actionsBtn.title
 

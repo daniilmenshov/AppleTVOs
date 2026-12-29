@@ -76,23 +76,23 @@ class M6101CapsuleAndMenuTest {
             assertEquals(heroRevBefore, upTr.next.heroRevision)
             assertTrue("Entering capsule must not schedule hero", upTr.effects.none { it is Effect.ScheduleHero })
 
-            // RIGHT -> capsule_avatar, LEFT -> capsule_controls
-            val avatarTr = red.reduce(upTr.next, Action.Move(Direction.RIGHT))
-            assertEquals(FocusGraph.CAPSULE_AVATAR, avatarTr.next.top.focus.node)
-            assertEquals(col, avatarTr.next.top.preferredCol)
-            assertTrue(avatarTr.effects.none { it is Effect.ScheduleHero })
+            // Closed pill is a single unified node in M6.10.2d: RIGHT/LEFT stay clamped on CAPSULE_CONTROLS
+            val rightClamped = red.reduce(upTr.next, Action.Move(Direction.RIGHT))
+            assertEquals(FocusGraph.CAPSULE_CONTROLS, rightClamped.next.top.focus.node)
+            assertEquals(col, rightClamped.next.top.preferredCol)
+            assertTrue(rightClamped.effects.none { it is Effect.ScheduleHero })
 
-            val controlsAgain = red.reduce(avatarTr.next, Action.Move(Direction.LEFT))
-            assertEquals(FocusGraph.CAPSULE_CONTROLS, controlsAgain.next.top.focus.node)
+            val leftClamped = red.reduce(upTr.next, Action.Move(Direction.LEFT))
+            assertEquals(FocusGraph.CAPSULE_CONTROLS, leftClamped.next.top.focus.node)
 
             // DOWN returns to exact preferredCol without bumping heroRevision or scheduling hero
-            val downTr = red.reduce(controlsAgain.next, Action.Move(Direction.DOWN))
+            val downTr = red.reduce(leftClamped.next, Action.Move(Direction.DOWN))
             assertEquals("pin$col", downTr.next.top.focus.node)
             assertEquals(heroRevBefore, downTr.next.heroRevision)
             assertTrue(downTr.effects.none { it is Effect.ScheduleHero })
 
-            // Back from avatar also restores exact preferredCol without hero reload
-            val backTr = red.reduce(avatarTr.next, Action.Back)
+            // Back from closed pill also restores exact preferredCol without hero reload
+            val backTr = red.reduce(upTr.next, Action.Back)
             assertEquals("pin$col", backTr.next.top.focus.node)
             assertEquals(heroRevBefore, backTr.next.heroRevision)
             assertTrue(backTr.effects.none { it is Effect.ScheduleHero })
@@ -130,19 +130,20 @@ class M6101CapsuleAndMenuTest {
         assertEquals(RouteId.S02, closedFromControls.top.id)
         assertEquals(FocusGraph.CAPSULE_CONTROLS, closedFromControls.top.focus.node)
 
-        // UP -> RIGHT -> OK -> S09 Profiles directly (root:profiles)
-        val s09Profiles = red.reduce(home, Action.Move(Direction.UP)).next
-            .let { red.reduce(it, Action.Move(Direction.RIGHT)).next }
+        // Open embedded Profiles from S09 header tab (Wi-Fi -> UP -> tab_profiles -> OK)
+        val s09Profiles = red.reduce(s09Controls.next, Action.Move(Direction.UP)).next
             .let { red.reduce(it, Action.Select).next }
         assertEquals(RouteId.S09, s09Profiles.top.id)
         assertEquals(ControlTab.PROFILES, s09Profiles.s09Tab)
         assertEquals(FocusGraph.profileNode(0), s09Profiles.top.focus.node)
-        assertEquals("root:profiles", s09Profiles.top.argument)
 
-        // Back from root:profiles closes S09 in one step and leaves activeProfile unchanged
-        val closedDirect = red.reduce(s09Profiles, Action.Back).next
+        // Back from embedded sub:tab_controls steps back to S09 Controls header, then closes S09
+        val backToControls = red.reduce(s09Profiles, Action.Back).next
+        assertEquals(RouteId.S09, backToControls.top.id)
+        assertEquals(ControlTab.CONTROLS, backToControls.s09Tab)
+        val closedDirect = red.reduce(backToControls, Action.Back).next
         assertEquals(RouteId.S02, closedDirect.top.id)
-        assertEquals(FocusGraph.CAPSULE_AVATAR, closedDirect.top.focus.node)
+        assertEquals(FocusGraph.CAPSULE_CONTROLS, closedDirect.top.focus.node)
         assertEquals("p1", closedDirect.activeLayout.activeProfile)
 
         // Switch profile inside S09 -> resets stack to S02, bumps heroRevision, schedules hero, persists

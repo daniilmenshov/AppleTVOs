@@ -45,19 +45,38 @@ object Theme {
         AvatarPalette(0xFFF4D9EE.toInt(), 0xFFDEB5D6.toInt())  // Soft lilac
     )
 
+    private val monogramPalettes = listOf(
+        AvatarPalette(0xFF5CA8F8.toInt(), 0xFF2872D8.toInt()), // Sky blue
+        AvatarPalette(0xFFFF7AA8.toInt(), 0xFFD94078.toInt()), // Rose pink
+        AvatarPalette(0xFF8B78F6.toInt(), 0xFF5844C8.toInt()), // Violet indigo
+        AvatarPalette(0xFF4AD395.toInt(), 0xFF1F9A64.toInt()), // Emerald mint
+        AvatarPalette(0xFFFFBA59.toInt(), 0xFFE37E20.toInt()), // Warm amber
+        AvatarPalette(0xFF8FA0B5.toInt(), 0xFF56677D.toInt())  // Cool slate
+    )
+
     fun avatarPalette(index: Int): AvatarPalette {
         val safe = ((index % avatarPalettes.size) + avatarPalettes.size) % avatarPalettes.size
         return avatarPalettes[safe]
     }
 
+    fun monogramPalette(index: Int): AvatarPalette {
+        val safe = ((index % monogramPalettes.size) + monogramPalettes.size) % monogramPalettes.size
+        return monogramPalettes[safe]
+    }
+
     /** Stable artwork and palette assignment that follows a profile across sorting and layouts. */
     fun avatarVariant(profileId: String, profileIds: Collection<String> = listOf(profileId)): Int {
-        // Keep assignments stable when list order changes and resolve the rare palette collision
-        // across the current profile set so every visible profile gets its own portrait.
+        // Keep assignments stable when list order changes and ensure the default "home" profile
+        // always receives slot 0 (Daniil's personal Memoji).
         val ordered = (profileIds + profileId).distinct().sorted()
         val assigned = HashMap<String, Int>(ordered.size)
         val used = BooleanArray(avatarPalettes.size)
+        if (dev.kinotv.core.model.Layout.DEFAULT_PROFILE_ID in ordered) {
+            assigned[dev.kinotv.core.model.Layout.DEFAULT_PROFILE_ID] = 0
+            used[0] = true
+        }
         for (id in ordered) {
+            if (id in assigned) continue
             // String.hashCode is specified by the JVM and remains stable between launches.
             var slot = (id.hashCode() and Int.MAX_VALUE) % avatarPalettes.size
             if (used.all { it }) return slot // Layout currently caps this set at six profiles.

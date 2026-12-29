@@ -54,7 +54,8 @@ class EffectRunner(
     private val getYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
     private val cycleYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
     private val launchTransitionRunner: (onDispatch: (android.os.Bundle?) -> Unit) -> Unit = { it(null) },
-    private val onLaunchFailedVisualReset: () -> Unit = {}
+    private val onLaunchFailedVisualReset: () -> Unit = {},
+    private val onPickProfilePhoto: (String) -> Unit = {}
 ) {
     private val generation = AtomicLong(0L)
     private val receiverIntentSeq = AtomicLong(0L)
@@ -154,6 +155,7 @@ class EffectRunner(
                 is Effect.ScheduleStreamBarHide -> scheduleStreamBarHide(effect.delayMs)
                 is Effect.ScheduleSessionReturnGrace -> scheduleSessionReturnGrace(effect.delayMs, effect.requestId)
                 Effect.CancelReceiverTimers -> cancelReceiverTimers()
+                is Effect.PickProfilePhoto -> onPickProfilePhoto(effect.profileId)
             }
         }
     }

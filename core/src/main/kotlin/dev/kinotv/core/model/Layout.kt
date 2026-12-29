@@ -206,6 +206,9 @@ object LayoutValidator {
                     return LayoutValidationResult.Invalid("invalid or duplicate appOrder: ${ordered.raw}")
                 }
             }
+            if (profile.avatar != null && !Profile.isValidAvatarSpec(profile.avatar)) {
+                return LayoutValidationResult.Invalid("invalid avatar: ${profile.avatar}")
+            }
         }
         if (layout.activeProfile !in profileIds) {
             return LayoutValidationResult.Invalid("activeProfile not found: ${layout.activeProfile}")
@@ -518,6 +521,9 @@ object LayoutJson {
                     if (profile.appOrder.isNotEmpty()) {
                         put("appOrder", profile.appOrder.map { it.raw })
                     }
+                    if (profile.avatar != null) {
+                        put("avatar", profile.avatar)
+                    }
                 }
             },
             "appearance" to linkedMapOf<String, Any?>(
@@ -614,7 +620,12 @@ object LayoutJson {
                 val appOrder = (map["appOrder"] as? List<Any?>).orEmpty().map { o ->
                     ItemId(o as? String ?: return LayoutValidationResult.Invalid("appOrder item must be string"))
                 }
-                Profile(id, title, pins, folders, hidden, recent, wallpaper, lastFocus, appOrder)
+                val avatar = when (val av = map["avatar"]) {
+                    null -> null
+                    is String -> av
+                    else -> return LayoutValidationResult.Invalid("avatar must be string or null")
+                }
+                Profile(id, title, pins, folders, hidden, recent, wallpaper, lastFocus, appOrder, avatar)
             }
             val appMap = root["appearance"] as? Map<String, Any?> ?: emptyMap()
             val appearance = Appearance(

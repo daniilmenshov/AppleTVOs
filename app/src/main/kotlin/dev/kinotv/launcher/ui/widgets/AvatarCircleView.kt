@@ -191,6 +191,43 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
             }
         }
 
+    /** Optional spec: "memoji:<0..7>", "initials", "initials:<0..5>", or "photo:<filename>". */
+    var avatarSpec: String? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateShader = true
+                invalidate()
+            }
+        }
+
+    /** 1-2 character monogram (e.g. "ДМ" or "Д") used in initials mode. */
+    var monogram: String = ""
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** Renders a Liquid Glass photo-picker icon tile when no custom photo is available. */
+    var isPhotoPickerTile: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateShader = true
+                invalidate()
+            }
+        }
+
+    var photoIcon: Drawable? = null
+        set(value) {
+            if (field !== value) {
+                field = value
+                invalidate()
+            }
+        }
+
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -209,6 +246,9 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
     private val checkPath = Path()
     private val clipPath = Path()
     private val rectF = RectF()
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val srcRect = android.graphics.Rect()
+    private val dstRect = RectF()
     private val portraitPainter = ProfilePortraitPainter()
     private var invalidateShader = true
     private var lastH = -1
@@ -219,7 +259,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         invalidateShader = false
         lastH = h.toInt()
         if (w <= 0f || h <= 0f) return
-        if (isAddButton) {
+        if (isAddButton || isPhotoPickerTile) {
             bgPaint.shader = null
             bgPaint.color = when {
                 highContrast -> 0xE6283244.toInt()
@@ -258,6 +298,59 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         }
     }
 
+    private fun drawGlassCircleBase(canvas: Canvas, cx: Float, cy: Float, circleR: Float) {
+        val save = canvas.save()
+        clipPath.reset()
+        clipPath.addCircle(cx, cy, circleR, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+
+        val backdrop = sharedBackdrop
+        val useBlur = backdrop != null && !lightGlassAddButton && !highContrast && !reduceTransparency
+        if (useBlur && virtualW > 0 && virtualH > 0) {
+            rectF.set(cx - circleR, cy - circleR, cx + circleR, cy + circleR)
+            val tint = backdrop.drawSlice(
+                canvas,
+                virtualRectX + translationX / stageScale,
+                virtualRectY + translationY / stageScale,
+                virtualW,
+                virtualH,
+                rectF,
+                refractScale = 1.06f,
+                clearGlass = true
+            )
+            bgPaint.shader = null
+            bgPaint.color = tint ?: 0x48101824
+            canvas.drawCircle(cx, cy, circleR, bgPaint)
+        } else {
+            canvas.drawCircle(cx, cy, circleR, bgPaint)
+        }
+        if (!highContrast) {
+            canvas.drawCircle(cx, cy, circleR, sheenPaint)
+        }
+        canvas.restoreToCount(save)
+    }
+
+    private fun drawMonogram(canvas: Canvas, cx: Float, cy: Float, circleR: Float, paletteIdx: Int) {
+        val pal = Theme.monogramPalette(paletteIdx)
+        bgPaint.shader = LinearGradient(
+            cx, cy - circleR, cx, cy + circleR,
+            pal.top, pal.bottom,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, circleR, bgPaint)
+        invalidateShader = true
+        if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
+        val raw = monogram.trim().ifEmpty { initial.trim() }.ifEmpty { fallbackInitial }
+        val label = raw.take(2)
+        val scaleFactor = if (label.length > 1) 0.35f else 0.42f
+        val virtualSize = (circleR * 2f * scaleFactor) / stageScale.coerceAtLeast(0.01f)
+        Theme.configureTextPaint(textPaint, 600, virtualSize, stageScale, minPx = 10f)
+        textPaint.color = 0xFFFFFFFF.toInt()
+        textPaint.setShadowLayer(2f * stageScale, 0f, 1f * stageScale, 0x44000000)
+        val ty = Theme.centeredBaseline(cy - circleR, circleR * 2f, textPaint)
+        canvas.drawText(label, cx, ty, textPaint)
+    }
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -270,86 +363,115 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         val circleR = (r - badgeInset).coerceAtLeast(1f)
         ensureShaders(w, h)
 
-        if (isAddButton) {
-            val save = canvas.save()
-            clipPath.reset()
-            clipPath.addCircle(cx, cy, circleR, Path.Direction.CW)
-            canvas.clipPath(clipPath)
+        val spec = avatarSpec
+        val customPhoto = if (spec != null && spec.startsWith("photo:")) {
+            dev.kinotv.launcher.storage.AvatarStorage.loadBitmap(context, spec)?.takeIf { !it.isRecycled }
+        } else null
 
-            val backdrop = sharedBackdrop
-            val useBlur = backdrop != null && !lightGlassAddButton && !highContrast && !reduceTransparency
-            if (useBlur && virtualW > 0 && virtualH > 0) {
-                rectF.set(cx - circleR, cy - circleR, cx + circleR, cy + circleR)
-                val tint = backdrop.drawSlice(
-                    canvas,
-                    virtualRectX + translationX / stageScale,
-                    virtualRectY + translationY / stageScale,
-                    virtualW,
-                    virtualH,
-                    rectF,
-                    refractScale = 1.06f,
-                    clearGlass = true
-                )
-                bgPaint.shader = null
-                bgPaint.color = tint ?: 0x48101824
-                canvas.drawCircle(cx, cy, circleR, bgPaint)
-            } else {
-                canvas.drawCircle(cx, cy, circleR, bgPaint)
+        when {
+            isAddButton -> {
+                drawGlassCircleBase(canvas, cx, cy, circleR)
+                val plusColor = when {
+                    lightGlassAddButton && !highContrast && !reduceTransparency -> 0xE01A3348.toInt()
+                    else -> 0xF5FFFFFF.toInt()
+                }
+                val arm = circleR * if (lightGlassAddButton) 0.22f else 0.26f
+                checkPaint.color = plusColor
+                checkPaint.strokeWidth = (circleR * if (lightGlassAddButton) 0.056f else 0.074f).coerceAtLeast(2.2f)
+                canvas.drawLine(cx - arm, cy, cx + arm, cy, checkPaint)
+                canvas.drawLine(cx, cy - arm, cx, cy + arm, checkPaint)
             }
-            if (!highContrast) {
-                canvas.drawCircle(cx, cy, circleR, sheenPaint)
-            }
-            canvas.restoreToCount(save)
-
-            val plusColor = when {
-                lightGlassAddButton && !highContrast && !reduceTransparency -> 0xE01A3348.toInt()
-                else -> 0xF5FFFFFF.toInt()
-            }
-            val arm = circleR * if (lightGlassAddButton) 0.22f else 0.26f
-            checkPaint.color = plusColor
-            checkPaint.strokeWidth = (circleR * if (lightGlassAddButton) 0.056f else 0.074f).coerceAtLeast(2.2f)
-            canvas.drawLine(cx - arm, cy, cx + arm, cy, checkPaint)
-            canvas.drawLine(cx, cy - arm, cx, cy + arm, checkPaint)
-        } else if (!profileId.isNullOrBlank()) {
-            val ids = profileIds.ifEmpty { listOf(profileId!!) }
-            val variant = Theme.avatarVariant(profileId!!, ids)
-            val memoji = loadMemojiDrawable(variant)
-            if (memoji != null) {
+            customPhoto != null -> {
                 val save = canvas.save()
                 clipPath.reset()
                 clipPath.addCircle(cx, cy, circleR, Path.Direction.CW)
                 canvas.clipPath(clipPath)
-                memoji.setBounds(
-                    (cx - circleR).roundToInt(),
-                    (cy - circleR).roundToInt(),
-                    (cx + circleR).roundToInt(),
-                    (cy + circleR).roundToInt()
-                )
-                memoji.draw(canvas)
+                val side = min(customPhoto.width, customPhoto.height)
+                val sx = (customPhoto.width - side) / 2
+                val sy = (customPhoto.height - side) / 2
+                srcRect.set(sx, sy, sx + side, sy + side)
+                dstRect.set(cx - circleR, cy - circleR, cx + circleR, cy + circleR)
+                canvas.drawBitmap(customPhoto, srcRect, dstRect, bitmapPaint)
                 canvas.restoreToCount(save)
-            } else {
-                canvas.drawCircle(cx, cy, circleR, bgPaint)
-                if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
-                portraitPainter.draw(canvas, cx, cy, circleR, profileId!!, ids, highContrast)
             }
-        } else {
-            canvas.drawCircle(cx, cy, circleR, bgPaint)
-            if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
-            val label = initial.trim().take(2).ifEmpty { fallbackInitial }
-            val scaleFactor = if (label.length > 1) 0.36f else 0.44f
-            val virtualSize = (circleR * 2f * scaleFactor) / stageScale.coerceAtLeast(0.01f)
-            Theme.configureTextPaint(textPaint, 600, virtualSize, stageScale, minPx = 10f)
-            textPaint.color = 0xFFFFFFFF.toInt()
-            textPaint.setShadowLayer(2f * stageScale, 0f, 1f * stageScale, 0x44000000)
-            val ty = Theme.centeredBaseline(cy - circleR, circleR * 2f, textPaint)
-            canvas.drawText(label, cx, ty, textPaint)
+            isPhotoPickerTile -> {
+                drawGlassCircleBase(canvas, cx, cy, circleR)
+                photoIcon?.let { dr ->
+                    val side = (circleR * 0.92f).roundToInt().coerceAtLeast(16)
+                    val l = (cx - side / 2f).roundToInt()
+                    val t = (cy - side / 2f).roundToInt()
+                    dr.setTint(0xF0FFFFFF.toInt())
+                    dr.setBounds(l, t, l + side, t + side)
+                    dr.draw(canvas)
+                }
+            }
+            spec != null && spec.startsWith("initials") -> {
+                val idx = spec.removePrefix("initials:").toIntOrNull()
+                    ?: if (!profileId.isNullOrBlank()) {
+                        Theme.avatarVariant(profileId!!, profileIds.ifEmpty { listOf(profileId!!) })
+                    } else 0
+                drawMonogram(canvas, cx, cy, circleR, idx)
+            }
+            spec != null && spec.startsWith("photo:") -> {
+                // Missing custom photo file on disk falls back gracefully to monogram
+                val idx = if (!profileId.isNullOrBlank()) {
+                    Theme.avatarVariant(profileId!!, profileIds.ifEmpty { listOf(profileId!!) })
+                } else 0
+                drawMonogram(canvas, cx, cy, circleR, idx)
+            }
+            spec != null && spec.startsWith("memoji:") -> {
+                val idx = spec.removePrefix("memoji:").toIntOrNull() ?: 0
+                val memoji = loadMemojiDrawable(idx)
+                if (memoji != null) {
+                    val save = canvas.save()
+                    clipPath.reset()
+                    clipPath.addCircle(cx, cy, circleR, Path.Direction.CW)
+                    canvas.clipPath(clipPath)
+                    memoji.setBounds(
+                        (cx - circleR).roundToInt(),
+                        (cy - circleR).roundToInt(),
+                        (cx + circleR).roundToInt(),
+                        (cy + circleR).roundToInt()
+                    )
+                    memoji.draw(canvas)
+                    canvas.restoreToCount(save)
+                } else {
+                    drawMonogram(canvas, cx, cy, circleR, idx)
+                }
+            }
+            !profileId.isNullOrBlank() -> {
+                val ids = profileIds.ifEmpty { listOf(profileId!!) }
+                val variant = Theme.avatarVariant(profileId!!, ids)
+                val memoji = loadMemojiDrawable(variant)
+                if (memoji != null) {
+                    val save = canvas.save()
+                    clipPath.reset()
+                    clipPath.addCircle(cx, cy, circleR, Path.Direction.CW)
+                    canvas.clipPath(clipPath)
+                    memoji.setBounds(
+                        (cx - circleR).roundToInt(),
+                        (cy - circleR).roundToInt(),
+                        (cx + circleR).roundToInt(),
+                        (cy + circleR).roundToInt()
+                    )
+                    memoji.draw(canvas)
+                    canvas.restoreToCount(save)
+                } else {
+                    canvas.drawCircle(cx, cy, circleR, bgPaint)
+                    if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
+                    portraitPainter.draw(canvas, cx, cy, circleR, profileId!!, ids, highContrast)
+                }
+            }
+            else -> {
+                drawMonogram(canvas, cx, cy, circleR, 0)
+            }
         }
 
         // Border / focus ring
-        val drawFocusRing = avatarFocused && (showFocusRingInNormalMode || highContrast || reduceMotion || isAddButton)
+        val drawFocusRing = avatarFocused && (showFocusRingInNormalMode || highContrast || reduceMotion || isAddButton || isPhotoPickerTile)
         when {
             drawFocusRing -> {
-                val sw = ((if (highContrast || reduceMotion) 4f else 2.2f) * stageScale).coerceAtLeast(1.5f)
+                val sw = ((if (highContrast || reduceMotion) 4f else 2.4f) * stageScale).coerceAtLeast(1.5f)
                 strokePaint.shader = null
                 strokePaint.strokeWidth = sw
                 strokePaint.color = Theme.FOCUS_STROKE
@@ -362,7 +484,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
                 strokePaint.color = 0xFFFFFFFF.toInt()
                 canvas.drawCircle(cx, cy, (circleR - sw / 2f).coerceAtLeast(1f), strokePaint)
             }
-            isAddButton && !highContrast -> {
+            (isAddButton || isPhotoPickerTile) && !highContrast -> {
                 val sw = (1.35f * stageScale).coerceAtLeast(1f)
                 strokePaint.strokeWidth = sw
                 strokePaint.shader = cachedGlassRim
@@ -378,7 +500,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
             }
         }
 
-        // Crisp borderless Apple green checkmark badge (#34C759) at top-right of active profile in R2
+        // Crisp borderless Apple green checkmark badge (#34C759) at top-right of active profile / avatar
         if (isActiveProfile && showActiveBadge && !isAddButton && circleR >= 36f * stageScale) {
             val badgeR = (circleR * 0.22f).coerceIn(14f * stageScale, 21f * stageScale)
             val bx = cx + circleR * 0.69f
@@ -402,7 +524,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         private var memojiResIds: IntArray? = null
 
         private fun resolveMemojiResIds(context: Context): IntArray {
-            memojiResIds?.let { return it }
+            memojiResIds?.takeIf { it.isNotEmpty() }?.let { return it }
             val pkg = context.packageName
             val res = context.resources
             val found = mutableListOf<Int>()
@@ -410,7 +532,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
                 val id = res.getIdentifier("avatar_memoji_$i", "drawable", pkg)
                 if (id != 0) found.add(id)
             }
-            return found.toIntArray().also { memojiResIds = it }
+            return found.toIntArray().also { if (it.isNotEmpty()) memojiResIds = it }
         }
     }
 }

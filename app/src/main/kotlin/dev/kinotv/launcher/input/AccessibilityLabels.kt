@@ -18,6 +18,7 @@ object AccessibilityLabels {
         RouteId.S08 -> "search_title"
         RouteId.S09 -> "control_title"
         RouteId.S10 -> "control_profiles"
+        RouteId.S10b -> "control_profiles"
         RouteId.S11 -> "settings_title"
         RouteId.S12 -> "access_title"
         RouteId.S13 -> "tile_internet"
@@ -43,10 +44,8 @@ object AccessibilityLabels {
     }
 
     fun activeDescription(state: UiState, str: (String) -> String): String = when {
-        state.top.id == RouteId.S02 && state.top.focus.node == FocusGraph.CAPSULE_CONTROLS ->
-            str("a11y_capsule_controls")
-        state.top.id == RouteId.S02 && state.top.focus.node == FocusGraph.CAPSULE_AVATAR ->
-            "${str("control_profiles")}, ${state.activeLayout.currentProfile().title}"
+        state.top.id == RouteId.S02 && FocusGraph.isCapsuleNode(state.top.focus.node) ->
+            "${str("a11y_capsule_controls")}, ${state.activeLayout.currentProfile().title}"
         state.top.id == RouteId.S09 && state.s09Tab == ControlTab.PROFILES ->
             "${str("control_profiles")}, ${state.activeLayout.currentProfile().title}"
         else -> str(screenTitleKey(state.top.id))

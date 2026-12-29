@@ -166,7 +166,11 @@ class DockView(
     private val iconLoader: AppIconLoader,
     private val resolveDrawable: (Item) -> Pair<Drawable?, Boolean>
 ) {
-    val plate = GlassPlate(context).apply { cornerRadiusVirtual = 64f }
+    val plate = GlassPlate(context).apply {
+        cornerRadiusVirtual = 64f
+        clearGlassMode = false
+        castsPlateShadow = false
+    }
     val chevron = ChevronView(context)
     val tiles: List<TileView> = List(Profile.PIN_COUNT) { TileView(context) }
     val peeks: List<TileView> = List(Profile.PIN_COUNT) { TileView(context) }

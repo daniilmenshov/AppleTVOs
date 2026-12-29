@@ -57,7 +57,7 @@ class Library(
 ) {
     private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
     private val emptyText = ClockView.LabelView(context).apply { fontWeight = 500; textSizeVirtual = 40f; centered = true }
-    private val emptyBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    val emptyBtn = TileView(context).apply { isButton = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
     val actionsBtn = TileView(context).apply {
         isButton = true
         cornerRadiusVirtual = 24f
@@ -182,6 +182,7 @@ class Library(
             actionsBtn.tileFocused = actionsFocused
             actionsBtn.stageScale = scale
             actionsBtn.highContrast = appearance.highContrast
+            actionsBtn.reduceTransparency = appearance.reduceTransparency
             actionsBtn.reduceMotion = appearance.reduceMotion
             actionsBtn.contentDescription = str("folder_actions_btn")
         } else {
@@ -242,6 +243,7 @@ class Library(
             emptyBtn.tileFocused = !suppressVisualFocus
             emptyBtn.stageScale = scale
             emptyBtn.highContrast = appearance.highContrast
+            emptyBtn.reduceTransparency = appearance.reduceTransparency
             emptyBtn.reduceMotion = appearance.reduceMotion
             return
         }

@@ -229,6 +229,7 @@ class Sheet(context: Context, private val stage: StageLayout) {
         leftBtn.stageScale = scale
         leftBtn.tileFocused = leftFocused
         leftBtn.highContrast = appearance.highContrast
+        leftBtn.reduceTransparency = appearance.reduceTransparency
         leftBtn.reduceMotion = appearance.reduceMotion
         leftBtn.bgColor = Theme.BUTTON
         leftBtn.contentDescription = leftText
@@ -238,6 +239,7 @@ class Sheet(context: Context, private val stage: StageLayout) {
         rightBtn.stageScale = scale
         rightBtn.tileFocused = rightFocused
         rightBtn.highContrast = appearance.highContrast
+        rightBtn.reduceTransparency = appearance.reduceTransparency
         rightBtn.reduceMotion = appearance.reduceMotion
         rightBtn.bgColor = Theme.BUTTON
         rightBtn.contentDescription = rightText

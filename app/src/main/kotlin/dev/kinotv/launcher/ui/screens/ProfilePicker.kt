@@ -166,6 +166,8 @@ class ProfilePicker(
                 val palette = Theme.avatarPalette(p.id, profileIds)
                 av.isAddButton = false
                 av.initial = p.avatarInitial
+                av.monogram = p.avatarMonogram
+                av.avatarSpec = p.avatar
                 av.profileId = p.id
                 av.profileIds = profileIds
                 av.gradientTop = palette.top

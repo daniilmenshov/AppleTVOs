@@ -333,4 +333,26 @@
     <!-- M6.10.1 Capsule two-node accessibility -->
     <string name="a11y_capsule_controls">Kontrollzentrum</string>
     <string name="a11y_capsule_avatar_fmt">Profile, %1$s</string>
+
+    <!-- M6.10.2d Avatar system & S10b picker -->
+    <string name="settings_row_avatar">Profilbild</string>
+    <string name="settings_avatar_hint">Memoji, Tiere, Initialen oder eigenes Foto</string>
+    <string name="settings_avatar_choose">Profilbild wählen</string>
+    <string name="avatar_picker_title">Profilbild · %1$s</string>
+    <string name="avatar_picker_hint">Memoji, Tier, Initialen oder eigenes Foto wählen</string>
+    <string name="avatar_memoji_1">Porträt 1</string>
+    <string name="avatar_memoji_2">Porträt 2</string>
+    <string name="avatar_animal_cat">Katze</string>
+    <string name="avatar_animal_dog">Hund</string>
+    <string name="avatar_animal_mouse">Maus</string>
+    <string name="avatar_animal_frog">Frosch</string>
+    <string name="avatar_animal_fox">Fuchs</string>
+    <string name="avatar_animal_panda">Panda</string>
+    <string name="avatar_initials">Initialen</string>
+    <string name="avatar_custom_photo">Eigenes Foto</string>
+    <string name="avatar_btn_initials_color">Initialenfarbe</string>
+    <string name="avatar_btn_pick_photo">Eigenes Foto wählen</string>
+    <string name="avatar_updated">Profilbild aktualisiert</string>
+    <string name="avatar_photo_picker_hint">Foto in den App-Ordner avatars/ legen</string>
+    <string name="profile_long_ok_avatar_hint">OK halten — Profilbild ändern</string>
 </resources>

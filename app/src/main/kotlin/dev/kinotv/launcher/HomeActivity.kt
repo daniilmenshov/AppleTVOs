@@ -123,7 +123,8 @@ class HomeActivity : Activity() {
             launchTransitionRunner = { onDispatch ->
                 sceneHost.runLaunchTransition(store.state, onDispatch)
             },
-            onLaunchFailedVisualReset = { sceneHost.resetLaunchMorph() }
+            onLaunchFailedVisualReset = { sceneHost.resetLaunchMorph() },
+            onPickProfilePhoto = ::startPickProfilePhoto
         )
         localStore = Store(
             initialState = initialState,
@@ -299,6 +300,53 @@ class HomeActivity : Activity() {
         return if (resId != 0) ctx.getString(resId, *args) else key
     }
 
+    private var pendingPhotoProfileId: String? = null
+
+    @Suppress("DEPRECATION")
+    private fun startPickProfilePhoto(profileId: String) {
+        pendingPhotoProfileId = profileId
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try {
+            startActivityForResult(intent, REQ_PICK_AVATAR_PHOTO)
+        } catch (_: android.content.ActivityNotFoundException) {
+            Thread {
+                val spec = dev.kinotv.launcher.storage.AvatarStorage.importLatestFromDropIn(applicationContext, profileId)
+                mainHandler.post {
+                    if (isDestroyed) return@post
+                    if (spec != null) {
+                        store.dispatch(Action.ProfileAvatarSelected(profileId, spec))
+                    } else {
+                        store.dispatch(Action.ProfilePhotoPickerUnavailable)
+                    }
+                }
+            }.start()
+        }
+    }
+
+    @Deprecated("Using framework Activity result without adding AndroidX dependency")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK_AVATAR_PHOTO) return
+        val profileId = pendingPhotoProfileId ?: return
+        pendingPhotoProfileId = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        Thread {
+            val spec = dev.kinotv.launcher.storage.AvatarStorage.importFromUri(applicationContext, profileId, uri)
+            mainHandler.post {
+                if (isDestroyed) return@post
+                if (spec != null) {
+                    store.dispatch(Action.ProfileAvatarSelected(profileId, spec))
+                } else {
+                    store.dispatch(Action.ProfilePhotoPickerUnavailable)
+                }
+            }
+        }.start()
+    }
+
     private fun scheduleNextMinuteTick() {
         mainHandler.removeCallbacks(minuteTickRunnable)
         val now = System.currentTimeMillis()
@@ -308,5 +356,6 @@ class HomeActivity : Activity() {
 
     companion object {
         const val EXTRA_DEBUG_SCENARIO = "dev.kinotv.DEBUG_SCENARIO"
+        private const val REQ_PICK_AVATAR_PHOTO = 6102
     }
 }

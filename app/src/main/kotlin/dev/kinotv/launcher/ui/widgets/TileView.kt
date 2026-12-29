@@ -240,13 +240,48 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             }
         }
 
+    internal var glassBackdrop: SharedGlassBackdrop? = null
+        set(value) {
+            if (field !== value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var reduceTransparency: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var isGlassToast: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var glassVirtualX: Int = 0
+    var glassVirtualY: Int = 0
+    var glassVirtualW: Int = 0
+    var glassVirtualH: Int = 0
+
     /**
      * Monotonic generation tag used by callers to discard stale async icon loads after rebind.
      */
     var iconBindTag: Long = 0L
 
     override val castsFocusShadow: Boolean
-        get() = tileFocused && !isButton && !highContrast && !isEmptySlot
+        get() = tileFocused && !highContrast && !isEmptySlot
+
+    override val castsAmbientShadow: Boolean
+        get() = !tileFocused && !highContrast && (isGlassToast || (isButton && glassBackdrop != null))
+
+    override val ambientShadowAlphaMultiplier: Float
+        get() = 0.40f
 
     override val shadowCornerRadiusVirtual: Float
         get() = cornerRadiusVirtual
@@ -387,12 +422,31 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         }
     }
 
+    private var lastGlassRimW = -1
+    private var lastGlassRimH = -1
+    private var glassRimShader: Shader? = null
+
+    private fun ensureGlassRim(w: Float, h: Float) {
+        val wi = w.roundToInt()
+        val hi = h.roundToInt()
+        if (wi <= 0 || hi <= 0 || (wi == lastGlassRimW && hi == lastGlassRimH && glassRimShader != null)) return
+        lastGlassRimW = wi
+        lastGlassRimH = hi
+        glassRimShader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(0x9EFFFFFF.toInt(), 0x2EFFFFFF, 0x1AFFFFFF, 0x38FFFFFF, 0x7EFFFFFF),
+            floatArrayOf(0f, 0.25f, 0.50f, 0.77f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
     private fun hasSeamlessBitmapColor(): Boolean =
         iconBitmap != null && !isButton && bannerEdgeColor != null
 
     private fun resolveEffectiveBaseBg(): Int = when {
-        isButton && tileFocused -> Theme.BUTTON_FOCUSED
-        isButton -> if (highContrast) Theme.BUTTON else 0x8C333B4E.toInt()
+        isButton && tileFocused -> if (highContrast || reduceTransparency) Theme.BUTTON_FOCUSED else 0xF0FFFFFF.toInt()
+        isGlassToast -> if (highContrast) Theme.GLASS_HIGH_CONTRAST else if (reduceTransparency) Theme.GLASS_SOLID else 0x52101B29
+        isButton -> if (highContrast) Theme.BUTTON else if (reduceTransparency) 0xCC283244.toInt() else 0x26FFFFFF
         isEmptySlot -> 0x44192233
         isUnavailableTile -> 0xCC242C3D.toInt()
         hasSeamlessBitmapColor() -> bannerEdgeColor!!
@@ -466,27 +520,56 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         canvas.clipPath(clipPath)
 
         if (!fullBleed || isUnavailableTile || isFolderGlass) {
-            canvas.drawRect(rectF, bgPaint)
-            // Subtle glass sheen on non-empty, non-light, non-seamless-bitmap cards for tvOS depth
-            if (!isEmptySlot && !isButton && !hasSeamlessBitmapColor() && !isFolderGlass && Color.alpha(effectiveBg) >= 200) {
+            val useGlassSlice = (isButton || isGlassToast) && !tileFocused &&
+                !highContrast && !reduceTransparency && glassBackdrop != null &&
+                glassVirtualW > 0 && glassVirtualH > 0
+            if (useGlassSlice) {
+                val sliceTint = glassBackdrop!!.drawSlice(
+                    canvas = canvas,
+                    x = glassVirtualX + translationX / stageScale,
+                    y = glassVirtualY + translationY / stageScale,
+                    w = glassVirtualW,
+                    h = glassVirtualH,
+                    rect = rectF,
+                    refractScale = 1.06f,
+                    clearGlass = true
+                )
+                bgPaint.shader = null
+                bgPaint.color = sliceTint ?: effectiveBg
+                canvas.drawRect(rectF, bgPaint)
+                if (isGlassToast) {
+                    bgPaint.color = 0x2E0A121C
+                    canvas.drawRect(rectF, bgPaint)
+                }
                 canvas.drawRect(rectF, sheenPaint)
+            } else {
+                canvas.drawRect(rectF, bgPaint)
+                if ((isButton || isGlassToast) && !tileFocused && !highContrast && !reduceTransparency) {
+                    canvas.drawRect(rectF, sheenPaint)
+                } else if (!isEmptySlot && !isButton && !isGlassToast && !hasSeamlessBitmapColor() && !isFolderGlass && Color.alpha(effectiveBg) >= 200) {
+                    canvas.drawRect(rectF, sheenPaint)
+                }
             }
         }
 
-        val fg = customTextColor ?: Theme.textColorForBackground(effectiveBg)
+        val fg = customTextColor ?: when {
+            isGlassToast -> Theme.TEXT_PRIMARY
+            isButton && !tileFocused && !highContrast -> Theme.TEXT_PRIMARY
+            else -> Theme.textColorForBackground(effectiveBg)
+        }
 
         if (preview != null && isFolderGlass) {
             preview.draw(canvas, w, h)
-        } else if (!isButton && bmp != null) {
+        } else if (!isButton && !isGlassToast && bmp != null) {
             drawBitmapIcon(canvas, bmp, w, h)
-        } else if (!isButton && icon != null) {
+        } else if (!isButton && !isGlassToast && icon != null) {
             drawDrawableIcon(canvas, icon, fg, w, h)
         } else if (title.isNotEmpty()) {
             drawTextOnly(canvas, fg, w, h)
         }
 
         // Dynamic focus specular light sweep (skip on pure white full-bleed cards so whites stay pure #FFFFFF)
-        if (!isEmptySlot && !isButton && !isUnavailableTile && !hasSeamlessBitmapColor() &&
+        if (!isEmptySlot && !isButton && !isGlassToast && !isUnavailableTile && !hasSeamlessBitmapColor() &&
             (!fullBleed || (tileFocused && !Theme.isLightColor(effectiveBg)))
         ) {
             updateIconLighting(w, h)
@@ -525,14 +608,25 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
                     highContrast = highContrast, reduceMotion = reduceMotion
                 )
             }
+            (isButton || isGlassToast) && !highContrast -> {
+                val sw = (1.25f * stageScale).coerceAtLeast(1f)
+                val half = sw / 2f
+                borderPaint.strokeWidth = sw
+                ensureGlassRim(w, h)
+                borderPaint.shader = glassRimShader
+                rectF.set(half, half, w - half, h - half)
+                canvas.drawRoundRect(rectF, (r - half).coerceAtLeast(0f), (r - half).coerceAtLeast(0f), borderPaint)
+                borderPaint.shader = null
+            }
             drawStrokeWhenUnfocused -> {
                 val sw = (if (isFolderGlass) 1.5f else 1f) * stageScale.coerceAtLeast(1f)
                 val half = sw / 2f
+                borderPaint.shader = null
                 borderPaint.strokeWidth = sw
                 borderPaint.color = when {
                     isFolderGlass -> 0x66FFFFFF
                     isEmptySlot -> 0x48FFFFFF
-                    isButton -> if (highContrast) 0x80FFFFFF.toInt() else 0x36FFFFFF
+                    isButton -> if (highContrast) 0x80FFFFFF.toInt() else 0x44FFFFFF
                     else -> if (highContrast) 0x66FFFFFF else 0x22FFFFFF
                 }
                 rectF.set(half, half, w - half, h - half)
