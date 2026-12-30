@@ -240,6 +240,7 @@ class ImageCache(
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
+                dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
                 blurDisabledDueToMemory = true
@@ -247,6 +248,7 @@ class ImageCache(
                 iconCache.evictAll()
                 blurTonesCache.evictAll()
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
+                dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
                 // Normal backgrounding (level 20) is NOT critical memory pressure (fixes B2)
@@ -254,18 +256,21 @@ class ImageCache(
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
+                dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
+                dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
                 cache.trimToSize(cache.maxSize() / 8)
                 iconCache.trimToSize(iconCache.maxSize() / 4)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
+                dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
             else -> {
                 if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
@@ -274,6 +279,7 @@ class ImageCache(
                     iconCache.evictAll()
                     blurTonesCache.evictAll()
                     dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
+                    dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
                 }
             }
         }

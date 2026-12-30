@@ -18,10 +18,13 @@ import dev.kinotv.launcher.storage.CoverAspect
 import dev.kinotv.launcher.ui.HeroVisualKind
 import dev.kinotv.launcher.ui.Theme
 import java.io.File
+import java.nio.ShortBuffer
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Renders tvOS 26 studio radial backdrops with centered app emblems (matching IMG_2614.png)
@@ -319,13 +322,90 @@ internal object HeroBackdropRenderer {
         }
     }
 
-    // 4x4 Bayer ordered dither matrix normalized to [-0.5, +0.5)
-    private val BAYER_4X4 = floatArrayOf(
-         0f / 16f - 0.5f,  8f / 16f - 0.5f,  2f / 16f - 0.5f, 10f / 16f - 0.5f,
-        12f / 16f - 0.5f,  4f / 16f - 0.5f, 14f / 16f - 0.5f,  6f / 16f - 0.5f,
-         3f / 16f - 0.5f, 11f / 16f - 0.5f,  1f / 16f - 0.5f,  9f / 16f - 0.5f,
-        15f / 16f - 0.5f,  7f / 16f - 0.5f, 13f / 16f - 0.5f,  5f / 16f - 0.5f
+    private const val LUT_SIZE = 2049
+    private const val LUT_MAX = LUT_SIZE - 1
+    private const val INV_MID = 1f / 0.56f
+    private const val INV_TAIL = 1f / 0.44f
+    private const val Q12_SCALE = 4096f
+
+    // 4x4 Bayer ordered dither + 0.5 rounding offset in Q22:
+    // ((bayerIndex / 16 - 0.5) + 0.5) * 2^22 = bayerIndex * 2^18
+    private val BAYER_ROUND_Q22 = intArrayOf(
+         0 shl 18,  8 shl 18,  2 shl 18, 10 shl 18,
+        12 shl 18,  4 shl 18, 14 shl 18,  6 shl 18,
+         3 shl 18, 11 shl 18,  1 shl 18,  9 shl 18,
+        15 shl 18,  7 shl 18, 13 shl 18,  5 shl 18
     )
+
+    private class StudioLut {
+        var cachedPalette: Triple<Int, Int, Int>? = null
+        val rLut = IntArray(LUT_SIZE)
+        val gLut = IntArray(LUT_SIZE)
+        val bLut = IntArray(LUT_SIZE)
+
+        fun ensurePalette(palette: Triple<Int, Int, Int>) {
+            if (cachedPalette == palette) return
+            cachedPalette = palette
+            val c0r = Color.red(palette.first).toFloat()
+            val c0g = Color.green(palette.first).toFloat()
+            val c0b = Color.blue(palette.first).toFloat()
+            val c1r = Color.red(palette.second).toFloat()
+            val c1g = Color.green(palette.second).toFloat()
+            val c1b = Color.blue(palette.second).toFloat()
+            val c2r = Color.red(palette.third).toFloat()
+            val c2g = Color.green(palette.third).toFloat()
+            val c2b = Color.blue(palette.third).toFloat()
+
+            val scaleR = (31f / 255f) * Q12_SCALE
+            val scaleG = (63f / 255f) * Q12_SCALE
+            val scaleB = (31f / 255f) * Q12_SCALE
+
+            for (i in 0 until LUT_SIZE) {
+                val t = sqrt(i.toFloat() / LUT_MAX.toFloat()).coerceIn(0f, 1f)
+                val r: Float
+                val g: Float
+                val b: Float
+                if (t <= 0.56f) {
+                    val u = t * INV_MID
+                    val s = u * u * (3f - 2f * u)
+                    r = c0r + (c1r - c0r) * s
+                    g = c0g + (c1g - c0g) * s
+                    b = c0b + (c1b - c0b) * s
+                } else {
+                    val u = (t - 0.56f) * INV_TAIL
+                    val s = u * u * (3f - 2f * u)
+                    r = c1r + (c2r - c1r) * s
+                    g = c1g + (c2g - c1g) * s
+                    b = c1b + (c2b - c1b) * s
+                }
+                rLut[i] = (r * scaleR).roundToInt()
+                gLut[i] = (g * scaleG).roundToInt()
+                bLut[i] = (b * scaleB).roundToInt()
+            }
+        }
+    }
+
+    // Single bounded global scratch buffers (NOT ThreadLocal) so RSS stays flat and trimmable.
+    private val scratchBufferRef = AtomicReference<ShortBuffer?>(null)
+    private val studioLutRef = AtomicReference<StudioLut?>(null)
+
+    fun trimScratch() {
+        scratchBufferRef.set(null)
+        studioLutRef.set(null)
+    }
+
+    internal fun hasScratchForTest(): Boolean =
+        scratchBufferRef.get() != null || studioLutRef.get() != null
+
+    internal fun drawStudioBackdropForTest(
+        bmp: Bitmap,
+        cx: Float,
+        cy: Float,
+        palette: Triple<Int, Int, Int>,
+        scale: Float
+    ) {
+        drawStudioBackdrop(bmp, cx, cy, palette, scale)
+    }
 
     private fun drawStudioBackdrop(
         bmp: Bitmap,
@@ -336,69 +416,62 @@ internal object HeroBackdropRenderer {
     ) {
         val w = bmp.width
         val h = bmp.height
-        val radius = 760f * scale
-        val invRadius = 1f / radius.coerceAtLeast(1f)
+        val pixelCount = w * h
+        val radius = (760f * scale).coerceAtLeast(1f)
+        val r2 = radius * radius
+        val invR2Scale = LUT_MAX.toFloat() / r2
 
-        val c0r = Color.red(palette.first).toFloat()
-        val c0g = Color.green(palette.first).toFloat()
-        val c0b = Color.blue(palette.first).toFloat()
-        val c1r = Color.red(palette.second).toFloat()
-        val c1g = Color.green(palette.second).toFloat()
-        val c1b = Color.blue(palette.second).toFloat()
-        val c2r = Color.red(palette.third).toFloat()
-        val c2g = Color.green(palette.third).toFloat()
-        val c2b = Color.blue(palette.third).toFloat()
+        val lut = studioLutRef.getAndSet(null) ?: StudioLut()
+        val pooled = scratchBufferRef.getAndSet(null)
+        val buf = if (pooled != null && pooled.capacity() >= pixelCount) {
+            pooled
+        } else {
+            ShortBuffer.allocate(pixelCount)
+        }
+        try {
+            lut.ensurePalette(palette)
+            val rLut = lut.rLut
+            val gLut = lut.gLut
+            val bLut = lut.bLut
+            val arr = buf.array()
+            val anchorStart = h * 0.48f
+            val invAnchorSpan = 1f / (h - anchorStart).coerceAtLeast(1f)
 
-        // Step sizes of RGB_565 channels (5-6-5 bits -> 8, 4, 8 in 0..255 space)
-        val stepR = 255f / 31f
-        val stepG = 255f / 63f
-        val stepB = 255f / 31f
+            var idx = 0
+            for (y in 0 until h) {
+                val dy = y - cy
+                val dy2 = dy * dy
+                val rowOff = (y and 3) shl 2
+                // Seamless smoothstep bottom anchor (zero horizontal seam)
+                val ay = ((y - anchorStart) * invAnchorSpan).coerceIn(0f, 1f)
+                val anchorDim = 1f - 0.52f * (ay * ay * (3f - 2f * ay))
+                val dimQ10 = (anchorDim * 1024f).roundToInt().coerceIn(0, 1024)
 
-        val buf = java.nio.ShortBuffer.allocate(w * h)
-        val arr = buf.array()
-        val invMid = 1f / 0.56f
-        val invTail = 1f / 0.44f
-        val anchorStart = h * 0.48f
-        val invAnchorSpan = 1f / (h - anchorStart).coerceAtLeast(1f)
+                for (x in 0 until w) {
+                    val dx = x - cx
+                    val dist2 = dx * dx + dy2
+                    val lutIdx = if (dist2 >= r2) {
+                        LUT_MAX
+                    } else {
+                        (dist2 * invR2Scale).toInt().coerceIn(0, LUT_MAX)
+                    }
 
-        var idx = 0
-        for (y in 0 until h) {
-            val dy = y - cy
-            val dy2 = dy * dy
-            val rowOff = (y and 3) shl 2
-            // Seamless smoothstep bottom anchor (zero horizontal seam)
-            val ay = ((y - anchorStart) * invAnchorSpan).coerceIn(0f, 1f)
-            val anchorDim = 1f - 0.52f * (ay * ay * (3f - 2f * ay))
-
-            for (x in 0 until w) {
-                val dx = x - cx
-                val t = (kotlin.math.sqrt(dx * dx + dy2) * invRadius).coerceIn(0f, 1f)
-                val r: Float
-                val g: Float
-                val b: Float
-                if (t <= 0.56f) {
-                    val u = t * invMid
-                    val s = u * u * (3f - 2f * u)
-                    r = c0r + (c1r - c0r) * s
-                    g = c0g + (c1g - c0g) * s
-                    b = c0b + (c1b - c0b) * s
-                } else {
-                    val u = (t - 0.56f) * invTail
-                    val s = u * u * (3f - 2f * u)
-                    r = c1r + (c2r - c1r) * s
-                    g = c1g + (c2g - c1g) * s
-                    b = c1b + (c2b - c1b) * s
+                    val d = BAYER_ROUND_Q22[rowOff + (x and 3)]
+                    val r5 = ((rLut[lutIdx] * dimQ10 + d) ushr 22).coerceIn(0, 31)
+                    val g6 = ((gLut[lutIdx] * dimQ10 + d) ushr 22).coerceIn(0, 63)
+                    val b5 = ((bLut[lutIdx] * dimQ10 + d) ushr 22).coerceIn(0, 31)
+                    arr[idx++] = ((r5 shl 11) or (g6 shl 5) or b5).toShort()
                 }
-
-                val d = BAYER_4X4[rowOff + (x and 3)]
-                val r5 = ((r * anchorDim + d * stepR) * (31f / 255f)).roundToInt().coerceIn(0, 31)
-                val g6 = ((g * anchorDim + d * stepG) * (63f / 255f)).roundToInt().coerceIn(0, 63)
-                val b5 = ((b * anchorDim + d * stepB) * (31f / 255f)).roundToInt().coerceIn(0, 31)
-                arr[idx++] = ((r5 shl 11) or (g6 shl 5) or b5).toShort()
+            }
+            buf.clear()
+            buf.limit(pixelCount)
+            bmp.copyPixelsFromBuffer(buf)
+        } finally {
+            studioLutRef.compareAndSet(null, lut)
+            if (buf.capacity() <= HERO_W * HERO_H) {
+                scratchBufferRef.compareAndSet(null, buf)
             }
         }
-        buf.rewind()
-        bmp.copyPixelsFromBuffer(buf)
     }
 
     /**
