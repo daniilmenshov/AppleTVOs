@@ -385,4 +385,31 @@
     <string name="avatar_color_3">Smaragd</string>
     <string name="avatar_color_4">Bernstein</string>
     <string name="avatar_color_5">Schiefer</string>
+
+    <!-- M6.10.3 Light matte Settings & quick actions -->
+    <string name="settings_row_wifi">Netzwerk &amp; WLAN</string>
+    <string name="settings_row_bluetooth">Fernbedienungen &amp; Bluetooth</string>
+    <string name="settings_row_airplay">AirPlay</string>
+    <string name="settings_sec_language">SPRACHE</string>
+    <string name="settings_sec_wallpapers">HINTERGRÜNDE</string>
+    <string name="settings_sec_screensaver">BILDSCHIRMSCHONER</string>
+    <string name="settings_sec_hidden">AUSGEBLENDETE APPS</string>
+    <string name="settings_sec_utilities">SYSTEM</string>
+    <string name="settings_sec_font">SCHRIFTART</string>
+    <string name="settings_sec_network_status">NETZWERKSTATUS</string>
+    <string name="settings_sec_fireos">FIRE OS-EINSTELLUNGEN</string>
+    <string name="settings_sec_devices">GERÄTE</string>
+    <string name="settings_sec_airplay">AIRPLAY-EMPFÄNGER</string>
+    <string name="settings_sec_access_display">ANZEIGE &amp; BEWEGUNG</string>
+    <string name="settings_sec_access_reset">WARTUNG</string>
+    <string name="settings_saver_start_now">Bildschirmschoner jetzt starten</string>
+    <string name="settings_wifi_hint">WLAN-Wechsel und Passworteingabe erfolgen in den Fire TV-Systemeinstellungen.</string>
+    <string name="settings_wifi_refresh">Verbindung prüfen</string>
+    <string name="settings_wifi_open_fireos">Fire TV-Netzwerkeinstellungen öffnen</string>
+    <string name="settings_wifi_checking">Prüfen…</string>
+    <string name="settings_bt_hint">Das Koppeln von Fernbedienungen und Bluetooth-Audio erfolgt sicher über die Fire TV-Systemeinstellungen.</string>
+    <string name="settings_bt_open_fireos">Fire TV-Fernbedienungen &amp; Bluetooth</string>
+    <string name="settings_airplay_hint">Steuerung des integrierten AirPlay-Empfängers über den vorhandenen Dienst.</string>
+    <string name="settings_airplay_open">AirPlay-Empfänger öffnen</string>
+    <string name="settings_airplay_refresh">Empfängerstatus aktualisieren</string>
 </resources>

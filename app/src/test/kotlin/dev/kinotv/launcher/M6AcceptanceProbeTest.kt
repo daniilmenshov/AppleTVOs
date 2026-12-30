@@ -936,8 +936,10 @@ class M6AcceptanceProbeTest {
         val s11UtilVal = red.reduce(s11UtilRow, Action.Select).next
         assertEquals("value0", s11UtilVal.top.focus.node)
         assertEquals(RouteId.S25, red.reduce(s11UtilVal, Action.Select).next.top.id)
-        val (_, s11RuBounds) = render("M68_S11_utilities_ru100", s11UtilVal, dest, localeTag = "ru")
+        val (_, s11RuBounds) = render("M68_S11_utilities_ru100", s11UtilRow, dest, localeTag = "ru")
         assertTrue("row7 fits inside S11 plate", s11RuBounds["row7"]!![1] + s11RuBounds["row7"]!![3] <= 994)
+        val (_, s11RuValBounds) = render("M68_S11_utilities_val_ru100", s11UtilVal, dest, localeTag = "ru")
+        assertTrue("value0 fits cleanly in 1080p", s11RuValBounds["value0"]!![1] + s11RuValBounds["value0"]!![3] <= 1080)
 
         val s11De125 = s11UtilRow.copy(
             layout = s11UtilRow.layout.copy(locale = "de", appearance = Appearance(fontScale = 1.25f)),

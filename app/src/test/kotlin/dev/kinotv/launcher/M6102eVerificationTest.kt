@@ -312,7 +312,7 @@ class M6102eVerificationTest {
         assertFalse(airplay.castsFocusShadow)
         assertFalse(airplay.castsAmbientShadow)
 
-        // 5. S11 Row 9 Interface Font settings
+        // 5. S11 Row 9 Interface Font settings (root then subpage)
         val s11Font = base.copy(
             settingsDetailRow = 9,
             stack = listOf(
@@ -322,6 +322,8 @@ class M6102eVerificationTest {
         )
         renderAndSave(scene, stage, red, s11Font, "M6102e_S11_font_settings", dir)
         assertNotNull(findByNode(stage, "row9"))
+        val s11FontSub = red.reduce(s11Font, dev.kinotv.core.state.Action.Select).next
+        renderAndSave(scene, stage, red, s11FontSub, "M6102e_S11_font_settings", dir)
         assertNotNull(findByNode(stage, "value0"))
         assertNotNull(findByNode(stage, "value1"))
         assertNotNull(findByNode(stage, "value2"))

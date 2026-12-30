@@ -2,24 +2,35 @@ package dev.kinotv.launcher.ui.screens
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.view.View
 import dev.kinotv.core.model.Appearance
 import dev.kinotv.core.model.CatalogClassifier
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.ItemId
 import dev.kinotv.core.model.Layout
+import dev.kinotv.core.model.ReceiverConnectionState
 import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.UiState
 import dev.kinotv.core.state.FocusGraph
+import dev.kinotv.launcher.R
+import dev.kinotv.launcher.system.BootLaunchPreference
 import dev.kinotv.launcher.ui.StageLayout
 import dev.kinotv.launcher.ui.Theme
+import dev.kinotv.launcher.ui.widgets.AppleSpinnerView
+import dev.kinotv.launcher.ui.widgets.AvatarCircleView
 import dev.kinotv.launcher.ui.widgets.ClockView
-import dev.kinotv.launcher.ui.widgets.GlassPlate
+import dev.kinotv.launcher.ui.widgets.SettingsEmblemView
 import dev.kinotv.launcher.ui.widgets.TileView
-import dev.kinotv.launcher.system.BootLaunchPreference
+import kotlin.math.roundToInt
 
 internal object PreferencesGeometry {
-    const val S11_ROW_COUNT = 10
+    const val S11_ROW_COUNT = 13
     const val S11_VISIBLE_ROWS = 8
     const val S12_ROW_COUNT = 6
     const val PLATE_BOTTOM = 994
@@ -31,75 +42,142 @@ internal object PreferencesGeometry {
 }
 
 /**
- * S11 Preferences & S12 Accessibility matching SPEC §5 exact coordinates:
- * title [96,76,1650,84,T=60], plate [80,202,708,792,r=50],
- * row0..7 visible slots (9 total rows with scrolling for Row 8 Avatar picker),
- * detail [884,242,878,88,T=48], hint [884,350,884,64,T=30],
- * S11 value_i [886,452+98*i,774,80,r=26,T=32],
- * S12 sample [884,492,706,106,r=26,T=40].
+ * Light matte Apple tvOS 26 Settings (S11) & Accessibility (S12) matching IMG_2608 & IMG_2609:
+ * - Full-screen studio matte off-white backdrop (#ECEEF2 -> #E2E5EB).
+ * - Centered muted header title at top.
+ * - Large matte rounded squircle emblem on left (440x440, r=84) with live glyph / "Aa" font specimen /
+ *   wallpaper swatch / profile avatar preview, plus centered contextual hint & optional dark AppleSpinnerView.
+ * - Right grouped list (x=910, w=850) with soft ivory rows, crisp elevated white focused pill,
+ *   right-aligned status badges, trailing chevrons, and uppercase section headers on subpages & S12.
  */
 class Preferences(
-    context: Context,
+    private val context: Context,
     private val stage: StageLayout,
     private val str: (String) -> String,
     private val strFmt: (String, Array<Any>) -> String
 ) {
-    private val title = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 60f }
-    private val plate = GlassPlate(context).apply { cornerRadiusVirtual = 50f }
-    private val rows: List<TileView> = List(PreferencesGeometry.S11_VISIBLE_ROWS) {
-        TileView(context).apply { isButton = true; alignStart = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    private val matteBackdrop = LightMatteBackdropView(context)
+    private val title = ClockView.LabelView(context).apply {
+        fontWeight = 600
+        textSizeVirtual = 46f
+        centered = true
+        textShadow = false
+        color = COLOR_HEADER
     }
-    private val detail = ClockView.LabelView(context).apply { fontWeight = 700; textSizeVirtual = 48f }
-    private val hint = ClockView.LabelView(context).apply {
-        fontWeight = 400
-        textSizeVirtual = 30f
-        multiline = true
-        maxLines = 2
-    }
-    private val avatarPreview = dev.kinotv.launcher.ui.widgets.AvatarCircleView(context).apply {
+    private val emblem = SettingsEmblemView(context)
+    private val avatarPreview = AvatarCircleView(context).apply {
         showActiveBadge = false
         drawSubtleBorder = true
         showFocusRingInNormalMode = false
     }
-    val values: List<TileView> = List(4) {
-        TileView(context).apply { isButton = true; alignStart = true; cornerRadiusVirtual = 26f; textSizeVirtual = 32f }
+    private val hint = ClockView.LabelView(context).apply {
+        fontWeight = 400
+        textSizeVirtual = 24f
+        centered = true
+        textShadow = false
+        multiline = true
+        maxLines = 3
+        color = COLOR_HINT
+    }
+    private val statusSpinner = AppleSpinnerView(context).apply {
+        spinnerColor = 0xFF555963.toInt()
+    }
+    private val sectionHeaders: List<ClockView.LabelView> = List(2) {
+        ClockView.LabelView(context).apply {
+            fontWeight = 600
+            textSizeVirtual = 18f
+            centered = false
+            textShadow = false
+            color = COLOR_SECTION
+        }
+    }
+    private val rows: List<TileView> = List(PreferencesGeometry.S11_VISIBLE_ROWS) {
+        TileView(context).apply {
+            isButton = false
+            isSettingsRow = true
+            alignStart = true
+            cornerRadiusVirtual = 16f
+            textSizeVirtual = 26f
+        }
+    }
+    val values: List<TileView> = List(MAX_VALUES) {
+        TileView(context).apply {
+            isButton = false
+            isSettingsRow = true
+            alignStart = true
+            cornerRadiusVirtual = 16f
+            textSizeVirtual = 26f
+        }
     }
     val sample = TileView(context).apply {
-        isButton = true
-        cornerRadiusVirtual = 26f
-        textSizeVirtual = 40f
+        isButton = false
+        isSettingsRow = true
+        alignStart = false
+        cornerRadiusVirtual = 20f
+        textSizeVirtual = 34f
         tileFocused = true
     }
 
+    private val iconLang = loadIcon(R.drawable.ic_tile_language)
+    private val iconSaver = loadIcon(R.drawable.ic_panel_saver)
+    private val iconHidden = loadIcon(R.drawable.ic_tile_edit)
+    private val iconAccess = loadIcon(R.drawable.ic_panel_access)
+    private val iconSettings = loadIcon(R.drawable.ic_panel_settings)
+    private val iconRecovery = loadIcon(R.drawable.ic_panel_recovery)
+    private val iconLauncher = loadIcon(R.drawable.ic_tile_launcher)
+    private val iconUtilities = loadIcon(R.drawable.ic_tile_controls)
+    private val iconWifi = loadIcon(R.drawable.ic_panel_wifi)
+    private val iconBluetooth = loadIcon(R.drawable.ic_panel_bluetooth)
+    private val iconAirplay = loadIcon(R.drawable.ic_panel_airplay)
+
     private var attached = false
+
+    private fun loadIcon(resId: Int): Drawable? = try {
+        context.getDrawable(resId)?.mutate()
+    } catch (_: Exception) {
+        null
+    }
 
     fun attach() {
         if (attached) return
         attached = true
-        stage.addNode(title, "title", 96, 76, 1650, 84, zOrder = 2f)
-        stage.addNode(plate, "plate", 80, 202, 708, 792, zOrder = 3f)
+        stage.addNode(matteBackdrop, "", 0, 0, 1920, 1080, zOrder = 1.5f, fullBleed = true)
+        stage.addNode(title, "title", 260, 62, 1400, 68, zOrder = 3f)
+        stage.addNode(emblem, "emblem", EMBLEM_X, EMBLEM_Y, EMBLEM_SIZE, EMBLEM_SIZE, zOrder = 3f)
+        stage.addNode(avatarPreview, "avatarPreview", EMBLEM_X + 100, EMBLEM_Y + 100, 240, 240, zOrder = 3.4f)
+        stage.addNode(hint, "hint", 156, 742, 600, 146, zOrder = 3f)
+        stage.addNode(statusSpinner, "statusSpinner", 434, 898, 44, 44, zOrder = 3.2f)
+        sectionHeaders.forEachIndexed { i, h ->
+            stage.addNode(h, "sectionHeader$i", RIGHT_X + 24, 210 + i * 260, RIGHT_W - 48, 30, zOrder = 3.5f)
+        }
         rows.forEachIndexed { i, r ->
-            stage.addNode(r, "row$i", 124, PreferencesGeometry.s11RowTop(i), 620, 78, zOrder = 4f)
+            stage.addNode(r, "row$i", RIGHT_X, PreferencesGeometry.s11RowTop(i), RIGHT_W, 74, zOrder = 4f)
         }
-        stage.addNode(detail, "detail", 884, 242, 878, 88, zOrder = 3f)
-        stage.addNode(hint, "hint", 884, 344, 884, 76, zOrder = 3f)
-        stage.addNode(avatarPreview, "avatarPreview", 886, 446, 148, 148, zOrder = 4f)
         values.forEachIndexed { i, v ->
-            stage.addNode(v, "value$i", 886, 452 + 98 * i, 774, 80, zOrder = 4f)
+            stage.addNode(v, "value$i", RIGHT_X, 246 + i * 86, RIGHT_W, 74, zOrder = 4f)
         }
-        stage.addNode(sample, "sample", 884, 492, 706, 106, zOrder = 4f)
+        stage.addNode(sample, "sample", 196, 742, 520, 96, zOrder = 4f)
     }
 
     fun setVisible(visible: Boolean) {
         val v = if (visible) View.VISIBLE else View.GONE
+        matteBackdrop.visibility = v
         title.visibility = v
-        plate.visibility = v
-        rows.forEach { it.visibility = v }
-        detail.visibility = v
-        hint.visibility = v
+        emblem.visibility = v
         avatarPreview.visibility = v
+        hint.visibility = v
+        sectionHeaders.forEach { it.visibility = v }
+        rows.forEach { it.visibility = v }
         values.forEach { it.visibility = v }
         sample.visibility = v
+        if (!visible) {
+            statusSpinner.stop()
+            statusSpinner.visibility = View.GONE
+        }
+    }
+
+    fun stopSpinners() {
+        statusSpinner.stop()
     }
 
     fun bind(
@@ -107,147 +185,84 @@ class Preferences(
         itemsById: Map<ItemId, Item>,
         appearance: Appearance,
         scale: Float,
-        heroBitmap: Bitmap?
+        @Suppress("UNUSED_PARAMETER") heroBitmap: Bitmap?
     ) {
         setVisible(true)
-        plate.stageScale = scale
-        plate.reduceTransparency = appearance.reduceTransparency
-        plate.highContrast = appearance.highContrast
-        plate.updateBackdrop(heroBitmap, 80, 202, 708, 792)
-
+        matteBackdrop.highContrast = appearance.highContrast
         title.stageScale = scale
-        detail.stageScale = scale
+        title.color = if (appearance.highContrast) 0xFF111216.toInt() else COLOR_HEADER
+
+        emblem.stageScale = scale
+        emblem.highContrast = appearance.highContrast
+
         hint.stageScale = scale
-        hint.color = Theme.TEXT_SECONDARY
+        hint.color = if (appearance.highContrast) 0xFF111216.toInt() else COLOR_HINT
+
+        sectionHeaders.forEach {
+            it.stageScale = scale
+            it.color = if (appearance.highContrast) 0xFF111216.toInt() else COLOR_SECTION
+        }
 
         val focusNode = state.top.focus.node
-        val isAccess = state.top.id == RouteId.S12
-
-        if (isAccess) {
-            avatarPreview.visibility = View.GONE
-            bindS12(state, appearance, focusNode, scale)
+        if (state.top.id == RouteId.S12) {
+            bindS12(appearance, focusNode, scale)
         } else {
             bindS11(state, itemsById, appearance, focusNode, scale)
         }
     }
 
-    private fun bindS11(
-        state: UiState,
-        itemsById: Map<ItemId, Item>,
-        appearance: Appearance,
-        focusNode: String,
-        scale: Float
-    ) {
-        title.text = str("settings_title")
-        sample.visibility = View.GONE
+    private fun networkLabel(state: UiState): String = when {
+        state.networkConnected == null -> str("settings_wifi_checking")
+        state.networkConnected == false -> str("net_offline")
+        state.networkTransport == "ethernet" -> str("net_ethernet")
+        state.networkTransport == "wifi" -> str("net_wifi")
+        else -> str("net_connected")
+    }
 
-        val labels = listOf(
-            str("settings_row_lang"),
-            str("settings_row_wallpaper"),
-            str("settings_row_hidden"),
-            str("settings_row_access"),
-            str("settings_row_firetv"),
-            str("settings_row_recovery"),
-            str("settings_row_boot_launch"),
-            str("settings_row_utilities"),
-            str("settings_row_avatar"),
-            str("settings_row_font")
-        )
-        val maxFirst = (labels.size - PreferencesGeometry.S11_VISIBLE_ROWS).coerceAtLeast(0)
-        val safeFirst = state.top.firstRow.coerceIn(0, maxFirst)
-        val rowHeight = PreferencesGeometry.s11RowHeight(appearance.effectiveFontScale)
-        rows.forEachIndexed { slot, r ->
-            val actualIdx = safeFirst + slot
-            val label = labels.getOrNull(actualIdx)
-            if (label == null) {
-                r.visibility = View.GONE
-                return@forEachIndexed
-            }
-            r.visibility = View.VISIBLE
-            (r.layoutParams as StageLayout.LayoutParams).nodeId = "row$actualIdx"
-            r.title = label
-            r.badgeText = if (actualIdx == 6) str(if (BootLaunchPreference.isEnabled(r.context)) "state_on" else "state_off") else null
-            r.bgColor = Theme.BUTTON
-            r.tileFocused = focusNode == "row$actualIdx"
-            r.highContrast = appearance.highContrast
-            r.reduceTransparency = appearance.reduceTransparency
-            r.reduceMotion = appearance.reduceMotion
-            r.stageScale = scale
-            r.textSizeVirtual = (30f * appearance.effectiveFontScale).coerceAtMost(36f)
-            stage.updateNodeRect(r, 124, PreferencesGeometry.s11RowTop(slot), 620, rowHeight, zOrder = if (r.tileFocused) 5f else 4f)
-        }
+    private fun receiverLabel(state: UiState): String = when (state.receiverStatus.state) {
+        ReceiverConnectionState.STREAMING -> str("receiver_state_streaming")
+        ReceiverConnectionState.ADVERTISED -> str("receiver_state_advertised")
+        ReceiverConnectionState.PAIRING -> str("receiver_state_pairing")
+        ReceiverConnectionState.CONNECTING -> str("receiver_state_connecting")
+        ReceiverConnectionState.STARTING -> str("receiver_state_starting")
+        ReceiverConnectionState.STOPPING -> str("receiver_state_stopping")
+        ReceiverConnectionState.MISSING -> str("receiver_state_missing")
+        ReceiverConnectionState.UNKNOWN -> str("receiver_state_unknown")
+        ReceiverConnectionState.ERROR -> str("receiver_state_error")
+        ReceiverConnectionState.OFF -> str("receiver_state_off")
+    }
 
-        val activeRow = state.settingsDetailRow.coerceIn(0, PreferencesGeometry.S11_ROW_COUNT - 1)
-        detail.text = labels[activeRow]
-        avatarPreview.visibility = if (activeRow == 8) View.VISIBLE else View.GONE
-        var valueStartIndex = 0
-        var valueBaseY = 452
-        val valueEntries: List<Pair<String, Boolean>> = when (activeRow) {
-            0 -> {
-                hint.text = str("settings_lang_hint")
-                listOf(
-                    str("setup_lang_ru") to (state.activeLayout.locale == "ru"),
-                    str("setup_lang_de") to (state.activeLayout.locale == "de")
-                )
-            }
+    private fun wallpaperSwatch(wpId: String): IntArray = when (wpId) {
+        Layout.BUILTIN_WALLPAPERS[1] -> intArrayOf(0xFF2B8CB0.toInt(), 0xFF0F3B5C.toInt())
+        Layout.BUILTIN_WALLPAPERS[2] -> intArrayOf(0xFFA86482.toInt(), 0xFF38446E.toInt())
+        Layout.BUILTIN_WALLPAPERS[3] -> intArrayOf(0xFF2C3A5A.toInt(), 0xFF111827.toInt())
+        else -> intArrayOf(0xFF5E83A8.toInt(), 0xFF2A4361.toInt())
+    }
+
+    private fun bindEmblemForRow(state: UiState, activeRow: Int, scale: Float, appearance: Appearance) {
+        avatarPreview.visibility = View.GONE
+        emblem.specimenText = null
+        emblem.swatchColors = null
+        emblem.statusDotColor = null
+        when (activeRow) {
+            0 -> emblem.iconDrawable = iconLang
             1 -> {
-                hint.text = str("settings_wallpaper_hint")
-                val wp = state.activeLayout.currentProfile().wallpaper
-                listOf(
-                    str("shelf_title_mountain") to (wp == Layout.BUILTIN_WALLPAPERS[0]),
-                    str("shelf_title_ocean") to (wp == Layout.BUILTIN_WALLPAPERS[1]),
-                    str("shelf_title_dusk") to (wp == Layout.BUILTIN_WALLPAPERS[2]),
-                    str("shelf_title_midnight") to (wp == Layout.BUILTIN_WALLPAPERS[3])
-                )
+                emblem.iconDrawable = iconSaver
+                emblem.swatchColors = wallpaperSwatch(state.activeLayout.currentProfile().wallpaper)
             }
-            2 -> {
-                val hidden = state.activeLayout.currentProfile().hidden
-                hint.text = if (hidden.isEmpty()) str("settings_hidden_empty") else str("settings_hidden_hint")
-                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
-                valueStartIndex = (focusedValIdx - 3).coerceAtLeast(0)
-                hidden.drop(valueStartIndex).take(4).map { id ->
-                    val name = itemsById[id]?.name ?: id.packageNameOrNull ?: id.raw
-                    name to false
-                }
-            }
-            3 -> {
-                hint.text = str("settings_access_hint")
-                emptyList()
-            }
-            4 -> {
-                hint.text = str("settings_firetv_hint")
-                emptyList()
-            }
-            5 -> {
-                hint.text = str("settings_recovery_hint")
-                emptyList()
-            }
-            6 -> {
-                val gateway = dev.kinotv.launcher.system.SettingsGateway(detail.context)
-                val homeStatus = if (gateway.isDefaultHome() || gateway.isHomeAliasEnabled()) {
-                    str("settings_home_status_default")
-                } else {
-                    str("settings_home_status_switch")
-                }
-                hint.text = "${str("settings_boot_launch_hint")} · $homeStatus"
-                emptyList()
-            }
-            7 -> {
-                hint.text = str("settings_utilities_hint")
-                val utilities = buildList {
-                    add(str("tile_recovery"))
-                    state.items.filter { CatalogClassifier.isUtility(it) && it.id != ItemId.LOCAL_RECOVERY }
-                        .forEach { add(it.name) }
-                }
-                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
-                valueStartIndex = (focusedValIdx - 3).coerceAtLeast(0)
-                utilities.drop(valueStartIndex).take(4).map { it to false }
-            }
+            2 -> emblem.iconDrawable = iconHidden
+            3 -> emblem.iconDrawable = iconAccess
+            4 -> emblem.iconDrawable = iconSettings
+            5 -> emblem.iconDrawable = iconRecovery
+            6 -> emblem.iconDrawable = iconLauncher
+            7 -> emblem.iconDrawable = iconUtilities
             8 -> {
+                emblem.iconDrawable = null
                 val profile = state.activeLayout.currentProfile()
                 val profileIds = state.activeLayout.profiles.map { it.id }
                 val pal = Theme.avatarPalette(profile.id, profileIds)
-                hint.text = str("settings_avatar_hint")
+                avatarPreview.visibility = View.VISIBLE
+                stage.updateNodeRect(avatarPreview, EMBLEM_X + 100, EMBLEM_Y + 100, 240, 240, zOrder = 3.4f)
                 avatarPreview.profileId = profile.id
                 avatarPreview.profileIds = profileIds
                 avatarPreview.initial = profile.avatarInitial
@@ -260,51 +275,300 @@ class Preferences(
                 avatarPreview.reduceTransparency = appearance.reduceTransparency
                 avatarPreview.reduceMotion = appearance.reduceMotion
                 avatarPreview.avatarFocused = false
-                valueBaseY = 630
-                listOf(str("settings_avatar_choose") to false)
             }
-            else -> {
-                val customName = state.customFontName ?: Theme.activeCustomFontName
-                hint.text = if (customName != null) {
-                    strFmt("settings_font_hint_custom", arrayOf(customName))
-                } else {
-                    str("settings_font_hint_inter")
+            9 -> {
+                emblem.iconDrawable = null
+                emblem.specimenText = "Aa"
+            }
+            10 -> {
+                emblem.iconDrawable = iconWifi
+                emblem.statusDotColor = when (state.networkConnected) {
+                    true -> 0xFF30D158.toInt()
+                    false -> 0xFFFF453A.toInt()
+                    null -> 0xFFFF9F0A.toInt()
                 }
-                listOf(
-                    str("settings_font_inter") to (customName == null),
-                    str("settings_font_load_folder") to (customName != null),
-                    str("settings_font_pick_file") to false
-                )
             }
-        }
-
-        values.forEachIndexed { i, v ->
-            val entry = valueEntries.getOrNull(i)
-            if (entry == null) {
-                v.visibility = View.GONE
-            } else {
-                val globalIdx = valueStartIndex + i
-                val vy = valueBaseY + 98 * i
-                v.visibility = View.VISIBLE
-                stage.updateNodeRect(v, 886, vy, 774, 80, zOrder = 4f)
-                v.glassVirtualX = 886; v.glassVirtualY = vy; v.glassVirtualW = 774; v.glassVirtualH = 80
-                v.title = entry.first
-                v.badgeText = if (entry.second) "✓" else null
-                v.bgColor = Theme.BUTTON
-                v.tileFocused = focusNode == "value$globalIdx"
-                v.highContrast = appearance.highContrast
-                v.reduceTransparency = appearance.reduceTransparency
-                v.reduceMotion = appearance.reduceMotion
-                v.stageScale = scale
-                v.textSizeVirtual = 32f * appearance.effectiveFontScale
+            11 -> emblem.iconDrawable = iconBluetooth
+            else -> {
+                emblem.iconDrawable = iconAirplay
+                emblem.statusDotColor = when (state.receiverStatus.state) {
+                    ReceiverConnectionState.STREAMING,
+                    ReceiverConnectionState.ADVERTISED -> 0xFF30D158.toInt()
+                    ReceiverConnectionState.ERROR -> 0xFFFF453A.toInt()
+                    ReceiverConnectionState.STARTING,
+                    ReceiverConnectionState.CONNECTING,
+                    ReceiverConnectionState.PAIRING,
+                    ReceiverConnectionState.STOPPING -> 0xFFFF9F0A.toInt()
+                    else -> null
+                }
             }
         }
     }
 
-    private fun bindS12(state: UiState, appearance: Appearance, focusNode: String, scale: Float) {
+    private fun bindS11(
+        state: UiState,
+        itemsById: Map<ItemId, Item>,
+        appearance: Appearance,
+        focusNode: String,
+        scale: Float
+    ) {
+        sample.visibility = View.GONE
+        val inSubpage = focusNode.startsWith("value")
+
+        val labels = listOf(
+            str("settings_row_lang"),
+            str("settings_row_wallpaper"),
+            str("settings_row_hidden"),
+            str("settings_row_access"),
+            str("settings_row_firetv"),
+            str("settings_row_recovery"),
+            str("settings_row_boot_launch"),
+            str("settings_row_utilities"),
+            str("settings_row_avatar"),
+            str("settings_row_font"),
+            str("settings_row_wifi"),
+            str("settings_row_bluetooth"),
+            str("settings_row_airplay")
+        )
+        val activeRow = state.settingsDetailRow.coerceIn(0, labels.lastIndex)
+        title.text = if (inSubpage) labels[activeRow] else str("settings_title")
+        bindEmblemForRow(state, activeRow, scale, appearance)
+
+        val customName = state.customFontName ?: Theme.activeCustomFontName
+        val netText = networkLabel(state)
+        val rxText = receiverLabel(state)
+        val bootText = str(if (BootLaunchPreference.isEnabled(context)) "state_on" else "state_off")
+
+        // Left hint & optional spinner for active row
+        hint.visibility = View.VISIBLE
+        hint.text = when (activeRow) {
+            0 -> str("settings_lang_hint")
+            1 -> str("settings_wallpaper_hint")
+            2 -> if (state.activeLayout.currentProfile().hidden.isEmpty()) str("settings_hidden_empty") else str("settings_hidden_hint")
+            3 -> str("settings_access_hint")
+            4 -> str("settings_firetv_hint")
+            5 -> str("settings_recovery_hint")
+            6 -> {
+                val gateway = dev.kinotv.launcher.system.SettingsGateway(context)
+                val homeStatus = if (gateway.isDefaultHome() || gateway.isHomeAliasEnabled()) {
+                    str("settings_home_status_default")
+                } else {
+                    str("settings_home_status_switch")
+                }
+                "${str("settings_boot_launch_hint")} · $homeStatus"
+            }
+            7 -> str("settings_utilities_hint")
+            8 -> str("settings_avatar_hint")
+            9 -> if (customName != null) strFmt("settings_font_hint_custom", arrayOf(customName)) else str("settings_font_hint_inter")
+            10 -> str("settings_wifi_hint")
+            11 -> str("settings_bt_hint")
+            else -> str("settings_airplay_hint")
+        }
+
+        val showSpinner = (activeRow == 10 && state.networkConnected == null) ||
+            (activeRow == 12 && state.receiverStatus.state in setOf(
+                ReceiverConnectionState.STARTING,
+                ReceiverConnectionState.CONNECTING,
+                ReceiverConnectionState.STOPPING
+            ))
+        statusSpinner.visibility = if (showSpinner) View.VISIBLE else View.GONE
+        statusSpinner.reduceMotion = appearance.reduceMotion
+        statusSpinner.systemAnimatorScale = state.capabilities.systemAnimatorScale
+        if (showSpinner) statusSpinner.start() else statusSpinner.stop()
+
+        if (!inSubpage) {
+            // Mode A: Root Settings list (IMG_2608.png)
+            sectionHeaders.forEach { it.visibility = View.GONE }
+            values.forEach { it.visibility = View.GONE }
+
+            val maxFirst = (labels.size - PreferencesGeometry.S11_VISIBLE_ROWS).coerceAtLeast(0)
+            val safeFirst = state.top.firstRow.coerceIn(0, maxFirst)
+            val rowHeight = PreferencesGeometry.s11RowHeight(appearance.effectiveFontScale)
+
+            rows.forEachIndexed { slot, r ->
+                val actualIdx = safeFirst + slot
+                val label = labels.getOrNull(actualIdx)
+                if (label == null) {
+                    r.visibility = View.GONE
+                    return@forEachIndexed
+                }
+                val isFocused = focusNode == "row$actualIdx"
+                r.visibility = View.VISIBLE
+                (r.layoutParams as StageLayout.LayoutParams).nodeId = "row$actualIdx"
+                r.isSettingsRow = true
+                r.cornerRadiusVirtual = if (isFocused) 18f else 16f
+                r.title = label
+                r.badgeText = when (actualIdx) {
+                    0 -> state.activeLayout.locale.uppercase()
+                    6 -> bootText
+                    9 -> customName ?: "Inter"
+                    10 -> netText
+                    12 -> rxText
+                    else -> null
+                }
+                r.trailingChevron = actualIdx != 6
+                r.tileFocused = isFocused
+                r.highContrast = appearance.highContrast
+                r.reduceTransparency = appearance.reduceTransparency
+                r.reduceMotion = appearance.reduceMotion
+                r.stageScale = scale
+                r.textSizeVirtual = (26f * appearance.effectiveFontScale).coerceAtMost(32f)
+                val sc = if (isFocused && !appearance.reduceMotion) 1.03f else 1f
+                r.scaleX = sc
+                r.scaleY = sc
+                stage.updateNodeRect(
+                    r, RIGHT_X, PreferencesGeometry.s11RowTop(slot), RIGHT_W, rowHeight,
+                    zOrder = if (isFocused) 5f else 4f
+                )
+            }
+            return
+        }
+
+        // Mode B: Grouped Subpage (IMG_2609.png)
+        rows.forEach { it.visibility = View.GONE }
+        var valueStartIndex = 0
+        val sections: List<Pair<String, List<ValueSpec>>> = when (activeRow) {
+            0 -> listOf(
+                str("settings_sec_language") to listOf(
+                    ValueSpec(str("setup_lang_ru"), badge = if (state.activeLayout.locale == "ru") "✓" else null),
+                    ValueSpec(str("setup_lang_de"), badge = if (state.activeLayout.locale == "de") "✓" else null)
+                )
+            )
+            1 -> {
+                val wp = state.activeLayout.currentProfile().wallpaper
+                listOf(
+                    str("settings_sec_wallpapers") to listOf(
+                        ValueSpec(str("shelf_title_mountain"), badge = if (wp == Layout.BUILTIN_WALLPAPERS[0]) "✓" else null),
+                        ValueSpec(str("shelf_title_ocean"), badge = if (wp == Layout.BUILTIN_WALLPAPERS[1]) "✓" else null),
+                        ValueSpec(str("shelf_title_dusk"), badge = if (wp == Layout.BUILTIN_WALLPAPERS[2]) "✓" else null),
+                        ValueSpec(str("shelf_title_midnight"), badge = if (wp == Layout.BUILTIN_WALLPAPERS[3]) "✓" else null)
+                    ),
+                    str("settings_sec_screensaver") to listOf(
+                        ValueSpec(str("settings_saver_start_now"), chevron = true)
+                    )
+                )
+            }
+            2 -> {
+                val hidden = state.activeLayout.currentProfile().hidden
+                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
+                valueStartIndex = (focusedValIdx - (MAX_VALUES - 1)).coerceAtLeast(0)
+                val items = hidden.drop(valueStartIndex).take(MAX_VALUES).map { id ->
+                    ValueSpec(itemsById[id]?.name ?: id.packageNameOrNull ?: id.raw)
+                }
+                listOf(str("settings_sec_hidden") to items)
+            }
+            7 -> {
+                val utilities = buildList {
+                    add(str("tile_recovery"))
+                    state.items.filter { CatalogClassifier.isUtility(it) && it.id != ItemId.LOCAL_RECOVERY }
+                        .forEach { add(it.name) }
+                }
+                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
+                valueStartIndex = (focusedValIdx - (MAX_VALUES - 1)).coerceAtLeast(0)
+                listOf(str("settings_sec_utilities") to utilities.drop(valueStartIndex).take(MAX_VALUES).map { ValueSpec(it, chevron = true) })
+            }
+            8 -> listOf(
+                str("settings_row_avatar") to listOf(
+                    ValueSpec(str("settings_avatar_choose"), chevron = true)
+                )
+            )
+            9 -> listOf(
+                str("settings_sec_font") to listOf(
+                    ValueSpec(str("settings_font_inter"), badge = if (customName == null) "✓" else null),
+                    ValueSpec(str("settings_font_load_folder"), badge = if (customName != null) "✓" else null),
+                    ValueSpec(str("settings_font_pick_file"), chevron = true)
+                )
+            )
+            10 -> listOf(
+                str("settings_sec_network_status") to listOf(
+                    ValueSpec(str("settings_wifi_refresh"), badge = netText)
+                ),
+                str("settings_sec_fireos") to listOf(
+                    ValueSpec(str("settings_wifi_open_fireos"), chevron = true)
+                )
+            )
+            11 -> listOf(
+                str("settings_sec_devices") to listOf(
+                    ValueSpec(str("settings_bt_open_fireos"), chevron = true)
+                )
+            )
+            12 -> listOf(
+                str("settings_sec_airplay") to listOf(
+                    ValueSpec(str("settings_airplay_open"), badge = rxText, chevron = true),
+                    ValueSpec(str("settings_airplay_refresh"))
+                )
+            )
+            else -> emptyList()
+        }
+
+        renderGroupedValues(sections, valueStartIndex, focusNode, appearance, scale)
+    }
+
+    private fun renderGroupedValues(
+        sections: List<Pair<String, List<ValueSpec>>>,
+        startIndex: Int,
+        focusNode: String,
+        appearance: Appearance,
+        scale: Float
+    ) {
+        sectionHeaders.forEach { it.visibility = View.GONE }
+        values.forEach { it.visibility = View.GONE }
+
+        val rowH = (74 * appearance.effectiveFontScale).roundToInt().coerceIn(74, 82)
+        val rowStep = rowH + 12
+        var curY = 214
+        var valueSlot = 0
+        var headerSlot = 0
+
+        for ((headerTitle, specs) in sections) {
+            if (specs.isEmpty()) continue
+            if (headerSlot < sectionHeaders.size) {
+                val h = sectionHeaders[headerSlot++]
+                h.visibility = View.VISIBLE
+                h.text = headerTitle
+                stage.updateNodeRect(h, RIGHT_X + 24, curY, RIGHT_W - 48, 28, zOrder = 3.5f)
+            }
+            curY += 36
+            for (spec in specs) {
+                if (valueSlot >= values.size) break
+                val v = values[valueSlot]
+                val globalIdx = startIndex + valueSlot
+                val isFocused = focusNode == "value$globalIdx"
+                v.visibility = View.VISIBLE
+                (v.layoutParams as StageLayout.LayoutParams).nodeId = "value$globalIdx"
+                v.isSettingsRow = true
+                v.cornerRadiusVirtual = if (isFocused) 18f else 16f
+                v.title = spec.title
+                v.badgeText = spec.badge
+                v.trailingChevron = spec.chevron
+                v.tileFocused = isFocused
+                v.highContrast = appearance.highContrast
+                v.reduceTransparency = appearance.reduceTransparency
+                v.reduceMotion = appearance.reduceMotion
+                v.stageScale = scale
+                v.textSizeVirtual = (26f * appearance.effectiveFontScale).coerceAtMost(32f)
+                val sc = if (isFocused && !appearance.reduceMotion) 1.03f else 1f
+                v.scaleX = sc
+                v.scaleY = sc
+                stage.updateNodeRect(v, RIGHT_X, curY, RIGHT_W, rowH, zOrder = if (isFocused) 5f else 4f)
+                curY += rowStep
+                valueSlot++
+            }
+            curY += 28
+        }
+    }
+
+    private fun bindS12(appearance: Appearance, focusNode: String, scale: Float) {
         title.text = str("access_title")
         values.forEach { it.visibility = View.GONE }
-        sample.visibility = View.VISIBLE
+        avatarPreview.visibility = View.GONE
+        statusSpinner.stop()
+        statusSpinner.visibility = View.GONE
+        hint.visibility = View.GONE
+        emblem.iconDrawable = iconAccess
+        emblem.specimenText = null
+        emblem.swatchColors = null
+        emblem.statusDotColor = null
 
         val on = str("state_on")
         val off = str("state_off")
@@ -317,37 +581,123 @@ class Preferences(
             str("access_row_reset") to ""
         )
         val focusedIdx = FocusGraph.rowIndex(focusNode) ?: 0
-        val rowHeight = (78 * appearance.effectiveFontScale).toInt().coerceAtLeast(78)
-        rows.forEachIndexed { i, r ->
-            if (i >= rowsData.size) {
-                r.visibility = View.GONE
-                return@forEachIndexed
+        val rowH = (74 * appearance.effectiveFontScale).roundToInt().coerceIn(74, 82)
+        val rowStep = rowH + 12
+
+        sectionHeaders.forEach { it.visibility = View.GONE }
+        rows.forEach { it.visibility = View.GONE }
+
+        var curY = 214
+        sectionHeaders[0].visibility = View.VISIBLE
+        sectionHeaders[0].text = str("settings_sec_access_display")
+        stage.updateNodeRect(sectionHeaders[0], RIGHT_X + 24, curY, RIGHT_W - 48, 28, zOrder = 3.5f)
+        curY += 36
+
+        for (i in 0 until rowsData.size) {
+            if (i == 5) {
+                curY += 26
+                sectionHeaders[1].visibility = View.VISIBLE
+                sectionHeaders[1].text = str("settings_sec_access_reset")
+                stage.updateNodeRect(sectionHeaders[1], RIGHT_X + 24, curY, RIGHT_W - 48, 28, zOrder = 3.5f)
+                curY += 36
             }
+            val r = rows[i]
+            val isFocused = i == focusedIdx
             r.visibility = View.VISIBLE
             (r.layoutParams as StageLayout.LayoutParams).nodeId = "row$i"
+            r.isSettingsRow = true
+            r.cornerRadiusVirtual = if (isFocused) 18f else 16f
             r.title = rowsData[i].first
             r.badgeText = rowsData[i].second.takeIf { it.isNotEmpty() }
-            r.bgColor = Theme.BUTTON
-            r.tileFocused = i == focusedIdx
+            r.trailingChevron = i == 5
+            r.tileFocused = isFocused
             r.highContrast = appearance.highContrast
             r.reduceTransparency = appearance.reduceTransparency
             r.reduceMotion = appearance.reduceMotion
             r.stageScale = scale
-            r.textSizeVirtual = 32f * appearance.effectiveFontScale
-            val step = maxOf(104, rowHeight + 12)
-            stage.updateNodeRect(r, 124, 254 + step * i, 620, rowHeight, zOrder = if (r.tileFocused) 5f else 4f)
+            r.textSizeVirtual = (26f * appearance.effectiveFontScale).coerceAtMost(32f)
+            val sc = if (isFocused && !appearance.reduceMotion) 1.03f else 1f
+            r.scaleX = sc
+            r.scaleY = sc
+            stage.updateNodeRect(r, RIGHT_X, curY, RIGHT_W, rowH, zOrder = if (isFocused) 5f else 4f)
+            curY += rowStep
         }
 
-        detail.text = rowsData[focusedIdx.coerceIn(0, 5)].first
-        hint.text = str("access_hint_sample")
-        sample.glassVirtualX = 884; sample.glassVirtualY = 492; sample.glassVirtualW = 706; sample.glassVirtualH = 106
+        sample.visibility = View.VISIBLE
+        stage.updateNodeRect(sample, 196, 742, 520, 96, zOrder = 4f)
+        sample.isSettingsRow = true
+        sample.cornerRadiusVirtual = 20f
         sample.title = str("access_sample_button")
-        sample.textSizeVirtual = 40f * appearance.effectiveFontScale
+        sample.badgeText = null
+        sample.trailingChevron = false
+        sample.textSizeVirtual = 32f * appearance.effectiveFontScale
         sample.stageScale = scale
         sample.tileFocused = true
         sample.highContrast = appearance.highContrast
         sample.reduceTransparency = appearance.reduceTransparency
         sample.reduceMotion = appearance.reduceMotion
-        sample.bgColor = Theme.BUTTON
+    }
+
+    private data class ValueSpec(
+        val title: String,
+        val badge: String? = null,
+        val chevron: Boolean = false
+    )
+
+    private class LightMatteBackdropView(context: Context) : View(context) {
+        var highContrast: Boolean = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    lastW = -1
+                    lastH = -1
+                    invalidate()
+                }
+            }
+
+        private val linearPaint = Paint()
+        private val glowPaint = Paint()
+        private var lastW = -1
+        private var lastH = -1
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            if (width != lastW || height != lastH || linearPaint.shader == null) {
+                lastW = width
+                lastH = height
+                linearPaint.shader = if (highContrast) {
+                    LinearGradient(0f, 0f, 0f, h, 0xFFF7F8FA.toInt(), 0xFFECEEF3.toInt(), Shader.TileMode.CLAMP)
+                } else {
+                    LinearGradient(0f, 0f, 0f, h, 0xFFEEF0F4.toInt(), 0xFFE1E4EA.toInt(), Shader.TileMode.CLAMP)
+                }
+                glowPaint.shader = if (highContrast) null else {
+                    RadialGradient(
+                        w * 0.42f, h * 0.36f, h * 0.85f,
+                        intArrayOf(0x66FFFFFF, 0x00FFFFFF),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+            }
+            canvas.drawRect(0f, 0f, w, h, linearPaint)
+            if (glowPaint.shader != null) {
+                canvas.drawRect(0f, 0f, w, h, glowPaint)
+            }
+        }
+    }
+
+    companion object {
+        private const val EMBLEM_X = 236
+        private const val EMBLEM_Y = 266
+        private const val EMBLEM_SIZE = 440
+        private const val RIGHT_X = 910
+        private const val RIGHT_W = 850
+        private const val MAX_VALUES = 6
+
+        private const val COLOR_HEADER = 0xFF6E727B.toInt()
+        private const val COLOR_HINT = 0xFF5B6069.toInt()
+        private const val COLOR_SECTION = 0xFF747882.toInt()
     }
 }

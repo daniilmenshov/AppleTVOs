@@ -203,8 +203,6 @@ class SceneHost(
         attachGlass(shelfScreen.downBtn)
         attachGlass(searchScreen.keyGrid.confirmPill)
         searchScreen.keyGrid.results.forEach(::attachGlass)
-        preferencesScreen.values.forEach(::attachGlass)
-        attachGlass(preferencesScreen.sample)
 
         heroView.onGlassChanged = {
             for (i in 0 until stage.childCount) {
@@ -1113,6 +1111,7 @@ class SceneHost(
         libraryScreen.cancelAnimations()
         loadingSpinner.stop()
         receiverScreen.stopSpinners()
+        preferencesScreen.stopSpinners()
         pressedTile?.resetPressImmediate()
         pressedTile = null
         heroView.cancelPendingWallpaperLoad()

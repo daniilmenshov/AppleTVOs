@@ -324,6 +324,15 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             }
         }
 
+    var isSettingsRow: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateCardShader = true
+                invalidate()
+            }
+        }
+
     var glassVirtualX: Int = 0
     var glassVirtualY: Int = 0
     var glassVirtualW: Int = 0
@@ -339,7 +348,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             !isPopoverRow && !isBorderlessKey && !isRecessedInput
 
     override val castsAmbientShadow: Boolean
-        get() = !tileFocused && !highContrast && !isPopoverRow && !isBorderlessKey && !isRecessedInput &&
+        get() = !tileFocused && !highContrast && !isPopoverRow && !isBorderlessKey && !isRecessedInput && !isSettingsRow &&
             (isGlassToast || (isButton && glassBackdrop != null))
 
     override val ambientShadowAlphaMultiplier: Float
@@ -349,7 +358,11 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         get() = cornerRadiusVirtual
 
     override val shadowElevationScale: Float
-        get() = if (reorderActive && tileFocused) 1.35f else 1f
+        get() = when {
+            isSettingsRow && tileFocused -> 0.58f
+            reorderActive && tileFocused -> 1.35f
+            else -> 1f
+        }
 
     private val focus = SpringValue(1f)
     private val press = SpringValue(1f)
@@ -517,6 +530,12 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
     }
 
     private fun resolveEffectiveBaseBg(): Int = when {
+        isSettingsRow -> when {
+            tileFocused -> 0xFFFFFFFF.toInt()
+            highContrast -> 0xFFFFFFFF.toInt()
+            reduceTransparency -> 0xFFE9ECF1.toInt()
+            else -> 0xC4FFFFFF.toInt()
+        }
         isPopoverRow -> if (tileFocused) {
             if (highContrast) Theme.BUTTON_FOCUSED else 0xFFFFFFFF.toInt()
         } else {
@@ -541,7 +560,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         if (!invalidateCardShader && bgPaint.shader != null && h.roundToInt() == lastShaderH) return
         invalidateCardShader = false
         lastShaderH = h.roundToInt()
-        if (h <= 0f || isButton || isPopoverRow || isBorderlessKey || isRecessedInput || isEmptySlot ||
+        if (h <= 0f || isButton || isPopoverRow || isBorderlessKey || isRecessedInput || isSettingsRow || isEmptySlot ||
             hasSeamlessBitmapColor() || Color.alpha(effectiveBg) < 200
         ) {
             bgPaint.shader = null
@@ -596,7 +615,8 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
 
         val bmp = iconBitmap?.takeIf { !it.isRecycled }
         val icon = iconDrawable
-        val fullBleed = !isButton && !isPopoverRow && !isBorderlessKey && !isRecessedInput && bmp == null && isFullBleedDrawable(icon)
+        val fullBleed = !isButton && !isPopoverRow && !isBorderlessKey && !isRecessedInput && !isSettingsRow &&
+            bmp == null && isFullBleedDrawable(icon)
         val preview = folderPreview
         val isFolderGlass = preview != null && !isUnavailableTile && !isButton && !showTitleWithIcon
 
@@ -605,7 +625,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         clipPath.addRoundRect(rectF, r, r, Path.Direction.CW)
         canvas.clipPath(clipPath)
 
-        val flatSpecial = isPopoverRow || isBorderlessKey || isRecessedInput
+        val flatSpecial = isPopoverRow || isBorderlessKey || isRecessedInput || isSettingsRow
         if (flatSpecial) {
             if (Color.alpha(effectiveBg) > 0) {
                 bgPaint.shader = null
@@ -646,6 +666,7 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
         }
 
         val fg = customTextColor ?: when {
+            isSettingsRow -> if (tileFocused) 0xFF111216.toInt() else 0xFF22242A.toInt()
             isPopoverRow && isDestructive -> if (tileFocused) 0xFFD92B20.toInt() else 0xFFFF453A.toInt()
             isPopoverRow -> if (tileFocused) 0xFF111114.toInt() else 0xF0FFFFFF.toInt()
             isBorderlessKey -> when {
@@ -659,7 +680,9 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
             else -> Theme.textColorForBackground(effectiveBg)
         }
 
-        if (isPopoverRow) {
+        if (isSettingsRow) {
+            drawSettingsRow(canvas, fg, w, h)
+        } else if (isPopoverRow) {
             drawPopoverRow(canvas, fg, w, h)
         } else if (isBorderlessKey) {
             drawBorderlessKey(canvas, fg, w, h)
@@ -706,6 +729,27 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
                     highContrast = true, reduceMotion = true,
                     color = Theme.GOLD
                 )
+            }
+            isSettingsRow -> {
+                if (tileFocused && highContrast) {
+                    focusRing.drawInsetRing(
+                        canvas, 0f, 0f, w, h, r, stageScale,
+                        highContrast = true, reduceMotion = true,
+                        color = 0xFF000000.toInt()
+                    )
+                } else {
+                    val sw = (if (highContrast) 1.6f else 1.1f) * stageScale.coerceAtLeast(1f)
+                    val half = sw / 2f
+                    borderPaint.shader = null
+                    borderPaint.strokeWidth = sw
+                    borderPaint.color = when {
+                        highContrast -> 0x66000000
+                        tileFocused -> 0x1A000000
+                        else -> 0x14000000
+                    }
+                    rectF.set(half, half, w - half, h - half)
+                    canvas.drawRoundRect(rectF, (r - half).coerceAtLeast(0f), (r - half).coerceAtLeast(0f), borderPaint)
+                }
             }
             isRecessedInput -> {
                 val sw = (if (tileFocused) 2.2f else 1.25f) * stageScale
@@ -754,6 +798,59 @@ class TileView(context: Context) : View(context), FocusShadowProvider {
                 rectF.set(half, half, w - half, h - half)
                 canvas.drawRoundRect(rectF, (r - half).coerceAtLeast(0f), (r - half).coerceAtLeast(0f), borderPaint)
             }
+        }
+    }
+
+    private fun drawSettingsRow(canvas: Canvas, fg: Int, w: Float, h: Float) {
+        val padL = 26f * stageScale
+        val chevronReserve = if (trailingChevron) 44f * stageScale else 26f * stageScale
+        var badgeW = 0f
+        val badge = badgeText
+        if (!badge.isNullOrEmpty()) {
+            val badgeCol = when {
+                tileFocused && highContrast -> 0xFF000000.toInt()
+                tileFocused -> 0xFF454954.toInt()
+                highContrast -> 0xFF2B2F38.toInt()
+                else -> 0xFF6B707B.toInt()
+            }
+            subPaint.color = badgeCol
+            Theme.configureTextPaint(subPaint, 500, textSizeVirtual * 0.90f, stageScale, minPx = 10f)
+            subPaint.textAlign = Paint.Align.RIGHT
+            val badgeRight = w - chevronReserve
+            val maxBadgeW = (w * 0.36f).coerceAtLeast(1f)
+            val displayBadge = TextUtils.ellipsize(badge, subPaint, maxBadgeW, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(displayBadge, badgeRight, Theme.centeredBaseline(0f, h, subPaint), subPaint)
+            badgeW = subPaint.measureText(displayBadge) + 18f * stageScale
+        }
+        val availW = (w - padL - chevronReserve - badgeW).coerceAtLeast(1f)
+        if (title.isNotEmpty()) {
+            textPaint.color = fg
+            Theme.configureTextPaint(textPaint, if (tileFocused) 600 else 500, textSizeVirtual, stageScale, minPx = 10f)
+            val measured = textPaint.measureText(title)
+            if (measured > availW) {
+                textPaint.textSize = (textPaint.textSize * (availW / measured)).coerceAtLeast(textPaint.textSize * 0.78f)
+            }
+            val displayTitle = TextUtils.ellipsize(title, textPaint, availW, TextUtils.TruncateAt.END).toString()
+            textPaint.textAlign = if (alignStart) Paint.Align.LEFT else Paint.Align.CENTER
+            val tx = if (alignStart) padL else w / 2f
+            canvas.drawText(displayTitle, tx, Theme.centeredBaseline(0f, h, textPaint), textPaint)
+        }
+        if (trailingChevron) {
+            val cw = 7.5f * stageScale
+            val ch = 13f * stageScale
+            val cx = w - 26f * stageScale
+            val cy = h / 2f
+            chevronPaint.color = when {
+                tileFocused && highContrast -> 0xFF000000.toInt()
+                tileFocused -> 0xFF3C404A.toInt()
+                else -> 0xFF8C919C.toInt()
+            }
+            chevronPaint.strokeWidth = (2.4f * stageScale).coerceAtLeast(1.5f)
+            chevronPath.reset()
+            chevronPath.moveTo(cx - cw * 0.5f, cy - ch * 0.5f)
+            chevronPath.lineTo(cx + cw * 0.5f, cy)
+            chevronPath.lineTo(cx - cw * 0.5f, cy + ch * 0.5f)
+            canvas.drawPath(chevronPath, chevronPaint)
         }
     }
 

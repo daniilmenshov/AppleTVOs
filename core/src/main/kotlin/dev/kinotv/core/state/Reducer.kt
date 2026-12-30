@@ -2428,6 +2428,20 @@ class KinoReducer(
                         )
                     )
                 }
+                10 -> {
+                    val next = s.copy(settingsDetailRow = 10)
+                    Transition(
+                        replaceTop(next, next.top.copy(focus = FocusId(RouteId.S11, "value0"))),
+                        listOf(Effect.RefreshNetworkStatus)
+                    )
+                }
+                12 -> {
+                    val next = s.copy(settingsDetailRow = 12)
+                    Transition(
+                        replaceTop(next, next.top.copy(focus = FocusId(RouteId.S11, "value0"))),
+                        listOf(Effect.RefreshReceiver)
+                    )
+                }
                 else -> {
                     val valuesCount = s11ValuesCount(s.copy(settingsDetailRow = row))
                     val targetFocus = if (valuesCount > 0) FocusId(RouteId.S11, "value0") else FocusId(RouteId.S11, FocusGraph.rowNode(row))
@@ -2455,7 +2469,10 @@ class KinoReducer(
                 }
                 Transition(persisting, effects)
             }
-            1 -> { // Wallpaper
+            1 -> { // Wallpaper & Screensaver
+                if (valIdx == Layout.BUILTIN_WALLPAPERS.size) {
+                    return openRoute(s, RouteId.S19, "wake")
+                }
                 val wp = Layout.BUILTIN_WALLPAPERS.getOrNull(valIdx) ?: return Transition(s)
                 val updated = s.activeLayout.updateCurrentProfile { it.copy(wallpaper = wp) }
                 val (persisting, reqId) = beginPersist(
@@ -2501,6 +2518,23 @@ class KinoReducer(
                     0 -> Transition(s, listOf(Effect.ResetCustomFont))
                     1 -> Transition(s, listOf(Effect.ImportCustomFontFromFolder))
                     2 -> Transition(s, listOf(Effect.PickCustomFontFile))
+                    else -> Transition(s)
+                }
+            }
+            10 -> { // Network & Wi-Fi
+                when (valIdx) {
+                    0 -> Transition(s, listOf(Effect.RefreshNetworkStatus))
+                    1 -> Transition(s, listOf(Effect.OpenWifiSettings))
+                    else -> Transition(s)
+                }
+            }
+            11 -> { // Remotes & Bluetooth
+                if (valIdx == 0) Transition(s, listOf(Effect.OpenBluetoothSettings)) else Transition(s)
+            }
+            12 -> { // AirPlay Receiver
+                when (valIdx) {
+                    0 -> openRoute(s, RouteId.S14, "row0")
+                    1 -> Transition(s, listOf(Effect.RefreshReceiver))
                     else -> Transition(s)
                 }
             }
@@ -2773,14 +2807,49 @@ class KinoReducer(
                 )
             }
             RouteId.S09 -> {
-                if (s.s09Tab != ControlTab.PROFILES) return Transition(s)
-                val idx = FocusGraph.profileIndex(s.top.focus.node) ?: return Transition(s)
-                val profile = s.activeLayout.profiles.getOrNull(idx) ?: return Transition(s)
-                Transition(
-                    s.copy(
-                        stack = s.stack + Frame(RouteId.S10b, FocusId(RouteId.S10b, FocusGraph.cellNode(0)), argument = profile.id)
+                if (s.s09Tab == ControlTab.PROFILES) {
+                    val idx = FocusGraph.profileIndex(s.top.focus.node) ?: return Transition(s)
+                    val profile = s.activeLayout.profiles.getOrNull(idx) ?: return Transition(s)
+                    return Transition(
+                        s.copy(
+                            stack = s.stack + Frame(RouteId.S10b, FocusId(RouteId.S10b, FocusGraph.cellNode(0)), argument = profile.id)
+                        )
                     )
-                )
+                }
+                val baseStack = s.stack.dropLast(1).ifEmpty { listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) }
+                when (s.top.focus.node) {
+                    FocusGraph.S09_WIFI -> Transition(
+                        s.copy(
+                            settingsDetailRow = 10,
+                            s09Tab = ControlTab.CONTROLS,
+                            stack = baseStack + Frame(RouteId.S11, FocusId(RouteId.S11, "value0"), firstRow = 5)
+                        ),
+                        listOf(Effect.RefreshNetworkStatus)
+                    )
+                    FocusGraph.S09_BLUETOOTH -> Transition(
+                        s.copy(
+                            settingsDetailRow = 11,
+                            s09Tab = ControlTab.CONTROLS,
+                            stack = baseStack + Frame(RouteId.S11, FocusId(RouteId.S11, "value0"), firstRow = 5)
+                        )
+                    )
+                    FocusGraph.S09_RECEIVER -> Transition(
+                        s.copy(
+                            settingsDetailRow = 12,
+                            s09Tab = ControlTab.CONTROLS,
+                            stack = baseStack + Frame(RouteId.S11, FocusId(RouteId.S11, "value0"), firstRow = 5)
+                        ),
+                        listOf(Effect.RefreshReceiver)
+                    )
+                    FocusGraph.S09_SAVER -> Transition(
+                        s.copy(
+                            settingsDetailRow = 1,
+                            s09Tab = ControlTab.CONTROLS,
+                            stack = baseStack + Frame(RouteId.S11, FocusId(RouteId.S11, "value0"), firstRow = 0)
+                        )
+                    )
+                    else -> Transition(s)
+                }
             }
             RouteId.S10 -> {
                 val idx = FocusGraph.profileIndex(s.top.focus.node) ?: return Transition(s)
@@ -2944,6 +3013,23 @@ class KinoReducer(
                         pendingProfileId = null
                     )
                 )
+            }
+            RouteId.S11 -> {
+                if (s.top.focus.node.startsWith("value")) {
+                    val row = s.settingsDetailRow.coerceIn(0, S11_ROW_COUNT - 1)
+                    val maxFirst = (S11_ROW_COUNT - S11_VISIBLE_ROWS).coerceAtLeast(0)
+                    val curFirst = s.top.firstRow.coerceIn(0, maxFirst)
+                    val nextFirst = when {
+                        row < curFirst -> row
+                        row >= curFirst + S11_VISIBLE_ROWS -> row - S11_VISIBLE_ROWS + 1
+                        else -> curFirst
+                    }
+                    Transition(replaceTop(s, s.top.copy(focus = FocusId(RouteId.S11, FocusGraph.rowNode(row)), firstRow = nextFirst)))
+                } else {
+                    val popped = s.stack.dropLast(1)
+                    val targetStack = if (popped.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else popped
+                    Transition(s.copy(stack = targetStack))
+                }
             }
             RouteId.S14 -> {
                 if (s.s14ModePickerOpen) {
@@ -4860,11 +4946,14 @@ class KinoReducer(
 
     private fun s11ValuesCount(s: UiState): Int = when (s.settingsDetailRow) {
         0 -> 2 // RU, DE
-        1 -> Layout.BUILTIN_WALLPAPERS.size
+        1 -> Layout.BUILTIN_WALLPAPERS.size + 1 // 4 wallpapers + Start Screensaver
         2 -> s.activeLayout.currentProfile().hidden.size
         7 -> 1 + utilityItems(s).size
         8 -> 1 // Avatar picker button
         9 -> 3 // Built-in Inter / Load from fonts folder / Pick file
+        10 -> 2 // Refresh network status / Open Fire TV Network Settings
+        11 -> 1 // Open Fire TV Controllers & Bluetooth
+        12 -> 2 // Open AirPlay Receiver S14 / Refresh receiver status
         else -> 0
     }
 
@@ -4966,7 +5055,7 @@ class KinoReducer(
         private const val S05C_ROW_COUNT = 2
         private const val S09_ROW_COUNT = 6
         private const val S09_VISIBLE_ROWS = 5
-        private const val S11_ROW_COUNT = 10
+        private const val S11_ROW_COUNT = 13
         private val S10B_ROWS = arrayOf(
             intArrayOf(0, 1, 8, 9),
             intArrayOf(2, 3, 4, 5, 6, 7),

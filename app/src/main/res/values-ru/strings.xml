@@ -385,4 +385,31 @@
     <string name="avatar_color_3">Изумрудный</string>
     <string name="avatar_color_4">Янтарный</string>
     <string name="avatar_color_5">Графитовый</string>
+
+    <!-- M6.10.3 Light matte Settings & quick actions -->
+    <string name="settings_row_wifi">Сеть и Wi-Fi</string>
+    <string name="settings_row_bluetooth">Пульты и Bluetooth</string>
+    <string name="settings_row_airplay">AirPlay</string>
+    <string name="settings_sec_language">ЯЗЫК ИНТЕРФЕЙСА</string>
+    <string name="settings_sec_wallpapers">ВСТРОЕННЫЕ ФОНЫ</string>
+    <string name="settings_sec_screensaver">ЗАСТАВКА</string>
+    <string name="settings_sec_hidden">СКРЫТЫЕ ПРИЛОЖЕНИЯ</string>
+    <string name="settings_sec_utilities">СИСТЕМА</string>
+    <string name="settings_sec_font">ШРИФТ ИНТЕРФЕЙСА</string>
+    <string name="settings_sec_network_status">СОСТОЯНИЕ СЕТИ</string>
+    <string name="settings_sec_fireos">НАСТРОЙКИ FIRE OS</string>
+    <string name="settings_sec_devices">УСТРОЙСТВА</string>
+    <string name="settings_sec_airplay">ПРИЁМНИК AIRPLAY</string>
+    <string name="settings_sec_access_display">ОТОБРАЖЕНИЕ И ДВИЖЕНИЕ</string>
+    <string name="settings_sec_access_reset">ОБСЛУЖИВАНИЕ</string>
+    <string name="settings_saver_start_now">Запустить заставку сейчас</string>
+    <string name="settings_wifi_hint">Смена Wi-Fi сети и ввод пароля выполняются в системном разделе Fire TV.</string>
+    <string name="settings_wifi_refresh">Проверить подключение</string>
+    <string name="settings_wifi_open_fireos">Открыть настройки сети Fire TV</string>
+    <string name="settings_wifi_checking">Проверка…</string>
+    <string name="settings_bt_hint">Сопряжение пультов и Bluetooth-аудио выполняется через системный экран Fire TV, чтобы не отключить активный пульт.</string>
+    <string name="settings_bt_open_fireos">Пульты и Bluetooth Fire TV</string>
+    <string name="settings_airplay_hint">Управление встроенным приёмником AirPlay без создания второй службы.</string>
+    <string name="settings_airplay_open">Настройки приёмника AirPlay</string>
+    <string name="settings_airplay_refresh">Обновить состояние приёмника</string>
 </resources>

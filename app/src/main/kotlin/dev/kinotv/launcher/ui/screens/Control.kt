@@ -75,6 +75,7 @@ internal class Control(
     private val btnSearch = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_search)
     private val btnSaver = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_saver)
     private val btnManageTiles = makeTile(ControlGlassTileView.Style.CIRCLE, 61f, R.drawable.ic_panel_edit)
+    private val receiverSpinner = dev.kinotv.launcher.ui.widgets.AppleSpinnerView(context)
 
     private val controlTiles: List<ControlGlassTileView> = listOf(
         btnReceiver, btnWifi, btnBluetooth, btnRecents, btnSettings,
@@ -137,6 +138,7 @@ internal class Control(
 
         // R1 Controls enlarged 567x518 geometry (x=1301..1868, y=128..646)
         addControl(btnReceiver, FocusGraph.S09_RECEIVER, 1301, 128, 272, 248)
+        stage.addNode(receiverSpinner, "ctrlReceiverSpinner", 1524, 150, 28, 28, zOrder = Z_FOCUSED + 0.1f)
         addControl(btnWifi, FocusGraph.S09_WIFI, 1596, 128, 272, 114)
         addControl(btnBluetooth, FocusGraph.S09_BLUETOOTH, 1596, 262, 272, 114)
         addControl(btnRecents, FocusGraph.S09_RECENTS, 1301, 396, 272, 114)
@@ -164,6 +166,8 @@ internal class Control(
         tabControls.visibility = vis
         tabProfiles.visibility = vis
         if (!v) {
+            receiverSpinner.stop()
+            receiverSpinner.visibility = View.GONE
             resetRevealVisuals()
             controlTiles.forEach { it.visibility = View.GONE; it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
             profileAvatars.forEach { it.visibility = View.GONE; it.animate().cancel(); it.scaleX = 1f; it.scaleY = 1f }
@@ -285,6 +289,8 @@ internal class Control(
             profileLabels.forEach { it.visibility = View.GONE }
             bindControlsGrid(state, focusNode, appearance, scale, fontScale)
         } else {
+            receiverSpinner.stop()
+            receiverSpinner.visibility = View.GONE
             controlTiles.forEach { it.visibility = View.GONE }
             bindProfilesGrid(state, focusNode, appearance, scale, fontScale)
         }
@@ -353,6 +359,17 @@ internal class Control(
             tile.scaleX = targetScale
             tile.scaleY = targetScale
         }
+
+        val showRxSpinner = state.receiverStatus.state in setOf(
+            ReceiverConnectionState.STARTING,
+            ReceiverConnectionState.CONNECTING,
+            ReceiverConnectionState.STOPPING
+        )
+        receiverSpinner.visibility = if (showRxSpinner) View.VISIBLE else View.GONE
+        receiverSpinner.spinnerColor = if (focusNode == FocusGraph.S09_RECEIVER) 0xFF111216.toInt() else 0xFFFFFFFF.toInt()
+        receiverSpinner.reduceMotion = appearance.reduceMotion
+        receiverSpinner.systemAnimatorScale = state.capabilities.systemAnimatorScale
+        if (showRxSpinner) receiverSpinner.start() else receiverSpinner.stop()
     }
 
     private fun bindProfilesGrid(
