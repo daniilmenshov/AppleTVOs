@@ -237,7 +237,7 @@ internal class Folder(
                 tile.bgColor = Theme.GRAY
                 tile.iconBitmap = null
                 tile.isBannerDrawable = false
-                    tile.bindBuiltInArtwork(iconLoader, "add")
+                tile.bindBuiltInArtwork(iconLoader, "add")
                 label.text = str("tile_add")
                 label.visibility = if (isFocused) View.VISIBLE else View.GONE
             } else {
