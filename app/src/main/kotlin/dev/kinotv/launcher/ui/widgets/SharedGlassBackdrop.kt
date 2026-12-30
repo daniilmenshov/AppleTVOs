@@ -14,6 +14,8 @@ internal class SharedGlassBackdrop {
     private val target = RectF()
     private val tones = FloatArray(TONES_SIZE)
     private var tonesFromPrecomputed = false
+    internal var fallbackSampleCount = 0
+        private set
     private var texture: Bitmap? = null
     private var previous: Bitmap? = null
     private var mix = 1f
@@ -45,6 +47,7 @@ internal class SharedGlassBackdrop {
                 val x = (2 * col + 1) * bitmap.width / (TONES_W * 2)
                 val y = (2 * row + 1) * bitmap.height / (TONES_H * 2)
                 val p = bitmap.getPixel(x, y)
+                fallbackSampleCount++
                 tones[row * TONES_W + col] =
                     (Color.red(p) * .213f + Color.green(p) * .715f + Color.blue(p) * .072f) / 255f
             }

@@ -662,6 +662,13 @@ class M611fOptimizationTest {
         val ctx = localizedCtx("ru")
         val cache = ImageCache()
         val loader = AppIconLoader(ctx, cache, queryPackageManager = false)
+        fun loadForTest(key: String): android.graphics.drawable.Drawable? {
+            val previous = MediaWorkPool.runSynchronously
+            return try {
+                MediaWorkPool.runSynchronously = true
+                loader.getOrLoadBuiltInAsync(key, { true }) { }
+            } finally { MediaWorkPool.runSynchronously = previous }
+        }
 
         val tileEntries = listOf(
             "local:receiver" to R.drawable.ic_tile_airplay,
@@ -682,8 +689,8 @@ class M611fOptimizationTest {
         val retainedBitmaps = mutableListOf<Bitmap>()
         for ((key, resId) in tileEntries) {
             assertEquals("Resource mismatch for $key", resId, loader.builtInIconRes(key))
-            val d1 = loader.loadBuiltInDrawable(key) as? BitmapDrawable
-            val d2 = loader.loadBuiltInDrawable(key) as? BitmapDrawable
+            val d1 = loadForTest(key) as? BitmapDrawable
+            val d2 = loadForTest(key) as? BitmapDrawable
             assertNotNull("Expected BitmapDrawable for $key", d1)
             assertNotNull("Expected BitmapDrawable on second load for $key", d2)
             val b1 = d1!!.bitmap
@@ -704,7 +711,7 @@ class M611fOptimizationTest {
 
         // Vector drawables must still load cleanly and not pollute builtInTileCache.
         for (vecKey in listOf("local:recovery", "folder", "add", "lang")) {
-            assertNotNull("Expected vector drawable for $vecKey", loader.loadBuiltInDrawable(vecKey))
+            assertNotNull("Expected vector drawable for $vecKey", loadForTest(vecKey))
         }
         assertEquals("Vectors must not enter builtInTileCache", fullBytes, cache.builtInTileByteSize())
 

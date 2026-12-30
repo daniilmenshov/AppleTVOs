@@ -20,6 +20,7 @@ import dev.kinotv.launcher.ui.widgets.GlassPlate
 import dev.kinotv.launcher.ui.widgets.SharedGlassBackdrop
 import dev.kinotv.launcher.ui.widgets.TileView
 import dev.kinotv.launcher.ui.widgets.bindArtwork
+import dev.kinotv.launcher.ui.widgets.bindBuiltInArtwork
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -222,7 +223,7 @@ internal class Folder(
                     tile.bgColor = Theme.styleColor(resolved.styleKey)
                     tile.iconBitmap = null
                     tile.isBannerDrawable = false
-                    tile.iconDrawable = iconLoader.loadBuiltInDrawable(resolved.iconKey)
+                    tile.bindBuiltInArtwork(iconLoader, resolved.iconKey)
                     label.text = resolved.title
                     label.visibility = if (isFocused) View.VISIBLE else View.GONE
                 }
@@ -236,7 +237,7 @@ internal class Folder(
                 tile.bgColor = Theme.GRAY
                 tile.iconBitmap = null
                 tile.isBannerDrawable = false
-                tile.iconDrawable = iconLoader.loadBuiltInDrawable("add")
+                    tile.bindBuiltInArtwork(iconLoader, "add")
                 label.text = str("tile_add")
                 label.visibility = if (isFocused) View.VISIBLE else View.GONE
             } else {

@@ -18,6 +18,7 @@ import dev.kinotv.launcher.R
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -148,7 +149,8 @@ object MediaWorkPool {
         val latch = CountDownLatch(1)
         executor.execute { latch.countDown() }
         return try {
-            latch.await((deadline - System.currentTimeMillis()).coerceAtLeast(100L), TimeUnit.MILLISECONDS)
+            latch.await((deadline - System.currentTimeMillis()).coerceAtLeast(100L), TimeUnit.MILLISECONDS) &&
+                ImageCache.awaitBuiltInTiles((deadline - System.currentTimeMillis()).coerceAtLeast(100L))
         } catch (_: InterruptedException) {
             false
         }
@@ -173,8 +175,11 @@ class ImageCache(
     iconMaxBytes: Int = DEFAULT_ICON_MAX_BYTES,
     builtInTileMaxBytes: Int = DEFAULT_BUILTIN_TILE_MAX_BYTES
 ) {
-    private val cache = object : LruCache<String, Bitmap>(maxBytes) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    data class CachedBitmap(val bitmap: Bitmap, val tones: FloatArray? = null)
+
+    private val cache = object : LruCache<String, CachedBitmap>(maxBytes) {
+        override fun sizeOf(key: String, value: CachedBitmap): Int =
+            value.bitmap.allocationByteCount + (value.tones?.size ?: 0) * Float.SIZE_BYTES
     }
 
     private val iconCache = object : LruCache<String, LoadedTileIcon>(iconMaxBytes) {
@@ -184,24 +189,29 @@ class ImageCache(
     private val builtInTileCache = object : LruCache<Int, Bitmap>(builtInTileMaxBytes) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
-
-    private val blurTonesCache = LruCache<String, FloatArray>(MAX_BLUR_TONES_ENTRIES)
+    private val builtInLock = Any()
+    private val builtInPending = HashMap<Int, MutableList<(Bitmap?) -> Unit>>()
+    private var builtInGeneration = 0L
 
     @Volatile
     var blurDisabledDueToMemory: Boolean = false
         private set
 
-    fun get(key: String): Bitmap? = cache.get(key)
+    fun get(key: String): Bitmap? = cache.get(key)?.bitmap
 
     fun put(key: String, bitmap: Bitmap) {
         if (bitmap.allocationByteCount > cache.maxSize() / 2) return
-        cache.put(key, bitmap)
+        cache.put(key, CachedBitmap(bitmap))
     }
 
-    fun getBlurTones(key: String): FloatArray? = blurTonesCache.get(key)
+    fun getBlurTones(key: String): FloatArray? = cache.get(key)?.tones
 
-    fun putBlurTones(key: String, tones: FloatArray) {
-        blurTonesCache.put(key, tones)
+    fun getBlur(key: String): CachedBitmap? = cache.get(key)?.takeIf { it.tones?.size == BLUR_TONES_SIZE }
+
+    fun putBlur(key: String, bitmap: Bitmap, tones: FloatArray) {
+        if (tones.size != BLUR_TONES_SIZE) return
+        if (bitmap.allocationByteCount + tones.size * Float.SIZE_BYTES > cache.maxSize() / 2) return
+        cache.put(key, CachedBitmap(bitmap, tones))
     }
 
     fun getBuiltInTile(resId: Int): Bitmap? = builtInTileCache.get(resId)
@@ -212,6 +222,35 @@ class ImageCache(
     }
 
     fun builtInTileByteSize(): Int = builtInTileCache.size()
+
+    internal fun requestBuiltInTile(resId: Int, decode: () -> Bitmap?, complete: (Bitmap?) -> Unit): Bitmap? {
+        synchronized(builtInLock) {
+            builtInTileCache.get(resId)?.takeUnless { it.isRecycled }?.let { return it }
+            val existing = builtInPending[resId]
+            if (existing != null) {
+                existing.add(complete)
+                return null
+            }
+            builtInPending[resId] = mutableListOf(complete)
+            val generation = builtInGeneration
+            if (MediaWorkPool.runSynchronously) {
+                val bitmap = try { decode() } catch (_: OutOfMemoryError) { null } catch (_: Exception) { null }
+                if (bitmap != null && generation == builtInGeneration) putBuiltInTile(resId, bitmap)
+                builtInPending.remove(resId)
+                return bitmap
+            }
+            val work = {
+                val bitmap = try { decode() } catch (_: OutOfMemoryError) { null } catch (_: Exception) { null }
+                val listeners = synchronized(builtInLock) {
+                    if (bitmap != null && generation == builtInGeneration) putBuiltInTile(resId, bitmap)
+                    builtInPending.remove(resId).orEmpty()
+                }
+                MediaWorkPool.postMain { listeners.forEach { it(bitmap) } }
+            }
+            builtInExecutor.execute(work)
+            return null
+        }
+    }
 
     fun getIcon(key: String): LoadedTileIcon? = iconCache.get(key)
 
@@ -246,6 +285,9 @@ class ImageCache(
 
     @Suppress("DEPRECATION")
     fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            synchronized(builtInLock) { builtInGeneration++ }
+        }
         when (level) {
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
                 cache.trimToSize((cache.maxSize() * 3) / 4)
@@ -254,7 +296,6 @@ class ImageCache(
                 cache.trimToSize(cache.maxSize() / 2)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
-                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -263,7 +304,6 @@ class ImageCache(
                 cache.evictAll()
                 iconCache.evictAll()
                 builtInTileCache.evictAll()
-                blurTonesCache.evictAll()
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -272,7 +312,6 @@ class ImageCache(
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
-                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -280,7 +319,6 @@ class ImageCache(
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
-                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -288,7 +326,6 @@ class ImageCache(
                 cache.trimToSize(cache.maxSize() / 8)
                 iconCache.trimToSize(iconCache.maxSize() / 4)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 4)
-                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -298,7 +335,6 @@ class ImageCache(
                     cache.evictAll()
                     iconCache.evictAll()
                     builtInTileCache.evictAll()
-                    blurTonesCache.evictAll()
                     dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                     dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
                 }
@@ -307,12 +343,20 @@ class ImageCache(
     }
 
     companion object {
+        private const val BLUR_TONES_SIZE = 24 * 14
+        private val builtInExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "kino-built-in-icons").apply { isDaemon = true }
+        }
+        internal fun awaitBuiltInTiles(timeoutMs: Long): Boolean {
+            val latch = CountDownLatch(1)
+            builtInExecutor.execute { latch.countDown() }
+            return latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        }
         const val MAX_HERO_WIDTH = 1920
         const val MAX_HERO_HEIGHT = 1080
         const val DEFAULT_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB cap for wallpapers & blur
         const val DEFAULT_ICON_MAX_BYTES = 6 * 1024 * 1024 // 6 MiB cap for app banners/icons
         const val DEFAULT_BUILTIN_TILE_MAX_BYTES = 4 * 1024 * 1024 // 4 MiB cap for built-in RGB_565 tiles
-        const val MAX_BLUR_TONES_ENTRIES = 8
     }
 }
 
@@ -385,32 +429,28 @@ class AppIconLoader(
     fun loadBuiltInDrawable(iconKey: String): Drawable? {
         val resId = builtInIconRes(iconKey) ?: return null
         if (resId in OPAQUE_RASTER_TILE_RES) {
-            val cached = imageCache.getBuiltInTile(resId)?.takeUnless { it.isRecycled }
-            if (cached != null) {
-                return BitmapDrawable(appContext.resources, cached)
-            }
-            val decoded = try {
-                val opts = BitmapFactory.Options().apply {
-                    inScaled = false
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                }
-                BitmapFactory.decodeResource(appContext.resources, resId, opts)
-            } catch (_: OutOfMemoryError) {
-                null
-            } catch (_: Exception) {
-                null
-            }
-            if (decoded != null) {
-                decoded.density = Bitmap.DENSITY_NONE
-                imageCache.putBuiltInTile(resId, decoded)
-                return BitmapDrawable(appContext.resources, decoded)
-            }
+            return imageCache.getBuiltInTile(resId)?.takeUnless { it.isRecycled }?.let { BitmapDrawable(appContext.resources, it) }
         }
         return try {
             appContext.getDrawable(resId)?.mutate()
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun getOrLoadBuiltInAsync(iconKey: String, isStillValid: () -> Boolean, onLoaded: (Drawable?) -> Unit): Drawable? {
+        val resId = builtInIconRes(iconKey) ?: return null
+        if (resId !in OPAQUE_RASTER_TILE_RES) return loadBuiltInDrawable(iconKey)
+        val bitmap = imageCache.requestBuiltInTile(resId, {
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeResource(appContext.resources, resId, opts)?.apply { density = Bitmap.DENSITY_NONE }
+        }) { decoded ->
+            if (isStillValid()) onLoaded(decoded?.takeUnless { it.isRecycled }?.let { BitmapDrawable(appContext.resources, it) })
+        }
+        return bitmap?.let { BitmapDrawable(appContext.resources, it) }
     }
 
     internal fun isOpaqueRasterTileResForTest(resId: Int): Boolean = resId in OPAQUE_RASTER_TILE_RES

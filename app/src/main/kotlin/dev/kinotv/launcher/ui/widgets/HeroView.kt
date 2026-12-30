@@ -81,10 +81,8 @@ class HeroView(
     private fun syncGlass() {
         val expected = activeBlurKey()
         val hasExpected = allowGlass && blurredBackdropKey == expected
-        val next = blurredBackdrop?.takeIf { hasExpected }
-        val nextTones = if (next != null) {
-            blurredBackdropTones ?: imageCache.getBlurTones(blurCacheKey(expected))
-        } else null
+        val nextTones = blurredBackdropTones?.takeIf { it.size == SharedGlassBackdrop.TONES_SIZE }
+        val next = blurredBackdrop?.takeIf { hasExpected && nextTones != null }
         val old = if (frozenBlendBlurKey == null && allowGlass && previousKey.isNotEmpty()) {
             imageCache.get(blurCacheKey(previousKey))
         } else null
@@ -421,11 +419,11 @@ class HeroView(
         if (blurredBackdropKey == key && blurred != null && !blurred.isRecycled) return
         val cacheKey = blurCacheKey(key)
         if (!isTransientBlend) {
-            val cached = imageCache.get(cacheKey)
-            if (cached != null && !cached.isRecycled) {
-                blurredBackdrop = cached
+            val cached = imageCache.getBlur(cacheKey)
+            if (cached != null && !cached.bitmap.isRecycled) {
+                blurredBackdrop = cached.bitmap
                 blurredBackdropKey = key
-                blurredBackdropTones = imageCache.getBlurTones(cacheKey)
+                blurredBackdropTones = cached.tones
                 syncGlass()
                 invalidate()
                 return
@@ -443,8 +441,7 @@ class HeroView(
                 return@submit
             }
             if (!isTransientBlend && result != null) {
-                imageCache.put(cacheKey, result.bitmap)
-                imageCache.putBlurTones(cacheKey, result.tones)
+                imageCache.putBlur(cacheKey, result.bitmap, result.tones)
             }
             MediaWorkPool.postMain {
                 if (blurGeneration.get() == generation && allowGlass && activeBlurKey() == key) {

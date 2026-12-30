@@ -47,7 +47,11 @@ class M65ArtworkTest {
                 val item = Item(id, "App", pkg, true, "unknown")
                 val actual = loader.artworkKey(item)!!
                 assertEquals(loader.builtInIconRes(key), loader.builtInIconRes(actual))
-                assertNotNull(loader.loadBuiltInDrawable(actual))
+                val previous = dev.kinotv.launcher.storage.MediaWorkPool.runSynchronously
+                try {
+                    dev.kinotv.launcher.storage.MediaWorkPool.runSynchronously = true
+                    assertNotNull(loader.getOrLoadBuiltInAsync(actual, { true }) { })
+                } finally { dev.kinotv.launcher.storage.MediaWorkPool.runSynchronously = previous }
                 assertNull(loader.getOrLoadAsync(item, 250, 150, { true }) { fail("Unexpected banner") })
             }
             assertNull(loader.artworkKey(Item(ItemId.app("com.other.app"), "Netflix", "com.other.app", true, "netflix")))

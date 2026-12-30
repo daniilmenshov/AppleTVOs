@@ -23,6 +23,7 @@ import dev.kinotv.launcher.ui.widgets.FriendlyAppLabels
 import dev.kinotv.launcher.ui.widgets.GlassPlate
 import dev.kinotv.launcher.ui.widgets.TileView
 import dev.kinotv.launcher.ui.widgets.bindArtwork
+import dev.kinotv.launcher.ui.widgets.bindBuiltInArtwork
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -189,14 +190,14 @@ class TileMenu(
             targetTile.bgColor = Theme.styleColor(resolved.styleKey)
             targetTile.iconBitmap = null
             targetTile.isBannerDrawable = false
-            targetTile.iconDrawable = iconLoader.loadBuiltInDrawable(resolved.iconKey)
+            targetTile.bindBuiltInArtwork(iconLoader, resolved.iconKey)
         } else {
             targetTile.title = str("tile_add")
             targetTile.subtitle = null
             targetTile.isUnavailableTile = false
             targetTile.bgColor = Theme.GRAY
             targetTile.iconBitmap = null
-            targetTile.iconDrawable = iconLoader.loadBuiltInDrawable("add")
+            targetTile.bindBuiltInArtwork(iconLoader, "add")
         }
 
         plate.cornerRadiusVirtual = 34f

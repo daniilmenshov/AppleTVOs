@@ -386,7 +386,7 @@ class DockView(
                     tile.bannerEdgeColor = null
                     tile.iconBitmap = null
                     tile.isBannerDrawable = false
-                    tile.iconDrawable = iconLoader.loadBuiltInDrawable(resolved.iconKey)
+                    tile.bindBuiltInArtwork(iconLoader, resolved.iconKey)
                     tile.contentDescription = if (resolved.subtitle != null) {
                         "${resolved.title}, ${resolved.subtitle}"
                     } else resolved.title
@@ -399,7 +399,7 @@ class DockView(
                     tile.bannerEdgeColor = null
                     tile.iconBitmap = null
                     tile.isBannerDrawable = false
-                    tile.iconDrawable = iconLoader.loadBuiltInDrawable("add")
+                    tile.bindBuiltInArtwork(iconLoader, "add")
                     tile.contentDescription = emptyLabel
                 }
             }

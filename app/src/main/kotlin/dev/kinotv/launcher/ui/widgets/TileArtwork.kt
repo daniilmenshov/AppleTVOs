@@ -34,12 +34,12 @@ internal fun TileView.bindArtwork(
     val key = loader.artworkKey(item)
     val resource = key?.let(loader::builtInIconRes)
     if (resource != null) {
-        iconDrawable = loader.loadBuiltInDrawable(key)
+        bindBuiltInArtwork(loader, key)
         artworkColor = colorFor(resource)
         if (item.id.isFolder) {
             val folder = state.activeLayout.currentProfile().folders.firstOrNull { it.itemId == item.id }
             val members = folder?.items.orEmpty().take(9).mapNotNull { items[it] }
-            if (members.isNotEmpty()) folderPreview = FolderPreview(members, loader)
+            if (members.isNotEmpty()) folderPreview = FolderPreview(members, loader, { iconBindTag == tag }) { invalidate() }
         }
         return
     }
@@ -60,6 +60,21 @@ internal fun TileView.bindArtwork(
     val cached = loader.getOrLoadAsync(item, targetW, targetH, { iconBindTag == tag }, ::display)
     if (cached != null) display(cached)
     else if (!showTitleWithIcon) title = item.name
+}
+
+internal fun TileView.bindBuiltInArtwork(loader: AppIconLoader, key: String) {
+    val tag = iconBindTag
+    iconDrawable = null
+    val cached = loader.getOrLoadBuiltInAsync(key, { iconBindTag == tag }) { drawable ->
+        if (iconBindTag == tag) {
+            val color = artworkColor
+            val preview = folderPreview
+            iconDrawable = drawable
+            artworkColor = color
+            folderPreview = preview
+        }
+    }
+    if (cached != null && iconBindTag == tag) iconDrawable = cached
 }
 
 /** Exact base/edge colors matching the 1-to-1 tvOS 26 reference artwork. */
@@ -88,12 +103,21 @@ internal fun colorFor(id: Int): Int = when (id) {
  * - Semi-transparent dark cool-gray frosted glass background (0xCC4C555C) with crisp thin border.
  * - Top-aligned 3-column grid of rounded 5:3 mini app tiles showing real full-bleed icons inside.
  */
-internal class FolderPreview(items: List<Item>, loader: AppIconLoader) {
+internal class FolderPreview(
+    items: List<Item>, loader: AppIconLoader,
+    isStillValid: () -> Boolean = { true }, onChanged: () -> Unit = {}
+) {
+    private data class Symbol(var icon: Drawable?, val color: Int, val letter: String)
     private val symbols = items.map { item ->
         val key = loader.artworkKey(item)
-        val icon = key?.let(loader::loadBuiltInDrawable)
         val color = key?.let(loader::builtInIconRes)?.let(::colorFor) ?: 0xFF425970.toInt()
-        Triple(icon, color, item.name.trim().take(1))
+        val symbol = Symbol(null, color, item.name.trim().take(1))
+        if (key != null) {
+            symbol.icon = loader.getOrLoadBuiltInAsync(key, isStillValid) { drawable ->
+                if (isStillValid()) { symbol.icon = drawable; onChanged() }
+            }
+        }
+        symbol
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x36000000 }

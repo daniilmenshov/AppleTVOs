@@ -4,6 +4,9 @@ import dev.kinotv.core.model.Appearance
 import dev.kinotv.core.model.Folder
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.ItemId
+import dev.kinotv.core.model.FocusId
+import dev.kinotv.core.model.Frame
+import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.Layout
 import dev.kinotv.core.model.Profile
 import dev.kinotv.core.model.UiState
@@ -17,6 +20,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RenderProjectionCacheTest {
+    @Test
+    fun menuCacheMatchesReducerWhenTargetChanges() {
+        val cache = RenderProjectionCache()
+        val reducer = KinoReducer()
+        val initial = UiState.initial(Layout.safeDefault(onboarded = true))
+        val arguments = listOf("", ItemId.LOCAL_SETTINGS.raw, ItemId.LOCAL_YT_MUSIC.raw,
+            ItemId.app("com.example.app").raw, ItemId.LOCAL_SETTINGS.raw)
+        for (argument in arguments) {
+            val state = initial.copy(stack = listOf(Frame(RouteId.S05, FocusId(RouteId.S05, "row0"), argument = argument)))
+            assertEquals(reducer.menuOptionsForS05(state), cache.s05Options(state, reducer))
+        }
+    }
     @Test
     fun returningToDisplayedWallpaperInvalidatesOlderDecodeAndResumeCanRetry() {
         val requests = WallpaperRequestState()
