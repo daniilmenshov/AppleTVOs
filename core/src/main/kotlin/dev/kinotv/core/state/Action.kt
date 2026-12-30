@@ -82,6 +82,7 @@ sealed interface Action {
     data object SettingsOpenFailed : Action
 
     data class NetworkStatusChanged(val connected: Boolean, val transport: String? = null) : Action
+    data class HomeStatusChanged(val active: Boolean, val bootLaunchEnabled: Boolean = false) : Action
     data class YtMusicStrategyChanged(val strategy: String) : Action
     data class RemoveRecent(val itemId: ItemId) : Action
     data class ProfileAvatarSelected(val profileId: String, val avatarSpec: String) : Action

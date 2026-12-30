@@ -77,4 +77,10 @@ class M611dRecentsTest {
         assertEquals("toast_covers_cleared", notified.next.toast?.key)
         assertEquals(1, notified.effects.filterIsInstance<Effect.ShowToast>().size)
     }
+
+    @Test fun receiverSettingsFailureWithoutPendingLaunchIsStillReported() {
+        val result = reducer.reduce(state(), Action.LaunchFailed(-1L, Failure.ReceiverFailed()))
+        assertEquals(Failure.ReceiverFailed().userMessageKey, result.next.toast?.key)
+        assertTrue(result.effects.any { it is Effect.ShowToast })
+    }
 }

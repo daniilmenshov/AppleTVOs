@@ -322,6 +322,7 @@
     <string name="recents_title">Недавние приложения</string>
     <string name="recents_empty">Недавних запусков пока нет</string>
     <string name="recents_hint">←→ — выбор  ·  OK — открыть  ·  ☰ — управление  ·  Назад — закрыть</string>
+    <string name="settings_home_status_checking">Home: проверка</string>
     <string name="settings_home_status_default">Home: назначен KinoTV</string>
     <string name="settings_home_status_switch">Home: через SwitchHome (алиас выкл.)</string>
 

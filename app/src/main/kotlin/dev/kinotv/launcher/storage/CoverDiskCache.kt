@@ -32,11 +32,25 @@ data class CachedFeed(
  * Uses BitmapFactory inJustDecodeBounds before atomic rename so corrupted or tiny payloads
  * never enter the cache. Evicts least-recently-touched `img_*.img` files when exceeding [maxBytes].
  */
-class CoverDiskCache(
-    val rootDir: File,
-    val maxBytes: Long = MAX_BYTES
+class CoverDiskCache private constructor(
+    private val rootProvider: () -> File,
+    val maxBytes: Long
 ) {
+    constructor(rootDir: File, maxBytes: Long = MAX_BYTES) : this({ rootDir }, maxBytes)
+
+    val rootDir: File by lazy(rootProvider)
     private val lock = Any()
+    @Volatile private var cachedImageBytes = 0L
+
+    /** Run on a worker before reporting a pre-existing cache. */
+    fun refreshImageBytes(): Long = synchronized(lock) {
+        cachedImageBytes = imageBytesLocked()
+        cachedImageBytes
+    }
+
+    private fun imageBytesLocked(): Long = rootDir.listFiles()
+        ?.filter { it.isFile && it.name.startsWith("img_") && it.name.endsWith(".img") }
+        ?.sumOf { it.length() } ?: 0L
 
     fun feedFileName(provider: String, profileId: String, locale: String, region: String): String =
         "feed_${sha256Prefix("$provider|$profileId|$locale|$region")}.json"
@@ -148,7 +162,7 @@ class CoverDiskCache(
             }
             target.setLastModified(System.currentTimeMillis())
             evictToBudgetLocked()
-            return target
+            return target.takeIf { it.isFile }
         } catch (_: Throwable) {
             tmpFile.delete()
             return null
@@ -167,14 +181,10 @@ class CoverDiskCache(
         val safeName = sanitizeFileName(fileName) ?: return
         val file = File(rootDir, safeName)
         if (file.exists()) file.delete()
+        cachedImageBytes = imageBytesLocked()
     }
 
-    fun totalImageBytes(): Long = synchronized(lock) {
-        rootDir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith("img_") && it.name.endsWith(".img") }
-            ?.sumOf { it.length() }
-            ?: 0L
-    }
+    fun totalImageBytes(): Long = cachedImageBytes
 
     fun evictToBudget() = synchronized(lock) {
         evictToBudgetLocked()
@@ -193,13 +203,16 @@ class CoverDiskCache(
                 total -= len
             }
         }
+        cachedImageBytes = total
     }
 
     fun clearAll() = synchronized(lock) {
-        if (!rootDir.exists()) return@synchronized true
+        if (!rootDir.exists()) { cachedImageBytes = 0L; return@synchronized true }
         val files = rootDir.listFiles() ?: return@synchronized false
-        files.filter { it.isFile && (it.name.startsWith("img_") || it.name.startsWith("feed_") || it.name.startsWith("tmp_")) }
+        val success = files.filter { it.isFile && (it.name.startsWith("img_") || it.name.startsWith("feed_") || it.name.startsWith("tmp_")) }
             .map { it.delete() }.all { it }
+        cachedImageBytes = imageBytesLocked()
+        success
     }
 
     private fun ensureDir(): Boolean = rootDir.exists() || rootDir.mkdirs()
@@ -217,7 +230,7 @@ class CoverDiskCache(
         private val SAFE_FILENAME = Regex("^[A-Za-z0-9._-]{1,120}$")
 
         fun fromContext(context: Context): CoverDiskCache =
-            CoverDiskCache(File(context.cacheDir, "covers_lru"), MAX_BYTES)
+            CoverDiskCache({ File(context.cacheDir, "covers_lru") }, MAX_BYTES)
 
         internal fun sha256Prefix(input: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(StandardCharsets.UTF_8))

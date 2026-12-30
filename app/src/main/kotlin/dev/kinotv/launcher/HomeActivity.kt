@@ -95,7 +95,6 @@ class HomeActivity : Activity() {
             .copy(customFontName = Theme.activeCustomFontName)
 
         val coverStorage = dev.kinotv.launcher.storage.CoverConfigStorage.fromContext(applicationContext)
-        coverStorage.ensureSampleTemplate()
         val coverDiskCache = dev.kinotv.launcher.storage.CoverDiskCache.fromContext(applicationContext)
         lateinit var localStore: Store
         val repo = dev.kinotv.launcher.network.DynamicCoverRepository(
@@ -109,6 +108,9 @@ class HomeActivity : Activity() {
                 if (!isDestroyed) {
                     localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
                 }
+            },
+            onRepositoryUpdated = {
+                if (!isDestroyed) localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             }
         )
         coverRepository = repo
@@ -164,31 +166,27 @@ class HomeActivity : Activity() {
                 localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             },
             onImportCoverConfig = {
-                Thread {
-                    val res = runCatching { repo.importDropInConfig() }.getOrNull()
-                    mainHandler.post {
-                        if (isDestroyed) return@post
+                repo.importDropInConfig { res ->
+                        if (isDestroyed) return@importDropInConfig
                         if (res?.imported == true) {
                             repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale)
                             showTransientCoverToast("toast_covers_imported")
                         } else {
                             showTransientCoverToast(if (res == null || res.invalidOrUnreadable) "toast_covers_import_failed" else "toast_covers_not_found")
                         }
-                    }
-                }.start()
+                }
+                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             },
             onRefreshDynamicCovers = {
-                val count = repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale)
-                showTransientCoverToast(if (count > 0) "toast_covers_refreshed" else "toast_covers_refresh_unavailable")
+                repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale) { count ->
+                    if (!isDestroyed) showTransientCoverToast(if (count > 0) "toast_covers_refreshed" else "toast_covers_refresh_unavailable")
+                }
             },
             onClearCoverCache = {
-                Thread {
-                    val cleared = runCatching { repo.clearCache() }.getOrDefault(false)
-                    mainHandler.post {
-                        if (isDestroyed) return@post
-                        showTransientCoverToast(if (cleared) "toast_covers_cleared" else "toast_covers_clear_failed")
-                    }
-                }.start()
+                repo.clearCache { cleared ->
+                    if (!isDestroyed) showTransientCoverToast(if (cleared) "toast_covers_cleared" else "toast_covers_clear_failed")
+                }
+                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             },
             onCycleAerialCategory = {
                 val nextCat = dev.kinotv.launcher.storage.AerialVideoStorage.cycleCategory(applicationContext)
@@ -263,8 +261,7 @@ class HomeActivity : Activity() {
         sceneHost.resetLaunchMorph()
         (application as KinoApp).imageCache.onReturnToForeground()
         stage.requestFocus()
-        val net = appGraph.settingsGateway.readNetworkStatus()
-        store.dispatch(Action.NetworkStatusChanged(net.connected, net.transport))
+        effectRunner.refreshSystemStatus()
         store.dispatch(Action.YtMusicStrategyChanged(dev.kinotv.launcher.system.YtMusicPreference.get(this).prefValue))
         store.dispatch(Action.Resume(appGraph.clock.elapsedMs()))
         refreshAerialCatalogAsync(ensureStructure = false)

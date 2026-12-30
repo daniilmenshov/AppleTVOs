@@ -457,7 +457,10 @@ class M611bDynamicCoversTest {
                 mainHandler = null,
                 networkAllowed = { false }
             )
-            assertEquals(0, repo.forceRefreshAll("home", "ru"))
+            var scheduled = -1
+            repo.forceRefreshAll("home", "ru") { scheduled = it }
+            assertTrue(repo.awaitIdleForTest())
+            assertEquals(0, scheduled)
             Theme.init(ctx)
             val stage = StageLayout(ctx)
             val imgCache = ImageCache()
@@ -465,6 +468,10 @@ class M611bDynamicCoversTest {
             val scene = SceneHost(ctx, stage, strFor(ctx), strFmtFor(ctx), { null to false }, imgCache, loader, repo)
 
             fun renderShot(state: UiState, name: String) {
+                state.heroKey?.let { key ->
+                    repo.requestForFocus(HeroRequestKey(state.activeLayout.activeProfile, key, state.activeLayout.locale, "DE", state.heroRevision))
+                    assertTrue(repo.awaitIdleForTest())
+                }
                 val model = RenderModelMapper.map(state, red, "21:41", "Среда, 30 декабря", coverLookup = repo::peekResolvedCover)
                 scene.render(model, routeChanged = true, snapAnimations = true)
                 val main = Shadows.shadowOf(Looper.getMainLooper())

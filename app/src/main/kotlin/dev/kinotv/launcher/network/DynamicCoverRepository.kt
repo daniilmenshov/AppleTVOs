@@ -66,7 +66,8 @@ class DynamicCoverRepository(
     private val networkAllowed: () -> Boolean = { true },
     private val nowMsProvider: () -> Long = System::currentTimeMillis,
     private val todayIsoProvider: () -> String = ::currentUtcDateIso,
-    private val onCoverUpdated: (HeroRequestKey) -> Unit = {}
+    private val onCoverUpdated: (HeroRequestKey) -> Unit = {},
+    private val onRepositoryUpdated: () -> Unit = {}
 ) {
     private val tmdbProvider = TmdbNetflixProvider(transport, todayIsoProvider)
     private val youtubeProvider = YouTubeCoversProvider(transport)
@@ -83,23 +84,44 @@ class DynamicCoverRepository(
         val requestKey: HeroRequestKey,
         val provider: CoverProviderKind,
         val forceRefresh: Boolean,
-        val epoch: Long
+        val epoch: Long,
+        val cacheEpoch: Long
     )
 
     private val pendingLock = Any()
     private var pendingRequest: CoverFetchRequest? = null
     private var workerScheduled = false
-    private var closed = false
+    @Volatile private var closed = false
     private val requestEpoch = AtomicLong(0L)
+    private val cacheEpoch = AtomicLong(0L)
+    private var runningRequest: CoverFetchRequest? = null
+    private var lastFocus: HeroRequestKey? = null
+    private data class Freshness(val until: Long, val epoch: Long)
+    private data class IndexedCover(val cover: ResolvedDiskCover, val epoch: Long)
+    private val freshUntil = ConcurrentHashMap<String, Freshness>()
 
     @Volatile
     private var activeProfileId: String = "home"
 
     @Volatile
-    private var config: CoverConfig = configStorage.load()
+    private var config: CoverConfig = CoverConfig()
+
+    init {
+        netExecutor.execute {
+            configStorage.ensureSampleTemplate()
+            config = configStorage.load()
+            diskCache.refreshImageBytes()
+            notifyRepositoryUpdated()
+        }
+    }
+
+    private fun notifyRepositoryUpdated() {
+        if (mainHandler != null) mainHandler.post { if (!closed) onRepositoryUpdated() }
+        else if (!closed) onRepositoryUpdated()
+    }
 
     private val providerCooldownUntilMs = ConcurrentHashMap<CoverProviderKind, Long>()
-    private val memoryIndex = ConcurrentHashMap<String, ResolvedDiskCover>()
+    private val memoryIndex = ConcurrentHashMap<String, IndexedCover>()
 
     fun currentConfig(): CoverConfig = config
 
@@ -124,6 +146,7 @@ class DynamicCoverRepository(
             requestEpoch.incrementAndGet()
             synchronized(pendingLock) {
                 pendingRequest = null
+                lastFocus = null
             }
         }
     }
@@ -140,107 +163,129 @@ class DynamicCoverRepository(
 
         val effectiveRegion = if (provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region.ifBlank { region }
         val feedKey = diskCache.feedFileName(provider.key, profileId, locale, effectiveRegion)
-        memoryIndex[feedKey]?.let { cached ->
-            if (cached.file.isFile && cached.file.length() > 0L) return cached
-            memoryIndex.remove(feedKey)
-        }
-
-        val feed = diskCache.readFeed(feedKey) ?: return null
-        for (entry in feed.items) {
-            val file = diskCache.getValidImageFile(entry.fileName) ?: continue
-            val resolved = ResolvedDiskCover(file, entry.aspect, entry.attribution, entry.id)
-            memoryIndex[feedKey] = resolved
-            return resolved
-        }
-        return null
+        return memoryIndex[feedKey]?.takeIf { it.epoch == cacheEpoch.get() }?.cover
     }
 
     fun invalidateMemoryForFile(fileNameOrPath: String) {
         val name = fileNameOrPath.substringAfterLast('/')
-        val it = memoryIndex.entries.iterator()
-        while (it.hasNext()) {
-            val entry = it.next()
-            if (entry.value.file.name == name) {
-                it.remove()
+        val version = cacheEpoch.get()
+        if (memoryIndex.values.none { it.epoch == version && it.cover.file.name == name }) return
+        cacheEpoch.incrementAndGet()
+        memoryIndex.entries.removeAll { it.value.cover.file.name == name }
+        freshUntil.clear()
+        try {
+            netExecutor.execute {
+                diskCache.deleteCorruptFile(name)
+                notifyRepositoryUpdated()
             }
-        }
+        } catch (_: java.util.concurrent.RejectedExecutionException) { }
     }
 
     fun requestForFocus(requestKey: HeroRequestKey, forceRefresh: Boolean = false) {
-        val provider = CoverProviderKind.forAppKey(requestKey.appKey) ?: return
-        val cfg = config
-        if (!isProviderEnabled(cfg, provider) || !hasRequiredCredentials(cfg, provider)) return
-        if (!networkAllowed()) return
-        val cooldown = providerCooldownUntilMs[provider] ?: 0L
-        if (!forceRefresh && nowMsProvider() < cooldown) return
-
-        val effectiveRegion = if (provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region
-        val feedKey = diskCache.feedFileName(provider.key, requestKey.profileId, requestKey.locale, effectiveRegion)
-        if (!forceRefresh) {
-            val existingFeed = diskCache.readFeed(feedKey)
-            val ttlMs = cfg.refreshHours.coerceIn(CoverConfig.MIN_REFRESH_HOURS, CoverConfig.MAX_REFRESH_HOURS) * 3_600_000L
-            val isFresh = existingFeed != null && (nowMsProvider() - existingFeed.fetchedAtMs) in 0L until ttlMs
-            val hasValidFile = existingFeed?.items?.any { diskCache.getValidImageFile(it.fileName) != null } == true
-            if (isFresh && hasValidFile) return
+        val provider = CoverProviderKind.forAppKey(requestKey.appKey) ?: run {
+            clearFocus()
+            return
         }
-
-        val epoch = requestEpoch.incrementAndGet()
-        val req = CoverFetchRequest(requestKey, provider, forceRefresh, epoch)
-        enqueueLatest(req)
+        val cfg = config
+        val region = if (provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region.ifBlank { requestKey.region }
+        val feedKey = diskCache.feedFileName(provider.key, requestKey.profileId, requestKey.locale, region)
+        synchronized(pendingLock) {
+            if (closed) return
+            if (lastFocus != requestKey) {
+                lastFocus = requestKey
+                requestEpoch.incrementAndGet()
+            }
+            val fresh = freshUntil[feedKey]
+            if (!forceRefresh && fresh != null && fresh.epoch == cacheEpoch.get() && fresh.until > nowMsProvider()) return
+            fun matchesCurrent(req: CoverFetchRequest?): Boolean = req != null && req.requestKey == requestKey &&
+                req.epoch == requestEpoch.get() && req.cacheEpoch == cacheEpoch.get()
+            if (!forceRefresh && (matchesCurrent(runningRequest) || matchesCurrent(pendingRequest))) return
+            val req = CoverFetchRequest(requestKey, provider, forceRefresh, requestEpoch.get(), cacheEpoch.get())
+            enqueueLatest(req)
+        }
     }
 
-    fun forceRefreshAll(profileId: String, locale: String): Int {
-        val cfg = config
-        var scheduled = 0
-        val targets = listOf(
-            "app:com.netflix.ninja" to CoverProviderKind.NETFLIX_TMDB,
-            "app:com.amazon.firetv.youtube" to CoverProviderKind.YOUTUBE,
-            "local:yt_music" to CoverProviderKind.YOUTUBE_MUSIC
-        )
-        for ((appKey, provider) in targets) {
-            if (!isProviderEnabled(cfg, provider) || !hasRequiredCredentials(cfg, provider)) continue
-            providerCooldownUntilMs.remove(provider)
-            val rk = HeroRequestKey(profileId, appKey, locale, cfg.region, 0L)
-            if (!networkAllowed()) continue
-            val req = CoverFetchRequest(rk, provider, forceRefresh = true, epoch = requestEpoch.get())
-            try {
-                netExecutor.execute { processRequest(req) }
-                scheduled++
-            } catch (_: Throwable) {
-                // Ignore if already shutting down
+    fun clearFocus() {
+        synchronized(pendingLock) {
+            if (lastFocus != null) {
+                lastFocus = null
+                requestEpoch.incrementAndGet()
+                pendingRequest = null
             }
         }
-        return scheduled
     }
 
-    fun toggleSource(source: String): CoverConfig {
-        val cur = config
-        val updated = when (source) {
-            "tmdb" -> cur.copy(tmdbEnabled = !cur.tmdbEnabled)
-            "youtube" -> cur.copy(youtubeEnabled = !cur.youtubeEnabled)
-            "music" -> cur.copy(musicEnabled = !cur.musicEnabled)
-            else -> cur
-        }
-        config = updated
-        configStorage.save(updated)
+    fun forceRefreshAll(profileId: String, locale: String, complete: (Int) -> Unit = {}) {
+        val version = cacheEpoch.get()
+        try {
+            netExecutor.execute {
+                val cfg = config
+                val targets = listOf(
+                    "app:com.netflix.ninja" to CoverProviderKind.NETFLIX_TMDB,
+                    "app:com.amazon.firetv.youtube" to CoverProviderKind.YOUTUBE,
+                    "local:yt_music" to CoverProviderKind.YOUTUBE_MUSIC
+                )
+                val enabled = targets.filter { (_, provider) ->
+                    isProviderEnabled(cfg, provider) && hasRequiredCredentials(cfg, provider)
+                }
+                val canRun = version == cacheEpoch.get() && networkAllowed()
+                val count = if (canRun) enabled.size else 0
+                val notify = { complete(count) }
+                if (mainHandler != null) mainHandler.post { if (!closed) notify() } else if (!closed) notify()
+                if (canRun) for ((appKey, provider) in enabled) {
+                    providerCooldownUntilMs.remove(provider)
+                    val key = HeroRequestKey(profileId, appKey, locale, cfg.region, 0L)
+                    processRequest(CoverFetchRequest(key, provider, true, requestEpoch.get(), version))
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) { complete(0) }
+    }
+
+    fun toggleSource(source: String) {
+        cacheEpoch.incrementAndGet()
         memoryIndex.clear()
-        return updated
+        freshUntil.clear()
+        netExecutor.execute {
+            val cur = config
+            val updated = when (source) {
+                "tmdb" -> cur.copy(tmdbEnabled = !cur.tmdbEnabled)
+                "youtube" -> cur.copy(youtubeEnabled = !cur.youtubeEnabled)
+                "music" -> cur.copy(musicEnabled = !cur.musicEnabled)
+                else -> cur
+            }
+            config = updated
+            configStorage.save(updated)
+            notifyRepositoryUpdated()
+        }
     }
 
-    fun importDropInConfig(): CoverConfigStorage.ImportResult {
-        val res = configStorage.importFromDropIn()
-        if (res.imported) {
-            config = configStorage.load()
-            memoryIndex.clear()
+    fun importDropInConfig(complete: (CoverConfigStorage.ImportResult?) -> Unit) {
+        cacheEpoch.incrementAndGet()
+        memoryIndex.clear()
+        freshUntil.clear()
+        netExecutor.execute {
+            val res = runCatching { configStorage.importFromDropIn() }.getOrNull()
+            if (res?.imported == true) {
+                config = configStorage.load()
+                providerCooldownUntilMs.clear()
+            }
+            val notify = { complete(res) }
+            if (mainHandler != null) mainHandler.post { if (!closed) notify() } else if (!closed) notify()
+            notifyRepositoryUpdated()
+        }
+    }
+
+    fun clearCache(complete: (Boolean) -> Unit) {
+        cacheEpoch.incrementAndGet()
+        memoryIndex.clear()
+        freshUntil.clear()
+        netExecutor.execute {
             providerCooldownUntilMs.clear()
+            val cleared = runCatching { diskCache.clearAll() }.getOrDefault(false)
+            val notify = { complete(cleared) }
+            if (mainHandler != null) mainHandler.post { if (!closed) notify() } else if (!closed) notify()
+            notifyRepositoryUpdated()
         }
-        return res
-    }
-
-    fun clearCache(): Boolean {
-        memoryIndex.clear()
-        providerCooldownUntilMs.clear()
-        return diskCache.clearAll()
     }
 
     fun isProviderCoolingDown(provider: CoverProviderKind): Boolean =
@@ -294,102 +339,121 @@ class DynamicCoverRepository(
                     workerScheduled = false
                     return
                 }
+                runningRequest = next
                 next
             }
-            processRequest(req)
+            try {
+                processRequest(req)
+            } finally {
+                synchronized(pendingLock) { runningRequest = null }
+            }
         }
     }
 
+    private fun isCurrent(req: CoverFetchRequest): Boolean =
+        !closed && req.cacheEpoch == cacheEpoch.get() && req.requestKey.profileId == activeProfileId &&
+            (req.forceRefresh || req.epoch == requestEpoch.get())
+
     private fun processRequest(req: CoverFetchRequest) {
+        if (!isCurrent(req)) return
         val cfg = config
-        if (!isProviderEnabled(cfg, req.provider) || !hasRequiredCredentials(cfg, req.provider)) return
-        val effectiveRegion = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region
+        if (!isProviderEnabled(cfg, req.provider)) return
+        val effectiveRegion = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region.ifBlank { req.requestKey.region }
         val feedKey = diskCache.feedFileName(req.provider.key, req.requestKey.profileId, req.requestKey.locale, effectiveRegion)
         val now = nowMsProvider()
         val ttlMs = cfg.refreshHours.coerceIn(CoverConfig.MIN_REFRESH_HOURS, CoverConfig.MAX_REFRESH_HOURS) * 3_600_000L
-
         var feed = diskCache.readFeed(feedKey)
-        val needsFeedRefresh = req.forceRefresh || feed == null || (now - feed.fetchedAtMs) !in 0L until ttlMs
 
-        if (needsFeedRefresh) {
+        fun publish(cover: ResolvedDiskCover) {
+            if (!isCurrent(req)) return
+            val indexed = IndexedCover(cover, req.cacheEpoch)
+            val changed = memoryIndex.put(feedKey, indexed) != indexed
+            if (!changed) return
+            val deliver = {
+                if (isCurrent(req) && memoryIndex[feedKey] == indexed) onCoverUpdated(req.requestKey)
+            }
+            if (mainHandler != null) mainHandler.post { deliver() } else deliver()
+        }
+
+        // Warm the memory index before considering network access, including offline use.
+        val cached = feed?.items?.firstNotNullOfOrNull { entry ->
+            diskCache.getValidImageFile(entry.fileName)?.let { ResolvedDiskCover(it, entry.aspect, entry.attribution, entry.id) }
+        }
+        if (cached != null) publish(cached)
+        if (!isCurrent(req)) return
+        val fresh = feed != null && (now - feed.fetchedAtMs) in 0L until ttlMs
+        if (!req.forceRefresh && fresh && cached != null) {
+            freshUntil[feedKey] = Freshness(feed!!.fetchedAtMs + ttlMs, req.cacheEpoch)
+            return
+        }
+        if (!hasRequiredCredentials(cfg, req.provider) || !networkAllowed() ||
+            (!req.forceRefresh && now < (providerCooldownUntilMs[req.provider] ?: 0L))) {
+            freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+            return
+        }
+        if (req.forceRefresh || !fresh) {
             val fetched = when (req.provider) {
                 CoverProviderKind.NETFLIX_TMDB -> tmdbProvider.fetch(cfg, req.requestKey.locale)
                 CoverProviderKind.YOUTUBE -> youtubeProvider.fetch(cfg)
                 CoverProviderKind.YOUTUBE_MUSIC -> musicProvider.fetch(cfg)
             }
+            if (!isCurrent(req)) return
             when (fetched) {
                 is ProviderFetchResult.RateLimited -> {
                     providerCooldownUntilMs[req.provider] = now + fetched.retryAfterSec * 1_000L
+                    freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
                     return
                 }
-                is ProviderFetchResult.Unavailable -> return
+                is ProviderFetchResult.Unavailable -> {
+                    freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+                    return
+                }
                 is ProviderFetchResult.Ok -> {
                     val entries = fetched.candidates.map { c ->
-                        CachedCoverEntry(
-                            id = c.id,
-                            imageUrl = c.imageUrl,
-                            fileName = diskCache.imageFileName(c.imageUrl),
-                            aspect = c.aspect,
-                            attribution = c.attribution,
-                            width = c.width,
-                            height = c.height
-                        )
+                        CachedCoverEntry(c.id, c.imageUrl, diskCache.imageFileName(c.imageUrl), c.aspect, c.attribution, c.width, c.height)
                     }
                     feed = CachedFeed(now, entries)
                     diskCache.writeFeed(feedKey, feed)
                 }
             }
         }
-
         val currentFeed = feed ?: return
         val minW = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 480
         val minH = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 270
-
-        // Download the selected cover first (first valid item in the feed)
-        var resolved: ResolvedDiskCover? = null
         for (entry in currentFeed.items) {
-            if (!req.forceRefresh && req.requestKey.profileId != activeProfileId) return
-            diskCache.getValidImageFile(entry.fileName)?.let { existing ->
-                resolved = ResolvedDiskCover(existing, entry.aspect, entry.attribution, entry.id)
-                return@let
+            if (!isCurrent(req)) return
+            val existing = diskCache.getValidImageFile(entry.fileName)
+            if (existing != null) {
+                publish(ResolvedDiskCover(existing, entry.aspect, entry.attribution, entry.id))
+                freshUntil[feedKey] = Freshness(currentFeed.fetchedAtMs + ttlMs, req.cacheEpoch)
+                return
             }
-            if (resolved != null) break
-
             val tmp = diskCache.newTempFile(entry.id)
             val dl = transport.downloadToFile(entry.imageUrl, emptyMap(), tmp, CoverDiskCache.MAX_IMAGE_BYTES)
+            if (!isCurrent(req)) { tmp.delete(); return }
             when (dl) {
                 is HttpResult.RateLimited -> {
                     providerCooldownUntilMs[req.provider] = nowMsProvider() + dl.retryAfterSec * 1_000L
+                    tmp.delete()
                     return
                 }
                 is HttpResult.Ok -> {
                     val committed = diskCache.commitDownloadedImage(tmp, entry.fileName, minW, minH)
-                    if (committed != null) {
-                        resolved = ResolvedDiskCover(committed, entry.aspect, entry.attribution, entry.id)
-                        break
+                    // Eviction may have removed files still represented by other memory entries.
+                    for ((key, indexed) in memoryIndex.entries) {
+                        if (!indexed.cover.file.isFile && memoryIndex.remove(key, indexed)) freshUntil.remove(key)
+                    }
+                    if (isCurrent(req)) notifyRepositoryUpdated()
+                    if (committed != null && isCurrent(req)) {
+                        publish(ResolvedDiskCover(committed, entry.aspect, entry.attribution, entry.id))
+                        freshUntil[feedKey] = Freshness(currentFeed.fetchedAtMs + ttlMs, req.cacheEpoch)
+                        return
                     }
                 }
-                else -> {
-                    if (tmp.exists()) tmp.delete()
-                }
+                else -> tmp.delete()
             }
         }
-
-        val finalCover = resolved ?: return
-        memoryIndex[feedKey] = finalCover
-
-        // Drop late callback if profile switched while downloading
-        if (req.requestKey.profileId != activeProfileId) return
-        val handler = mainHandler
-        if (handler != null) {
-            handler.post {
-                if (req.requestKey.profileId == activeProfileId) {
-                    onCoverUpdated(req.requestKey)
-                }
-            }
-        } else {
-            onCoverUpdated(req.requestKey)
-        }
+        freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
     }
 
     private fun isProviderEnabled(cfg: CoverConfig, provider: CoverProviderKind): Boolean = when (provider) {
@@ -405,6 +469,8 @@ class DynamicCoverRepository(
     }
 
     companion object {
+        private const val RETRY_DELAY_MS = 5_000L
+
         fun hasInternetPermission(context: Context): Boolean =
             context.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
     }

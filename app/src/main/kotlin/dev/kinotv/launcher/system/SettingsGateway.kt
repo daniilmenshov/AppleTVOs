@@ -14,6 +14,7 @@ data class NetworkStatus(
 )
 
 class SettingsGateway(private val context: Context) {
+    fun isBootLaunchEnabled(): Boolean = BootLaunchPreference.isEnabled(context)
     fun openBootLaunchSettings(locale: String): Result<Unit> {
         return try {
             val intent = Intent(context, BootLaunchSettingsActivity::class.java)

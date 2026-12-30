@@ -125,6 +125,7 @@ class KinoReducer(
             is Action.NetworkStatusChanged -> Transition(
                 s.copy(networkConnected = a.connected, networkTransport = a.transport)
             )
+            is Action.HomeStatusChanged -> Transition(s.copy(homeActive = a.active, bootLaunchEnabled = a.bootLaunchEnabled))
             is Action.YtMusicStrategyChanged -> Transition(
                 s.copy(ytMusicStrategy = a.strategy)
             )
@@ -3295,7 +3296,7 @@ class KinoReducer(
     }
 
     private fun onLaunchFailed(s: UiState, requestId: Long, failure: Failure): Transition {
-        if (s.pending != requestId) return Transition(s)
+        if (s.pending != requestId && !(requestId == -1L && s.pending == null)) return Transition(s)
         val origin = s.pendingOrigin
         val nextId = s.nextRequestId
         val cleared = s.copy(

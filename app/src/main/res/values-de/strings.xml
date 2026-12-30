@@ -322,6 +322,7 @@
     <string name="recents_title">Zuletzt geöffnet</string>
     <string name="recents_empty">Noch keine letzten Apps</string>
     <string name="recents_hint">←→ — wählen  ·  OK — öffnen  ·  ☰ — Steuerung  ·  Zurück — schließen</string>
+    <string name="settings_home_status_checking">Home: wird geprüft</string>
     <string name="settings_home_status_default">Home: KinoTV aktiv</string>
     <string name="settings_home_status_switch">Home: über SwitchHome (Alias aus)</string>
 

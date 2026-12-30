@@ -62,10 +62,14 @@ data class CoverConfig(
     }
 }
 
-class CoverConfigStorage(
-    private val privateDir: File,
-    private val dropInDir: File? = null
+class CoverConfigStorage private constructor(
+    private val privateDirProvider: () -> File,
+    private val dropInDirProvider: () -> File?
 ) {
+    constructor(privateDir: File, dropInDir: File? = null) : this({ privateDir }, { dropInDir })
+
+    private val privateDir: File by lazy(privateDirProvider)
+    private val dropInDir: File? get() = runCatching { dropInDirProvider() }.getOrNull()
     data class ImportResult(
         val imported: Boolean,
         val hasTmdbKey: Boolean,
@@ -230,8 +234,8 @@ class CoverConfigStorage(
         private const val MAX_CONFIG_BYTES = 64 * 1024
 
         fun fromContext(context: Context): CoverConfigStorage = CoverConfigStorage(
-            privateDir = File(context.filesDir, DIR_NAME),
-            dropInDir = context.getExternalFilesDir(DIR_NAME)
+            { File(context.filesDir, DIR_NAME) },
+            { context.getExternalFilesDir(DIR_NAME) }
         )
     }
 }

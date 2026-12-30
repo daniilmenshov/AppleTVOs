@@ -62,6 +62,7 @@ internal object HeroBackdropRenderer {
     ): Bitmap? {
         val file = spec.localCoverFile
         if (file == null || !file.isFile || file.length() <= 0L) {
+            if (file != null) onCorruptCover?.invoke(file)
             return HeroView.decodeOrFallback(context, spec.wallpaperId)
         }
         val aspect = spec.localCoverAspect ?: CoverAspect.WIDESCREEN_16_9
