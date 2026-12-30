@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
@@ -169,7 +170,8 @@ data class LoadedTileIcon(
  */
 class ImageCache(
     maxBytes: Int = DEFAULT_MAX_BYTES,
-    iconMaxBytes: Int = DEFAULT_ICON_MAX_BYTES
+    iconMaxBytes: Int = DEFAULT_ICON_MAX_BYTES,
+    builtInTileMaxBytes: Int = DEFAULT_BUILTIN_TILE_MAX_BYTES
 ) {
     private val cache = object : LruCache<String, Bitmap>(maxBytes) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
@@ -177,6 +179,10 @@ class ImageCache(
 
     private val iconCache = object : LruCache<String, LoadedTileIcon>(iconMaxBytes) {
         override fun sizeOf(key: String, value: LoadedTileIcon): Int = value.byteCount
+    }
+
+    private val builtInTileCache = object : LruCache<Int, Bitmap>(builtInTileMaxBytes) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
 
     private val blurTonesCache = LruCache<String, FloatArray>(MAX_BLUR_TONES_ENTRIES)
@@ -197,6 +203,15 @@ class ImageCache(
     fun putBlurTones(key: String, tones: FloatArray) {
         blurTonesCache.put(key, tones)
     }
+
+    fun getBuiltInTile(resId: Int): Bitmap? = builtInTileCache.get(resId)
+
+    fun putBuiltInTile(resId: Int, bitmap: Bitmap) {
+        if (bitmap.allocationByteCount > builtInTileCache.maxSize() / 4) return
+        builtInTileCache.put(resId, bitmap)
+    }
+
+    fun builtInTileByteSize(): Int = builtInTileCache.size()
 
     fun getIcon(key: String): LoadedTileIcon? = iconCache.get(key)
 
@@ -238,6 +253,7 @@ class ImageCache(
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
                 cache.trimToSize(cache.maxSize() / 2)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
+                builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
@@ -246,6 +262,7 @@ class ImageCache(
                 blurDisabledDueToMemory = true
                 cache.evictAll()
                 iconCache.evictAll()
+                builtInTileCache.evictAll()
                 blurTonesCache.evictAll()
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
@@ -254,6 +271,7 @@ class ImageCache(
                 // Normal backgrounding (level 20) is NOT critical memory pressure (fixes B2)
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
+                builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
@@ -261,6 +279,7 @@ class ImageCache(
             ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
+                builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
@@ -268,6 +287,7 @@ class ImageCache(
             ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
                 cache.trimToSize(cache.maxSize() / 8)
                 iconCache.trimToSize(iconCache.maxSize() / 4)
+                builtInTileCache.trimToSize(builtInTileCache.maxSize() / 4)
                 blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
@@ -277,6 +297,7 @@ class ImageCache(
                     blurDisabledDueToMemory = true
                     cache.evictAll()
                     iconCache.evictAll()
+                    builtInTileCache.evictAll()
                     blurTonesCache.evictAll()
                     dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                     dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
@@ -290,6 +311,7 @@ class ImageCache(
         const val MAX_HERO_HEIGHT = 1080
         const val DEFAULT_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB cap for wallpapers & blur
         const val DEFAULT_ICON_MAX_BYTES = 6 * 1024 * 1024 // 6 MiB cap for app banners/icons
+        const val DEFAULT_BUILTIN_TILE_MAX_BYTES = 4 * 1024 * 1024 // 4 MiB cap for built-in RGB_565 tiles
         const val MAX_BLUR_TONES_ENTRIES = 8
     }
 }
@@ -362,12 +384,36 @@ class AppIconLoader(
 
     fun loadBuiltInDrawable(iconKey: String): Drawable? {
         val resId = builtInIconRes(iconKey) ?: return null
+        if (resId in OPAQUE_RASTER_TILE_RES) {
+            val cached = imageCache.getBuiltInTile(resId)?.takeUnless { it.isRecycled }
+            if (cached != null) {
+                return BitmapDrawable(appContext.resources, cached)
+            }
+            val decoded = try {
+                val opts = BitmapFactory.Options().apply {
+                    inScaled = false
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                BitmapFactory.decodeResource(appContext.resources, resId, opts)
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: Exception) {
+                null
+            }
+            if (decoded != null) {
+                decoded.density = Bitmap.DENSITY_NONE
+                imageCache.putBuiltInTile(resId, decoded)
+                return BitmapDrawable(appContext.resources, decoded)
+            }
+        }
         return try {
             appContext.getDrawable(resId)?.mutate()
         } catch (_: Exception) {
             null
         }
     }
+
+    internal fun isOpaqueRasterTileResForTest(resId: Int): Boolean = resId in OPAQUE_RASTER_TILE_RES
 
     /**
      * Looks up cached versioned app banner/icon synchronously (memory-only, zero PM calls).
@@ -548,5 +594,21 @@ class AppIconLoader(
         private const val MAX_BANNER_W = 320
         private const val MAX_BANNER_H = 192
         private const val MAX_SQUARE_ICON = 144
+
+        internal val OPAQUE_RASTER_TILE_RES: Set<Int> = setOf(
+            R.drawable.ic_tile_airplay,
+            R.drawable.ic_tile_games,
+            R.drawable.ic_tile_internet,
+            R.drawable.ic_tile_music,
+            R.drawable.ic_tile_photos,
+            R.drawable.ic_tile_primevideo,
+            R.drawable.ic_tile_search,
+            R.drawable.ic_tile_settings,
+            R.drawable.ic_tile_spotify,
+            R.drawable.ic_tile_store,
+            R.drawable.ic_tile_stream,
+            R.drawable.ic_tile_video,
+            R.drawable.ic_tile_vlc
+        )
     }
 }

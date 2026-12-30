@@ -95,7 +95,14 @@ internal class Folder(
         namePill.visibility = v
         plate.visibility = v
         hintLabel.visibility = v
-        tiles.forEach { it.visibility = v }
+        tiles.forEach {
+            it.visibility = v
+            if (!visible) {
+                it.iconDrawable = null
+                it.iconBitmap = null
+                it.folderPreview = null
+            }
+        }
         tileLabels.forEach { it.visibility = v }
     }
 

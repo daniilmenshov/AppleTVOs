@@ -4,8 +4,15 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.view.View
+import java.io.File
+import java.io.FileOutputStream
 import dev.kinotv.core.model.Capabilities
 import dev.kinotv.core.model.ControlTab
 import dev.kinotv.core.model.FocusId
@@ -648,5 +655,130 @@ class M611fOptimizationTest {
         } finally {
             MediaWorkPool.runSynchronously = prevSync
         }
+    }
+
+    @Test
+    fun perf8_opaqueBuiltInTilesUseSharedTrimmedRgb565AndRenderComparisonPng() {
+        val ctx = localizedCtx("ru")
+        val cache = ImageCache()
+        val loader = AppIconLoader(ctx, cache, queryPackageManager = false)
+
+        val tileEntries = listOf(
+            "local:receiver" to R.drawable.ic_tile_airplay,
+            "games" to R.drawable.ic_tile_games,
+            "silk" to R.drawable.ic_tile_internet,
+            "music" to R.drawable.ic_tile_music,
+            "photos" to R.drawable.ic_tile_photos,
+            "primevideo" to R.drawable.ic_tile_primevideo,
+            "local:search" to R.drawable.ic_tile_search,
+            "local:settings" to R.drawable.ic_tile_settings,
+            "spotify" to R.drawable.ic_tile_spotify,
+            "store" to R.drawable.ic_tile_store,
+            "youtube" to R.drawable.ic_tile_stream,
+            "netflix" to R.drawable.ic_tile_video,
+            "vlc" to R.drawable.ic_tile_vlc
+        )
+
+        val retainedBitmaps = mutableListOf<Bitmap>()
+        for ((key, resId) in tileEntries) {
+            assertEquals("Resource mismatch for $key", resId, loader.builtInIconRes(key))
+            val d1 = loader.loadBuiltInDrawable(key) as? BitmapDrawable
+            val d2 = loader.loadBuiltInDrawable(key) as? BitmapDrawable
+            assertNotNull("Expected BitmapDrawable for $key", d1)
+            assertNotNull("Expected BitmapDrawable on second load for $key", d2)
+            val b1 = d1!!.bitmap
+            val b2 = d2!!.bitmap
+            assertEquals("Expected RGB_565 for $key", Bitmap.Config.RGB_565, b1.config)
+            assertEquals("Expected 500x300 width for $key", 500, b1.width)
+            assertEquals("Expected 500x300 height for $key", 300, b1.height)
+            assertEquals("Expected 300_000 bytes for $key", 300_000, b1.allocationByteCount)
+            assertEquals("Expected intrinsicWidth 500 for $key", 500, d1.intrinsicWidth)
+            assertEquals("Expected intrinsicHeight 300 for $key", 300, d1.intrinsicHeight)
+            assertTrue("Expected cache hit to reuse Bitmap for $key", b1 === b2)
+            assertTrue("Expected distinct BitmapDrawable wrappers for $key", d1 !== d2)
+            retainedBitmaps.add(b1)
+        }
+
+        val fullBytes = cache.builtInTileByteSize()
+        assertEquals("Expected 13 * 300_000 cached bytes", 13 * 300_000, fullBytes)
+
+        // Vector drawables must still load cleanly and not pollute builtInTileCache.
+        for (vecKey in listOf("local:recovery", "folder", "add", "lang")) {
+            assertNotNull("Expected vector drawable for $vecKey", loader.loadBuiltInDrawable(vecKey))
+        }
+        assertEquals("Vectors must not enter builtInTileCache", fullBytes, cache.builtInTileByteSize())
+
+        // Trim behavior must never recycle live bitmaps.
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertTrue(
+            "UI_HIDDEN should halve builtInTileCache (${cache.builtInTileByteSize()} > ${ImageCache.DEFAULT_BUILTIN_TILE_MAX_BYTES / 2})",
+            cache.builtInTileByteSize() <= ImageCache.DEFAULT_BUILTIN_TILE_MAX_BYTES / 2
+        )
+        assertTrue("UI_HIDDEN should retain some warm tiles", cache.builtInTileByteSize() > 0)
+        retainedBitmaps.forEach { assertFalse("Evicted bitmap must never be recycled", it.isRecycled) }
+
+        cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+        assertEquals("RUNNING_CRITICAL must clear builtInTileCache", 0, cache.builtInTileByteSize())
+        retainedBitmaps.forEach { assertFalse("Evicted bitmap must never be recycled", it.isRecycled) }
+
+        // Render side-by-side comparison PNG (ARGB_8888 left vs RGB_565 right + 2x center zoom crop).
+        val compareTargets = listOf(
+            "settings" to R.drawable.ic_tile_settings,
+            "store" to R.drawable.ic_tile_store,
+            "airplay" to R.drawable.ic_tile_airplay,
+            "search" to R.drawable.ic_tile_search,
+            "vlc" to R.drawable.ic_tile_vlc
+        )
+        val rowH = 340
+        val outW = 1480
+        val outH = 40 + compareTargets.size * rowH
+        val sheet = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        canvas.drawColor(0xFF14161A.toInt())
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 20f
+        }
+        val filterPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        canvas.drawText("ARGB_8888 (left)  |  RGB_565 (center)  |  2x zoom ARGB vs 565 (right)", 24f, 26f, textPaint)
+
+        for ((idx, pair) in compareTargets.withIndex()) {
+            val (name, resId) = pair
+            val argb = BitmapFactory.decodeResource(
+                ctx.resources, resId,
+                BitmapFactory.Options().apply { inScaled = false; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            )
+            val rgb565 = BitmapFactory.decodeResource(
+                ctx.resources, resId,
+                BitmapFactory.Options().apply { inScaled = false; inPreferredConfig = Bitmap.Config.RGB_565 }
+            )
+            val p0 = IntArray(argb.width * argb.height)
+            val p1 = IntArray(rgb565.width * rgb565.height)
+            argb.getPixels(p0, 0, argb.width, 0, 0, argb.width, argb.height)
+            rgb565.getPixels(p1, 0, rgb565.width, 0, 0, rgb565.width, rgb565.height)
+            var sumErr = 0L
+            for (i in p0.indices) {
+                sumErr += abs(Color.red(p0[i]) - Color.red(p1[i]))
+                sumErr += abs(Color.green(p0[i]) - Color.green(p1[i]))
+                sumErr += abs(Color.blue(p0[i]) - Color.blue(p1[i]))
+            }
+            val meanErr = sumErr.toDouble() / (p0.size * 3.0)
+            println("M611f PERF-8 $name: meanErr=${"%.3f".format(meanErr)}/255")
+            assertTrue("$name meanErr=$meanErr >= 2.5", meanErr < 2.5)
+
+            val top = 40 + idx * rowH
+            canvas.drawBitmap(argb, 20f, (top + 28).toFloat(), filterPaint)
+            canvas.drawBitmap(rgb565, 540f, (top + 28).toFloat(), filterPaint)
+
+            val crop = Rect(180, 80, 280, 220) // 100x140 -> 2x = 200x280
+            canvas.drawBitmap(argb, crop, Rect(1060, top + 28, 1260, top + 308), null)
+            canvas.drawBitmap(rgb565, crop, Rect(1264, top + 28, 1464, top + 308), null)
+            canvas.drawText("$name (meanErr=${"%.2f".format(meanErr)}/255)", 24f, (top + 20).toFloat(), textPaint)
+        }
+
+        val probeDir = File("build/probes").apply { mkdirs() }
+        val outFile = File(probeDir, "M611f_PERF8_tile_compare.png")
+        FileOutputStream(outFile).use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue("Expected comparison PNG to exist at ${outFile.absolutePath}", outFile.isFile && outFile.length() > 10_000L)
     }
 }

@@ -91,6 +91,11 @@ class TileMenu(
         val v = if (visible) View.VISIBLE else View.GONE
         scrim.visibility = v
         targetTile.visibility = v
+        if (!visible) {
+            targetTile.iconDrawable = null
+            targetTile.iconBitmap = null
+            targetTile.folderPreview = null
+        }
         plate.visibility = v
         title.visibility = v
         rows.forEach { it.visibility = v }
