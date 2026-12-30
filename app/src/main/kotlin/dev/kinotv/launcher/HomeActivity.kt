@@ -36,6 +36,11 @@ class HomeActivity : Activity() {
     private var coverRepository: dev.kinotv.launcher.network.DynamicCoverRepository? = null
     @Volatile private var cachedAerialSummary = dev.kinotv.launcher.storage.AerialCatalogSummary()
     @Volatile private var cachedAerialClips: List<dev.kinotv.launcher.storage.AerialClip> = emptyList()
+    private val aerialPublication = AerialCatalogPublication()
+    private val aerialGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val aerialExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "kino-aerial-scan").apply { isDaemon = true }
+    }
 
     private val reducer = KinoReducer()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -90,7 +95,6 @@ class HomeActivity : Activity() {
             .copy(customFontName = Theme.activeCustomFontName)
 
         val coverStorage = dev.kinotv.launcher.storage.CoverConfigStorage.fromContext(applicationContext)
-        coverStorage.ensureSampleTemplate()
         val coverDiskCache = dev.kinotv.launcher.storage.CoverDiskCache.fromContext(applicationContext)
         lateinit var localStore: Store
         val repo = dev.kinotv.launcher.network.DynamicCoverRepository(
@@ -104,6 +108,9 @@ class HomeActivity : Activity() {
                 if (!isDestroyed) {
                     localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
                 }
+            },
+            onRepositoryUpdated = {
+                if (!isDestroyed) localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             }
         )
         coverRepository = repo
@@ -159,33 +166,27 @@ class HomeActivity : Activity() {
                 localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             },
             onImportCoverConfig = {
-                Thread {
-                    val res = repo.importDropInConfig()
-                    mainHandler.post {
-                        if (isDestroyed) return@post
-                        localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
-                        if (res.imported) {
+                repo.importDropInConfig { res ->
+                        if (isDestroyed) return@importDropInConfig
+                        if (res?.imported == true) {
                             repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale)
                             showTransientCoverToast("toast_covers_imported")
                         } else {
-                            showTransientCoverToast("toast_covers_not_found")
+                            showTransientCoverToast(if (res == null || res.invalidOrUnreadable) "toast_covers_import_failed" else "toast_covers_not_found")
                         }
-                    }
-                }.start()
+                }
+                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             },
             onRefreshDynamicCovers = {
-                repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale)
-                showTransientCoverToast("toast_covers_refreshed")
+                repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale) { count ->
+                    if (!isDestroyed) showTransientCoverToast(if (count > 0) "toast_covers_refreshed" else "toast_covers_refresh_unavailable")
+                }
             },
             onClearCoverCache = {
-                Thread {
-                    repo.clearCache()
-                    mainHandler.post {
-                        if (isDestroyed) return@post
-                        localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
-                        showTransientCoverToast("toast_covers_cleared")
-                    }
-                }.start()
+                repo.clearCache { cleared ->
+                    if (!isDestroyed) showTransientCoverToast(if (cleared) "toast_covers_cleared" else "toast_covers_clear_failed")
+                }
+                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
             },
             onCycleAerialCategory = {
                 val nextCat = dev.kinotv.launcher.storage.AerialVideoStorage.cycleCategory(applicationContext)
@@ -260,8 +261,7 @@ class HomeActivity : Activity() {
         sceneHost.resetLaunchMorph()
         (application as KinoApp).imageCache.onReturnToForeground()
         stage.requestFocus()
-        val net = appGraph.settingsGateway.readNetworkStatus()
-        store.dispatch(Action.NetworkStatusChanged(net.connected, net.transport))
+        effectRunner.refreshSystemStatus()
         store.dispatch(Action.YtMusicStrategyChanged(dev.kinotv.launcher.system.YtMusicPreference.get(this).prefValue))
         store.dispatch(Action.Resume(appGraph.clock.elapsedMs()))
         refreshAerialCatalogAsync(ensureStructure = false)
@@ -305,6 +305,8 @@ class HomeActivity : Activity() {
     }
 
     override fun onDestroy() {
+        aerialGeneration.incrementAndGet()
+        aerialExecutor.shutdownNow()
         stage.onFirstFrameDrawn = null
         mainHandler.removeCallbacks(minuteTickRunnable)
         remoteAdapter.cancelAll()
@@ -423,13 +425,16 @@ class HomeActivity : Activity() {
         if (requestCode == REQ_PICK_AERIAL_VIDEO) {
             val uri = data?.data
             if (resultCode != RESULT_OK || uri == null) return
-            Thread {
+            val generation = aerialGeneration.incrementAndGet()
+            val localeTag = activeLocaleTag
+            aerialExecutor.execute {
                 val imported = dev.kinotv.launcher.storage.AerialVideoStorage.importFromUri(applicationContext, uri)
-                refreshAerialCatalogAsync(
+                scanAerialCatalog(
+                    generation, localeTag,
                     ensureStructure = false,
                     toastKey = if (imported != null) "toast_aerial_imported" else "toast_aerial_invalid"
                 )
-            }.start()
+            }
             return
         }
         if (requestCode != REQ_PICK_AVATAR_PHOTO) return
@@ -491,9 +496,7 @@ class HomeActivity : Activity() {
     }
 
     private fun showTransientCoverToast(messageKey: String) {
-        val reqId = store.state.nextRequestId
-        android.widget.Toast.makeText(this, resolveString(messageKey), android.widget.Toast.LENGTH_SHORT).show()
-        if (reqId < 0) return
+        store.dispatch(Action.CoverStatusUpdated(store.state.coverRevision + 1L, messageKey))
     }
 
     private fun invalidateStageRecursive() {
@@ -539,31 +542,44 @@ class HomeActivity : Activity() {
         categoryOverride: dev.kinotv.launcher.storage.AerialCategory? = null
     ) {
         val localeTag = activeLocaleTag
-        Thread({
-            if (ensureStructure) {
-                dev.kinotv.launcher.storage.AerialVideoStorage.ensureDropInStructure(applicationContext)
+        val generation = aerialGeneration.incrementAndGet()
+        aerialExecutor.execute {
+            if (generation == aerialGeneration.get() || toastKey != null || toastKeyIfNonEmpty != null || toastKeyIfEmpty != null || ensureStructure) {
+                scanAerialCatalog(generation, localeTag, ensureStructure, toastKey, toastKeyIfNonEmpty, toastKeyIfEmpty, categoryOverride)
             }
-            val selectedCat = categoryOverride
-                ?: dev.kinotv.launcher.storage.AerialVideoStorage.getSelectedCategory(applicationContext)
-            val summary = dev.kinotv.launcher.storage.AerialVideoStorage.summaryFromDirs(
-                internalDir = dev.kinotv.launcher.storage.AerialVideoStorage.internalDir(applicationContext),
-                dropInDir = dev.kinotv.launcher.storage.AerialVideoStorage.dropInDir(applicationContext),
-                selectedCategory = selectedCat,
-                locale = localeTag
-            )
-            val clips = dev.kinotv.launcher.storage.AerialVideoStorage.scanClips(
-                applicationContext,
-                selectedCat,
-                localeTag
-            )
-            cachedAerialSummary = summary
-            cachedAerialClips = clips
-            val effectiveToast = toastKey ?: if (summary.totalClipCount > 0) toastKeyIfNonEmpty else toastKeyIfEmpty
-            mainHandler.post {
-                if (isDestroyed || !::store.isInitialized) return@post
-                store.dispatch(Action.AerialCatalogUpdated(store.state.aerialRevision + 1L, toastKey = effectiveToast))
+        }
+    }
+
+    private fun scanAerialCatalog(
+        generation: Long,
+        localeTag: String,
+        ensureStructure: Boolean,
+        toastKey: String? = null,
+        toastKeyIfNonEmpty: String? = null,
+        toastKeyIfEmpty: String? = null,
+        categoryOverride: dev.kinotv.launcher.storage.AerialCategory? = null
+    ) {
+        if (ensureStructure) {
+            dev.kinotv.launcher.storage.AerialVideoStorage.ensureDropInStructure(applicationContext)
+        }
+        val selectedCat = categoryOverride
+            ?: dev.kinotv.launcher.storage.AerialVideoStorage.getSelectedCategory(applicationContext)
+        val catalog = dev.kinotv.launcher.storage.AerialVideoStorage.catalogFromDirs(
+            internalDir = dev.kinotv.launcher.storage.AerialVideoStorage.internalDir(applicationContext),
+            dropInDir = dev.kinotv.launcher.storage.AerialVideoStorage.dropInDir(applicationContext),
+            selectedCategory = selectedCat,
+            locale = localeTag
+        )
+        val effectiveToast = toastKey ?: if (catalog.summary.totalClipCount > 0) toastKeyIfNonEmpty else toastKeyIfEmpty
+        mainHandler.post {
+            if (isDestroyed || isFinishing || !::store.isInitialized) return@post
+            val result = aerialPublication.accept(generation, aerialGeneration.get(), catalog, effectiveToast) ?: return@post
+            if (result.changed) {
+                cachedAerialSummary = catalog.summary
+                cachedAerialClips = catalog.clips
             }
-        }, "kino-aerial-scan").apply { isDaemon = true }.start()
+            store.dispatch(Action.AerialCatalogUpdated(store.state.aerialRevision + if (result.changed) 1L else 0L, toastKey = result.toastKey))
+        }
     }
 
     companion object {

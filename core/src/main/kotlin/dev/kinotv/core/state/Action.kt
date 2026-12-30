@@ -82,13 +82,14 @@ sealed interface Action {
     data object SettingsOpenFailed : Action
 
     data class NetworkStatusChanged(val connected: Boolean, val transport: String? = null) : Action
+    data class HomeStatusChanged(val active: Boolean, val bootLaunchEnabled: Boolean = false) : Action
     data class YtMusicStrategyChanged(val strategy: String) : Action
     data class RemoveRecent(val itemId: ItemId) : Action
     data class ProfileAvatarSelected(val profileId: String, val avatarSpec: String) : Action
     data object ProfilePhotoPickerUnavailable : Action
     data class CustomFontChanged(val fontName: String?, val showToast: Boolean = false) : Action
     data object CustomFontNotFound : Action
-    data class CoverStatusUpdated(val revision: Long) : Action
+    data class CoverStatusUpdated(val revision: Long, val toastKey: String? = null) : Action
     data class AerialCatalogUpdated(val revision: Long, val toastKey: String? = null) : Action
 
     data class StartupFailure(val elapsedMs: Long, val reason: String) : Action

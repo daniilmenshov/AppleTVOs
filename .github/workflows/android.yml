@@ -1,0 +1,78 @@
+name: KinoTV Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Режим сборки
+        type: choice
+        required: true
+        default: standard
+        options:
+          - fast
+          - standard
+          - full
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Ensure Android SDK 35 is installed
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - name: Build and verify
+        env:
+          BUILD_MODE: ${{ inputs.mode }}
+        run: |
+          case "$BUILD_MODE" in
+            fast)
+              tasks=( :app:assembleDebug )
+              ;;
+            standard)
+              tasks=( verifyI18n :core:test :app:testDebugUnitTest :app:assembleDebug )
+              ;;
+            full)
+              tasks=( verifyI18n :core:test :app:testDebugUnitTest :app:testLiveDebugUnitTest
+                :app:testReceiverLabUnitTest :app:testReleaseUnitTest :app:lintDebug
+                :app:lintReceiverLab :app:lintVitalRelease :app:assembleDebug
+                :app:assembleLiveDebug :app:assembleReceiverLab :app:assembleDebugAndroidTest
+                :app:assembleRelease )
+              ;;
+            *) echo "Unknown build mode: $BUILD_MODE" >&2; exit 1 ;;
+          esac
+          ./gradlew --no-daemon --build-cache --continue "${tasks[@]}"
+      - name: Save test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            core/build/reports/tests/
+            app/build/reports/tests/
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Save APKs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KinoTV-APKs
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
+          retention-days: 7

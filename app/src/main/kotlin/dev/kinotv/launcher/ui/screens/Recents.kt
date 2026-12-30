@@ -92,7 +92,8 @@ class Recents(
     }
 
     fun focusedTile(state: UiState): TileView? {
-        val recents = state.activeLayout.currentProfile().recent
+        val byId = state.items.associateBy { it.id }
+        val recents = state.activeLayout.currentProfile().recent.mapNotNull { byId[it] }
         if (recents.isEmpty()) return null
         val focusIdx = (FocusGraph.rowIndex(state.top.focus.node) ?: 0).coerceIn(0, recents.lastIndex)
         val firstVisible = when {

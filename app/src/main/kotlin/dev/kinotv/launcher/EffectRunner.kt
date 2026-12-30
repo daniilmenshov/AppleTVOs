@@ -51,6 +51,9 @@ class EffectRunner(
     private val catalogExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "kino-catalog").apply { isDaemon = true }
     },
+    private val readNetworkStatus: () -> dev.kinotv.launcher.system.NetworkStatus = { settingsGateway.readNetworkStatus() },
+    private val readHomeActive: () -> Boolean = { settingsGateway.isDefaultHome() || settingsGateway.isHomeAliasEnabled() },
+    private val readBootLaunch: () -> Boolean = { settingsGateway.isBootLaunchEnabled() },
     private val getYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
     private val cycleYtMusicStrategy: () -> dev.kinotv.launcher.system.YtMusicStrategy = { dev.kinotv.launcher.system.YtMusicStrategy.AUTO },
     private val launchTransitionRunner: (onDispatch: (android.os.Bundle?) -> Unit) -> Unit = { it(null) },
@@ -67,6 +70,7 @@ class EffectRunner(
     private val onPickAerialVideoFile: () -> Unit = {}
 ) {
     private val generation = AtomicLong(0L)
+    private val statusSequence = AtomicLong(0L)
     private val receiverIntentSeq = AtomicLong(0L)
 
     private var idleRunnable: Runnable? = null
@@ -109,10 +113,7 @@ class EffectRunner(
                         dispatch(Action.SettingsOpenFailed)
                     }
                 }
-                Effect.RefreshNetworkStatus -> {
-                    val status = settingsGateway.readNetworkStatus()
-                    dispatch(Action.NetworkStatusChanged(status.connected, status.transport))
-                }
+                Effect.RefreshNetworkStatus -> refreshSystemStatus()
                 is Effect.OpenYouTubeMusic -> runOpenYouTubeMusic(effect)
                 Effect.CycleYtMusicStrategy -> {
                     val next = cycleYtMusicStrategy()
@@ -215,6 +216,22 @@ class EffectRunner(
             }
             mainHandler.post {
                 if (generation.get() == gen) dispatch(action)
+            }
+        }
+    }
+
+    fun refreshSystemStatus() {
+        val gen = generation.get()
+        val sequence = statusSequence.incrementAndGet()
+        catalogExecutor.execute {
+            val status = readNetworkStatus()
+            val home = readHomeActive()
+            val bootLaunch = readBootLaunch()
+            mainHandler.post {
+                if (generation.get() == gen && statusSequence.get() == sequence) {
+                    dispatch(Action.NetworkStatusChanged(status.connected, status.transport))
+                    dispatch(Action.HomeStatusChanged(home, bootLaunch))
+                }
             }
         }
     }
@@ -523,6 +540,7 @@ class EffectRunner(
     }
 
     fun cancelTransientWork() {
+        statusSequence.incrementAndGet()
         idleRunnable?.let { mainHandler.removeCallbacks(it) }
         wallpaperCycleRunnable?.let { mainHandler.removeCallbacks(it) }
         heroRunnable?.let { mainHandler.removeCallbacks(it) }

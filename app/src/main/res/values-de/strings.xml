@@ -322,6 +322,7 @@
     <string name="recents_title">Zuletzt geöffnet</string>
     <string name="recents_empty">Noch keine letzten Apps</string>
     <string name="recents_hint">←→ — wählen  ·  OK — öffnen  ·  ☰ — Steuerung  ·  Zurück — schließen</string>
+    <string name="settings_home_status_checking">Home: wird geprüft</string>
     <string name="settings_home_status_default">Home: KinoTV aktiv</string>
     <string name="settings_home_status_switch">Home: über SwitchHome (Alias aus)</string>
 
@@ -426,8 +427,11 @@
     <string name="settings_covers_refresh">Cover jetzt aktualisieren</string>
     <string name="settings_covers_clear_cache">Cover-Cache leeren</string>
     <string name="toast_covers_imported">Cover-Konfiguration geladen</string>
+    <string name="toast_covers_import_failed">Cover-Konfiguration konnte nicht geladen werden</string>
     <string name="toast_covers_not_found">covers/covers.json nicht gefunden</string>
     <string name="toast_covers_refreshed">Cover-Aktualisierung gestartet</string>
+    <string name="toast_covers_refresh_unavailable">Keine Cover-Aktualisierung möglich</string>
+    <string name="toast_covers_clear_failed">Cover-Cache konnte nicht geleert werden</string>
     <string name="toast_covers_cleared">Cover-Cache geleert</string>
     <string name="settings_sec_aerial">AERIAL-BILDSCHIRMSCHONER</string>
     <string name="settings_aerial_category">Aerial-Kategorie</string>

@@ -62,16 +62,21 @@ data class CoverConfig(
     }
 }
 
-class CoverConfigStorage(
-    private val privateDir: File,
-    private val dropInDir: File? = null
+class CoverConfigStorage private constructor(
+    private val privateDirProvider: () -> File,
+    private val dropInDirProvider: () -> File?
 ) {
+    constructor(privateDir: File, dropInDir: File? = null) : this({ privateDir }, { dropInDir })
+
+    private val privateDir: File by lazy(privateDirProvider)
+    private val dropInDir: File? get() = runCatching { dropInDirProvider() }.getOrNull()
     data class ImportResult(
         val imported: Boolean,
         val hasTmdbKey: Boolean,
         val hasYoutubeKey: Boolean,
         val channelCount: Int,
-        val musicQueryCount: Int
+        val musicQueryCount: Int,
+        val invalidOrUnreadable: Boolean = false
     )
 
     private val configFile: File get() = File(privateDir, CONFIG_FILENAME)
@@ -123,7 +128,8 @@ class CoverConfigStorage(
                 hasTmdbKey = current.tmdbApiKey.isNotBlank(),
                 hasYoutubeKey = current.youtubeApiKey.isNotBlank(),
                 channelCount = current.youtubeChannels.size,
-                musicQueryCount = current.musicQueries.size
+                musicQueryCount = current.musicQueries.size,
+                invalidOrUnreadable = candidate.exists()
             )
         }
         val parsed = try {
@@ -135,7 +141,8 @@ class CoverConfigStorage(
             hasTmdbKey = current.tmdbApiKey.isNotBlank(),
             hasYoutubeKey = current.youtubeApiKey.isNotBlank(),
             channelCount = current.youtubeChannels.size,
-            musicQueryCount = current.musicQueries.size
+            musicQueryCount = current.musicQueries.size,
+            invalidOrUnreadable = true
         )
         val saved = save(parsed)
         return ImportResult(
@@ -143,7 +150,8 @@ class CoverConfigStorage(
             hasTmdbKey = parsed.tmdbApiKey.isNotBlank(),
             hasYoutubeKey = parsed.youtubeApiKey.isNotBlank(),
             channelCount = parsed.youtubeChannels.size,
-            musicQueryCount = parsed.musicQueries.size
+            musicQueryCount = parsed.musicQueries.size,
+            invalidOrUnreadable = !saved
         )
     }
 
@@ -226,8 +234,8 @@ class CoverConfigStorage(
         private const val MAX_CONFIG_BYTES = 64 * 1024
 
         fun fromContext(context: Context): CoverConfigStorage = CoverConfigStorage(
-            privateDir = File(context.filesDir, DIR_NAME),
-            dropInDir = context.getExternalFilesDir(DIR_NAME)
+            { File(context.filesDir, DIR_NAME) },
+            { context.getExternalFilesDir(DIR_NAME) }
         )
     }
 }

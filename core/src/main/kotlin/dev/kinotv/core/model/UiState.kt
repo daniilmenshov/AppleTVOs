@@ -180,6 +180,8 @@ data class UiState(
     val s09Tab: ControlTab = ControlTab.CONTROLS,
     val networkConnected: Boolean? = null,
     val networkTransport: String? = null,
+    val homeActive: Boolean? = null,
+    val bootLaunchEnabled: Boolean = false,
     val ytMusicStrategy: String = "auto",
     val pendingLaunchItemId: ItemId? = null,
     val originDockItemAvailable: Boolean = false,

@@ -368,6 +368,13 @@ class M611bDynamicCoversTest {
         val dropDir = Files.createTempDirectory("kinotv-drop").toFile()
         try {
             val storage = CoverConfigStorage(privDir, dropDir)
+            val absent = storage.importFromDropIn()
+            assertFalse(absent.imported)
+            assertFalse(absent.invalidOrUnreadable)
+            File(dropDir, CoverConfigStorage.DROPIN_FILENAME).writeText("not json")
+            val invalid = storage.importFromDropIn()
+            assertFalse(invalid.imported)
+            assertTrue(invalid.invalidOrUnreadable)
             File(dropDir, CoverConfigStorage.DROPIN_FILENAME).writeText(
                 """{"tmdbApiKey":"SUPER_SECRET_TMDB","youtubeApiKey":"SUPER_SECRET_YT","youtubeChannels":["@mkbhd","@veritasium"],"region":"de","refreshHours":10}"""
             )
@@ -450,6 +457,10 @@ class M611bDynamicCoversTest {
                 mainHandler = null,
                 networkAllowed = { false }
             )
+            var scheduled = -1
+            repo.forceRefreshAll("home", "ru") { scheduled = it }
+            assertTrue(repo.awaitIdleForTest())
+            assertEquals(0, scheduled)
             Theme.init(ctx)
             val stage = StageLayout(ctx)
             val imgCache = ImageCache()
@@ -457,6 +468,10 @@ class M611bDynamicCoversTest {
             val scene = SceneHost(ctx, stage, strFor(ctx), strFmtFor(ctx), { null to false }, imgCache, loader, repo)
 
             fun renderShot(state: UiState, name: String) {
+                state.heroKey?.let { key ->
+                    repo.requestForFocus(HeroRequestKey(state.activeLayout.activeProfile, key, state.activeLayout.locale, "DE", state.heroRevision))
+                    assertTrue(repo.awaitIdleForTest())
+                }
                 val model = RenderModelMapper.map(state, red, "21:41", "Среда, 30 декабря", coverLookup = repo::peekResolvedCover)
                 scene.render(model, routeChanged = true, snapAnimations = true)
                 val main = Shadows.shadowOf(Looper.getMainLooper())

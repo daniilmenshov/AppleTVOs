@@ -265,7 +265,10 @@ class HeroView(
 
         MediaWorkPool.submit {
             if (!loadRequests.isCurrent(gen)) return@submit
-            val decoded = HeroBackdropRenderer.render(appContext, spec, iconLoader, onCorruptCover)
+            val coverModifiedAtStart = spec.localCoverFile?.lastModified()
+            val decoded = HeroBackdropRenderer.render(appContext, spec, iconLoader) { file ->
+                if (loadRequests.isCurrent(gen) && file.lastModified() == coverModifiedAtStart) onCorruptCover?.invoke(file)
+            }
             // A different wallpaper may have won while decode was running. Never let stale work
             // enter the image cache or reach the main-thread apply callback.
             if (!loadRequests.isCurrent(gen)) {

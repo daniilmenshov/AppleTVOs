@@ -19,7 +19,6 @@ import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.UiState
 import dev.kinotv.core.state.FocusGraph
 import dev.kinotv.launcher.R
-import dev.kinotv.launcher.system.BootLaunchPreference
 import dev.kinotv.launcher.ui.StageLayout
 import dev.kinotv.launcher.ui.Theme
 import dev.kinotv.launcher.ui.widgets.AppleSpinnerView
@@ -355,7 +354,7 @@ class Preferences(
         val customName = state.customFontName ?: Theme.activeCustomFontName
         val netText = networkLabel(state)
         val rxText = receiverLabel(state)
-        val bootText = str(if (BootLaunchPreference.isEnabled(context)) "state_on" else "state_off")
+        val bootText = str(if (state.bootLaunchEnabled) "state_on" else "state_off")
         val coverSummary = coverSummaryProvider()
         val aerialSummary = aerialSummaryProvider()
 
@@ -373,12 +372,11 @@ class Preferences(
             4 -> str("settings_firetv_hint")
             5 -> str("settings_recovery_hint")
             6 -> {
-                val gateway = dev.kinotv.launcher.system.SettingsGateway(context)
-                val homeStatus = if (gateway.isDefaultHome() || gateway.isHomeAliasEnabled()) {
-                    str("settings_home_status_default")
-                } else {
-                    str("settings_home_status_switch")
-                }
+                val homeStatus = str(when (state.homeActive) {
+                    true -> "settings_home_status_default"
+                    false -> "settings_home_status_switch"
+                    null -> "settings_home_status_checking"
+                })
                 "${str("settings_boot_launch_hint")} · $homeStatus"
             }
             7 -> str("settings_utilities_hint")

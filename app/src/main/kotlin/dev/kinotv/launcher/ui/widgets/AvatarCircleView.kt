@@ -2,6 +2,7 @@ package dev.kinotv.launcher.ui.widgets
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Bitmap
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -12,6 +13,8 @@ import android.text.TextPaint
 import android.view.View
 import dev.kinotv.launcher.ui.FocusShadowProvider
 import dev.kinotv.launcher.ui.Theme
+import dev.kinotv.launcher.storage.AvatarStorage
+import dev.kinotv.launcher.storage.MediaWorkPool
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -179,6 +182,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         set(value) {
             if (field != value) {
                 field = value
+                requestPhoto()
                 invalidate()
             }
         }
@@ -196,6 +200,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         set(value) {
             if (field != value) {
                 field = value
+                requestPhoto()
                 invalidateShader = true
                 invalidate()
             }
@@ -229,6 +234,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         }
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val monogramPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val badgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0x44000000 }
@@ -253,6 +259,50 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
     private var invalidateShader = true
     private var lastH = -1
     private var cachedGlassRim: Shader? = null
+    private var monogramCx = Float.NaN
+    private var monogramCy = Float.NaN
+    private var monogramRadius = Float.NaN
+    private var monogramTop = 0
+    private var monogramBottom = 0
+    private var memoVariant: Int? = null
+    private var memoDrawable: Drawable? = null
+    private var photo: Bitmap? = null
+    private var photoGeneration = 0L
+    private var hasBeenAttached = false
+    private var avatarAttached = false
+    internal var photoLoader: (Context, String) -> Bitmap? = { context, spec -> AvatarStorage.loadBitmap(context, spec) }
+
+    private fun requestPhoto() {
+        val generation = ++photoGeneration
+        photo = null
+        if (hasBeenAttached && !avatarAttached) return
+        val spec = avatarSpec?.takeIf { it.startsWith("photo:") } ?: return
+        val profile = profileId
+        val appContext = context.applicationContext
+        MediaWorkPool.submit {
+            val bitmap = photoLoader(appContext, spec)
+            MediaWorkPool.postMain {
+                if (generation == photoGeneration && avatarSpec == spec && profileId == profile) {
+                    photo = bitmap?.takeUnless { it.isRecycled }
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        hasBeenAttached = true
+        avatarAttached = true
+        if (photo == null && avatarSpec?.startsWith("photo:") == true) requestPhoto()
+    }
+
+    override fun onDetachedFromWindow() {
+        avatarAttached = false
+        photoGeneration++
+        photo = null
+        super.onDetachedFromWindow()
+    }
 
     private fun ensureShaders(w: Float, h: Float) {
         if (!invalidateShader && lastH == h.toInt() && sheenPaint.shader != null) return
@@ -288,14 +338,20 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
     }
 
     private fun loadMemojiDrawable(variant: Int): Drawable? {
+        if (memoVariant == variant) return memoDrawable
+        memoVariant = variant
         val ids = resolveMemojiResIds(context)
-        if (ids.isEmpty()) return null
+        if (ids.isEmpty()) {
+            memoDrawable = null
+            return null
+        }
         val resId = ids[variant.mod(ids.size)]
-        return try {
+        memoDrawable = try {
             context.getDrawable(resId)?.mutate()
         } catch (_: Exception) {
             null
         }
+        return memoDrawable
     }
 
     private fun drawGlassCircleBase(canvas: Canvas, cx: Float, cy: Float, circleR: Float) {
@@ -332,13 +388,15 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
 
     private fun drawMonogram(canvas: Canvas, cx: Float, cy: Float, circleR: Float, paletteIdx: Int) {
         val pal = Theme.monogramPalette(paletteIdx)
-        bgPaint.shader = LinearGradient(
-            cx, cy - circleR, cx, cy + circleR,
-            pal.top, pal.bottom,
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, circleR, bgPaint)
-        invalidateShader = true
+        if (monogramCx != cx || monogramCy != cy || monogramRadius != circleR || monogramTop != pal.top || monogramBottom != pal.bottom) {
+            monogramPaint.shader = LinearGradient(cx, cy - circleR, cx, cy + circleR, pal.top, pal.bottom, Shader.TileMode.CLAMP)
+            monogramCx = cx
+            monogramCy = cy
+            monogramRadius = circleR
+            monogramTop = pal.top
+            monogramBottom = pal.bottom
+        }
+        canvas.drawCircle(cx, cy, circleR, monogramPaint)
         if (!highContrast) canvas.drawCircle(cx, cy, circleR, sheenPaint)
         val raw = monogram.trim().ifEmpty { initial.trim() }.ifEmpty { fallbackInitial }
         val label = raw.take(2)
@@ -364,9 +422,7 @@ class AvatarCircleView(context: Context) : View(context), FocusShadowProvider {
         ensureShaders(w, h)
 
         val spec = avatarSpec
-        val customPhoto = if (spec != null && spec.startsWith("photo:")) {
-            dev.kinotv.launcher.storage.AvatarStorage.loadBitmap(context, spec)?.takeIf { !it.isRecycled }
-        } else null
+        val customPhoto = photo?.takeUnless { it.isRecycled }
 
         when {
             isAddButton -> {

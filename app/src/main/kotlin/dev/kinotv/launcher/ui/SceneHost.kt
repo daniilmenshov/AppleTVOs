@@ -261,10 +261,6 @@ class SceneHost(
         }
         heroView.onCorruptCover = { file ->
             coverRepository?.invalidateMemoryForFile(file.name)
-            try {
-                file.delete()
-            } catch (_: Throwable) {
-            }
         }
 
         hideAllInitial()
@@ -454,8 +450,9 @@ class SceneHost(
             forceImmediate = snapAnimations
         )
         if (activeRoute == RouteId.S02 && !snapAnimations) {
-            showcase.requestKey?.let { reqKey -> coverRepository?.requestForFocus(reqKey) }
-        }
+            val request = showcase.requestKey
+            if (request != null) coverRepository?.requestForFocus(request) else coverRepository?.clearFocus()
+        } else coverRepository?.clearFocus()
         val heroBmp = heroView.currentBackdropBitmap()
 
         val airPlayBlocking = state.receiverStatus.state in setOf(

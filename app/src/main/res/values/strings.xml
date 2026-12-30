@@ -322,6 +322,7 @@
     <string name="recents_title">Недавние приложения</string>
     <string name="recents_empty">Недавних запусков пока нет</string>
     <string name="recents_hint">←→ — выбор  ·  OK — открыть  ·  ☰ — управление  ·  Назад — закрыть</string>
+    <string name="settings_home_status_checking">Home: проверка</string>
     <string name="settings_home_status_default">Home: назначен KinoTV</string>
     <string name="settings_home_status_switch">Home: через SwitchHome (алиас выкл.)</string>
 
@@ -426,8 +427,11 @@
     <string name="settings_covers_refresh">Обновить обложки сейчас</string>
     <string name="settings_covers_clear_cache">Очистить кэш обложек</string>
     <string name="toast_covers_imported">Конфиг обложек загружен</string>
+    <string name="toast_covers_import_failed">Не удалось загрузить конфигурацию обложек</string>
     <string name="toast_covers_not_found">Файл covers/covers.json не найден</string>
     <string name="toast_covers_refreshed">Обновление обложек запущено</string>
+    <string name="toast_covers_refresh_unavailable">Обновление обложек недоступно</string>
+    <string name="toast_covers_clear_failed">Не удалось очистить кэш обложек</string>
     <string name="toast_covers_cleared">Кэш обложек очищен</string>
     <string name="settings_sec_aerial">ВИДЕОЗАСТАВКИ AERIAL</string>
     <string name="settings_aerial_category">Категория Aerial</string>
