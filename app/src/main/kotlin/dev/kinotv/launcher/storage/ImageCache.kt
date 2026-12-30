@@ -179,6 +179,8 @@ class ImageCache(
         override fun sizeOf(key: String, value: LoadedTileIcon): Int = value.byteCount
     }
 
+    private val blurTonesCache = LruCache<String, FloatArray>(MAX_BLUR_TONES_ENTRIES)
+
     @Volatile
     var blurDisabledDueToMemory: Boolean = false
         private set
@@ -188,6 +190,12 @@ class ImageCache(
     fun put(key: String, bitmap: Bitmap) {
         if (bitmap.allocationByteCount > cache.maxSize() / 2) return
         cache.put(key, bitmap)
+    }
+
+    fun getBlurTones(key: String): FloatArray? = blurTonesCache.get(key)
+
+    fun putBlurTones(key: String, tones: FloatArray) {
+        blurTonesCache.put(key, tones)
     }
 
     fun getIcon(key: String): LoadedTileIcon? = iconCache.get(key)
@@ -230,30 +238,42 @@ class ImageCache(
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
                 cache.trimToSize(cache.maxSize() / 2)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
+                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
+                dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
                 blurDisabledDueToMemory = true
                 cache.evictAll()
                 iconCache.evictAll()
+                blurTonesCache.evictAll()
+                dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
                 // Normal backgrounding (level 20) is NOT critical memory pressure (fixes B2)
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
+                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
+                dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
+                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
+                dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
             }
             ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
                 cache.trimToSize(cache.maxSize() / 8)
                 iconCache.trimToSize(iconCache.maxSize() / 4)
+                blurTonesCache.trimToSize(MAX_BLUR_TONES_ENTRIES / 2)
+                dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
             }
             else -> {
                 if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
                     blurDisabledDueToMemory = true
                     cache.evictAll()
                     iconCache.evictAll()
+                    blurTonesCache.evictAll()
+                    dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 }
             }
         }
@@ -264,6 +284,7 @@ class ImageCache(
         const val MAX_HERO_HEIGHT = 1080
         const val DEFAULT_MAX_BYTES = 16 * 1024 * 1024 // 16 MiB cap for wallpapers & blur
         const val DEFAULT_ICON_MAX_BYTES = 6 * 1024 * 1024 // 6 MiB cap for app banners/icons
+        const val MAX_BLUR_TONES_ENTRIES = 8
     }
 }
 

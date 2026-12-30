@@ -24,6 +24,7 @@ import dev.kinotv.launcher.ui.Motion
 import dev.kinotv.launcher.ui.Theme
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Full-bleed background view (z0 wallpaper/showcase/emblem + z1 top/bottom legibility scrims).
@@ -79,15 +80,20 @@ class HeroView(
 
     private fun syncGlass() {
         val expected = activeBlurKey()
-        val next = blurredBackdrop?.takeIf { allowGlass && blurredBackdropKey == expected }
+        val hasExpected = allowGlass && blurredBackdropKey == expected
+        val next = blurredBackdrop?.takeIf { hasExpected }
+        val nextTones = if (next != null) {
+            blurredBackdropTones ?: imageCache.getBlurTones(blurCacheKey(expected))
+        } else null
         val old = if (frozenBlendBlurKey == null && allowGlass && previousKey.isNotEmpty()) {
             imageCache.get(blurCacheKey(previousKey))
         } else null
-        glass.update(next, old, if (frozenBlendBlurKey != null) 1f else fadeAlpha)
+        glass.update(next, old, if (frozenBlendBlurKey != null) 1f else fadeAlpha, nextTones)
         onGlassChanged?.invoke()
     }
     private var blurredBackdrop: Bitmap? = null
     private var blurredBackdropKey: String? = null
+    private var blurredBackdropTones: FloatArray? = null
     private var pendingBlurKey: String? = null
     private var failedBlurKey: String? = null
 
@@ -189,6 +195,7 @@ class HeroView(
             if (!allowed) {
                 blurredBackdrop = null
                 blurredBackdropKey = null
+                blurredBackdropTones = null
             }
             syncGlass()
         }
@@ -415,6 +422,7 @@ class HeroView(
             if (cached != null && !cached.isRecycled) {
                 blurredBackdrop = cached
                 blurredBackdropKey = key
+                blurredBackdropTones = imageCache.getBlurTones(cacheKey)
                 syncGlass()
                 invalidate()
                 return
@@ -428,15 +436,19 @@ class HeroView(
             if (blurGeneration.get() != generation || source.isRecycled) return@submit
             val result = computeBlurredBackdrop(source, prevSnap, alphaSnap)
             if (blurGeneration.get() != generation || !allowGlass || activeBlurKey() != key) {
-                result?.takeUnless { it.isRecycled }?.recycle()
+                result?.bitmap?.takeUnless { it.isRecycled }?.recycle()
                 return@submit
             }
-            if (!isTransientBlend && result != null) imageCache.put(cacheKey, result)
+            if (!isTransientBlend && result != null) {
+                imageCache.put(cacheKey, result.bitmap)
+                imageCache.putBlurTones(cacheKey, result.tones)
+            }
             MediaWorkPool.postMain {
                 if (blurGeneration.get() == generation && allowGlass && activeBlurKey() == key) {
-                    if (result != null && !result.isRecycled) {
-                        blurredBackdrop = result
+                    if (result != null && !result.bitmap.isRecycled) {
+                        blurredBackdrop = result.bitmap
                         blurredBackdropKey = key
+                        blurredBackdropTones = result.tones
                         failedBlurKey = null
                     } else {
                         failedBlurKey = key
@@ -445,22 +457,24 @@ class HeroView(
                     invalidate()
                     syncGlass()
                     onBitmapChanged?.invoke(currentBitmap)
-                } else if (result != null && (isTransientBlend || imageCache.get(cacheKey) !== result)) {
-                    result.takeUnless { it.isRecycled }?.recycle()
+                } else if (result != null && (isTransientBlend || imageCache.get(cacheKey) !== result.bitmap)) {
+                    result.bitmap.takeUnless { it.isRecycled }?.recycle()
                 }
             }
         }
     }
 
+    private data class BlurredBackdropResult(val bitmap: Bitmap, val tones: FloatArray)
+
     private fun computeBlurredBackdrop(
         source: Bitmap,
         previous: Bitmap? = null,
         mixAlpha: Float = 1f
-    ): Bitmap? {
+    ): BlurredBackdropResult? {
         return try {
             if (source.width <= 0 || source.height <= 0) return null
-            val outW = 480
-            val outH = 270
+            val outW = BLUR_W
+            val outH = BLUR_H
             val small = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(small)
             val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -485,47 +499,26 @@ class HeroView(
                 drawFit(source, 255)
             }
 
-            val pixels = IntArray(outW * outH)
-            val scratch = IntArray(pixels.size)
-            small.getPixels(pixels, 0, outW, 0, 0, outW, outH)
-            repeat(2) {
-                blurHorizontal(pixels, scratch, outW, outH, radius = 5)
-                blurVertical(scratch, pixels, outW, outH, radius = 5)
+            val size = outW * outH
+            val borrowed = borrowBlurScratch(size)
+            try {
+                val pixels = borrowed.pixels
+                val scratch = borrowed.scratch
+                small.getPixels(pixels, 0, outW, 0, 0, outW, outH)
+                repeat(BLUR_PASSES) {
+                    blurHorizontalFast(pixels, scratch, outW, outH, radius = BLUR_RADIUS)
+                    blurVerticalFast(scratch, pixels, outW, outH, radius = BLUR_RADIUS)
+                }
+                val tones = SharedGlassBackdrop.computeTonesFromPixels(pixels, outW, outH)
+                small.setPixels(pixels, 0, outW, 0, 0, outW, outH)
+                BlurredBackdropResult(small, tones)
+            } finally {
+                releaseBlurScratch(borrowed)
             }
-            small.setPixels(pixels, 0, outW, 0, 0, outW, outH)
-            small
         } catch (_: OutOfMemoryError) {
             null
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun blurHorizontal(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
-        val diameter = radius * 2 + 1
-        for (y in 0 until h) for (x in 0 until w) {
-            var a = 0; var r = 0; var g = 0; var b = 0
-            for (offset in -radius..radius) {
-                val color = src[y * w + (x + offset).coerceIn(0, w - 1)]
-                a += (color ushr 24) and 0xFF; r += (color ushr 16) and 0xFF
-                g += (color ushr 8) and 0xFF; b += color and 0xFF
-            }
-            dst[y * w + x] = ((a / diameter) shl 24) or ((r / diameter) shl 16) or
-                ((g / diameter) shl 8) or (b / diameter)
-        }
-    }
-
-    private fun blurVertical(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
-        val diameter = radius * 2 + 1
-        for (y in 0 until h) for (x in 0 until w) {
-            var a = 0; var r = 0; var g = 0; var b = 0
-            for (offset in -radius..radius) {
-                val color = src[(y + offset).coerceIn(0, h - 1) * w + x]
-                a += (color ushr 24) and 0xFF; r += (color ushr 16) and 0xFF
-                g += (color ushr 8) and 0xFF; b += color and 0xFF
-            }
-            dst[y * w + x] = ((a / diameter) shl 24) or ((r / diameter) shl 16) or
-                ((g / diameter) shl 8) or (b / diameter)
         }
     }
 
@@ -550,6 +543,112 @@ class HeroView(
     companion object {
         private const val FALLBACK_W = 640
         private const val FALLBACK_H = 360
+        internal const val BLUR_W = 480
+        internal const val BLUR_H = 270
+        internal const val BLUR_RADIUS = 5
+        internal const val BLUR_PASSES = 2
+
+        private class BlurScratch(val pixels: IntArray, val scratch: IntArray)
+
+        private val blurScratchRef = AtomicReference<BlurScratch?>(null)
+
+        private fun borrowBlurScratch(size: Int): BlurScratch {
+            val cached = blurScratchRef.getAndSet(null)
+            return if (cached != null && cached.pixels.size == size && cached.scratch.size == size) {
+                cached
+            } else {
+                BlurScratch(IntArray(size), IntArray(size))
+            }
+        }
+
+        private fun releaseBlurScratch(buf: BlurScratch) {
+            if (buf.pixels.size == BLUR_W * BLUR_H) {
+                blurScratchRef.compareAndSet(null, buf)
+            }
+        }
+
+        fun trimBlurScratch() {
+            blurScratchRef.set(null)
+        }
+
+        internal fun hasBlurScratchForTest(): Boolean = blurScratchRef.get() != null
+
+        internal fun blurHorizontalFast(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
+            if (w <= 0 || h <= 0) return
+            if (radius <= 0) {
+                System.arraycopy(src, 0, dst, 0, w * h)
+                return
+            }
+            val diameter = radius * 2 + 1
+            val maxX = w - 1
+            for (y in 0 until h) {
+                val rowOff = y * w
+                var aSum = 0
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (offset in -radius..radius) {
+                    val cx = offset.coerceIn(0, maxX)
+                    val c = src[rowOff + cx]
+                    aSum += (c ushr 24) and 0xFF
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                dst[rowOff] = ((aSum / diameter) shl 24) or ((rSum / diameter) shl 16) or
+                    ((gSum / diameter) shl 8) or (bSum / diameter)
+                for (x in 1 until w) {
+                    val outX = (x - 1 - radius).coerceIn(0, maxX)
+                    val inX = (x + radius).coerceIn(0, maxX)
+                    val cOut = src[rowOff + outX]
+                    val cIn = src[rowOff + inX]
+                    aSum += ((cIn ushr 24) and 0xFF) - ((cOut ushr 24) and 0xFF)
+                    rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                    gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                    bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                    dst[rowOff + x] = ((aSum / diameter) shl 24) or ((rSum / diameter) shl 16) or
+                        ((gSum / diameter) shl 8) or (bSum / diameter)
+                }
+            }
+        }
+
+        internal fun blurVerticalFast(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
+            if (w <= 0 || h <= 0) return
+            if (radius <= 0) {
+                System.arraycopy(src, 0, dst, 0, w * h)
+                return
+            }
+            val diameter = radius * 2 + 1
+            val maxY = h - 1
+            for (x in 0 until w) {
+                var aSum = 0
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (offset in -radius..radius) {
+                    val cy = offset.coerceIn(0, maxY)
+                    val c = src[cy * w + x]
+                    aSum += (c ushr 24) and 0xFF
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                dst[x] = ((aSum / diameter) shl 24) or ((rSum / diameter) shl 16) or
+                    ((gSum / diameter) shl 8) or (bSum / diameter)
+                for (y in 1 until h) {
+                    val outY = (y - 1 - radius).coerceIn(0, maxY)
+                    val inY = (y + radius).coerceIn(0, maxY)
+                    val cOut = src[outY * w + x]
+                    val cIn = src[inY * w + x]
+                    aSum += ((cIn ushr 24) and 0xFF) - ((cOut ushr 24) and 0xFF)
+                    rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                    gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                    bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                    dst[y * w + x] = ((aSum / diameter) shl 24) or ((rSum / diameter) shl 16) or
+                        ((gSum / diameter) shl 8) or (bSum / diameter)
+                }
+            }
+        }
 
         fun wallpaperResId(id: String): Int = when (id) {
             "builtin:ocean" -> R.drawable.wp_ocean
