@@ -54,6 +54,8 @@ sealed interface Effect {
     data object ImportCoverConfig : Effect
     data object RefreshDynamicCovers : Effect
     data object ClearCoverCache : Effect
+    data class ScheduleCoverRotation(val generation: Long, val delayMs: Long = 9_000L) : Effect
+    data object CancelCoverRotation : Effect
     data object CycleAerialCategory : Effect
     data object PickAerialVideoFile : Effect
 }

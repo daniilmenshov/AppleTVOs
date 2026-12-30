@@ -5,6 +5,11 @@ import dev.kinotv.core.model.CatalogClassifier
 import dev.kinotv.core.model.ConfirmKind
 import dev.kinotv.core.model.ConfirmRequest
 import dev.kinotv.core.model.ControlTab
+import dev.kinotv.core.model.CoverCursor
+import dev.kinotv.core.model.CoverCursorKey
+import dev.kinotv.core.model.CoverPoolSnapshot
+import dev.kinotv.core.model.CoverProviderKind
+import dev.kinotv.core.model.CoverRotationState
 import dev.kinotv.core.model.Failure
 import dev.kinotv.core.model.FocusId
 import dev.kinotv.core.model.Folder
@@ -39,7 +44,8 @@ class KinoReducer(
 
     override fun reduce(s: UiState, a: Action): Transition {
         val raw = reduceInternal(s, a)
-        return finalizeIdleTimer(s, a, raw)
+        val rotated = finalizeCoverRotation(s, a, raw)
+        return finalizeIdleTimer(s, a, rotated)
     }
 
     private fun reduceInternal(s: UiState, a: Action): Transition {
@@ -168,12 +174,38 @@ class KinoReducer(
                 )
             }
             is Action.CoverStatusUpdated -> {
-                if (a.toastKey == null) Transition(s.copy(coverRevision = a.revision))
+                val rot = s.coverRotation
+                val nextRot = if (a.cacheEpoch != null && a.cacheEpoch > rot.activeCacheEpoch) {
+                    val keptPools = rot.pools.filterValues { it.cacheEpoch >= a.cacheEpoch }
+                    rot.copy(
+                        pools = keptPools,
+                        activeCacheEpoch = a.cacheEpoch,
+                        shownEntryId = null,
+                        shownContentVersion = null,
+                        shownAtMs = null,
+                        stepDue = false,
+                        timerArmedGeneration = 0L,
+                        timerArmedEntryId = null,
+                        timerArmedDueAtMs = null,
+                        generation = rot.generation + 1L
+                    )
+                } else {
+                    rot
+                }
+                if (a.toastKey == null) Transition(s.copy(coverRevision = a.revision, coverRotation = nextRot))
                 else Transition(
-                    s.copy(coverRevision = a.revision, toast = ToastMessage(a.toastKey, id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                    s.copy(
+                        coverRevision = a.revision,
+                        coverRotation = nextRot,
+                        toast = ToastMessage(a.toastKey, id = s.nextRequestId),
+                        nextRequestId = s.nextRequestId + 1
+                    ),
                     listOf(Effect.ShowToast(a.toastKey))
                 )
             }
+            is Action.CoverPoolUpdated -> onCoverPoolUpdated(s, a.snapshot, a.nowMs)
+            is Action.CoverFrameVisible -> onCoverFrameVisible(s, a.generation, a.entryId, a.contentVersion, a.nowMs)
+            is Action.CoverRotationTick -> onCoverRotationTick(s, a.generation, a.nowMs)
             is Action.AerialCatalogUpdated -> {
                 if (a.toastKey != null) {
                     val reqId = s.nextRequestId
@@ -3341,7 +3373,69 @@ class KinoReducer(
         // Stale hero responses and late arrivals after leaving S02/S03 are strictly dropped (SPEC §2, T20, M6.11a)
         if (revision != s.heroRevision) return Transition(s)
         if (s.top.id != RouteId.S02 && s.top.id != RouteId.S03) return Transition(s)
-        return Transition(s.copy(heroKey = key))
+        if (s.top.id != RouteId.S02) {
+            return Transition(s.copy(heroKey = key, heroSettling = false))
+        }
+
+        val profileId = s.activeLayout.activeProfile
+        val locale = s.activeLayout.locale
+        val itemId = ItemId(key)
+        val provider = CoverProviderKind.forAppKey(key)
+        val prevRot = s.coverRotation
+        val cameFromOtherSettledTile = prevRot.lastSettledProfileId == profileId &&
+            prevRot.lastSettledItemId != null &&
+            prevRot.lastSettledItemId != itemId
+
+        var nextCursors = prevRot.cursors
+        var nextStepDue = false
+        if (provider != null) {
+            val cursorKey = CoverCursorKey(profileId, provider)
+            val currentCursor = prevRot.cursors[cursorKey]
+            val pool = prevRot.pools[cursorKey]?.takeIf {
+                it.locale == locale && it.cacheEpoch == prevRot.activeCacheEpoch
+            }
+            val readyIndices = pool?.entries?.indices?.filter { pool.entries[it].ready }.orEmpty()
+            if (cameFromOtherSettledTile && currentCursor?.selectedId != null) {
+                if (pool != null && readyIndices.size >= 2) {
+                    val curIdx = pool.entries.indexOfFirst { it.id == currentCursor.selectedId }
+                        .takeIf { it >= 0 }
+                        ?: currentCursor.lastIndex.coerceIn(0, pool.entries.lastIndex)
+                    val nextIdx = nextReadyIndexCyclic(pool.entries.size, curIdx, readyIndices)
+                    nextCursors = prevRot.cursors + (cursorKey to CoverCursor(pool.entries[nextIdx].id, nextIdx))
+                } else if (pool == null || pool.entries.size >= 2) {
+                    nextStepDue = true
+                    if (pool != null && readyIndices.size == 1) {
+                        val onlyIdx = readyIndices.first()
+                        if (pool.entries.none { it.id == currentCursor.selectedId && it.ready }) {
+                            nextCursors = prevRot.cursors + (cursorKey to CoverCursor(pool.entries[onlyIdx].id, onlyIdx))
+                        }
+                    }
+                }
+            } else if (currentCursor?.selectedId == null && pool != null && readyIndices.isNotEmpty()) {
+                val firstIdx = readyIndices.first()
+                nextCursors = prevRot.cursors + (cursorKey to CoverCursor(pool.entries[firstIdx].id, firstIdx))
+            }
+        }
+
+        val nextRot = prevRot.copy(
+            cursors = nextCursors,
+            lastSettledProfileId = profileId,
+            lastSettledItemId = itemId,
+            activeProfileId = profileId,
+            activeItemId = itemId,
+            activeProvider = provider,
+            activeLocale = locale,
+            shownEntryId = null,
+            shownContentVersion = null,
+            shownAtMs = null,
+            stepDue = nextStepDue,
+            pausedOnSameTile = false,
+            generation = prevRot.generation + 1L,
+            timerArmedGeneration = 0L,
+            timerArmedEntryId = null,
+            timerArmedDueAtMs = null
+        )
+        return Transition(s.copy(heroKey = key, heroSettling = false, coverRotation = nextRot))
     }
 
     private fun onIdleTick(s: UiState, elapsedMs: Long): Transition {
@@ -5013,6 +5107,406 @@ class KinoReducer(
         return s.copy(stack = s.stack.dropLast(1) + frame)
     }
 
+    private fun onCoverPoolUpdated(s: UiState, snapshot: CoverPoolSnapshot, nowMs: Long): Transition {
+        val rot = s.coverRotation
+        val profileId = s.activeLayout.activeProfile
+        val locale = s.activeLayout.locale
+        if (snapshot.cacheEpoch < rot.activeCacheEpoch) return Transition(s)
+        if (snapshot.profileId != profileId) return Transition(s)
+        if (snapshot.locale != locale) return Transition(s)
+
+        val epochAdvanced = snapshot.cacheEpoch > rot.activeCacheEpoch
+        val basePools = if (epochAdvanced) {
+            rot.pools.filterValues { it.cacheEpoch >= snapshot.cacheEpoch }
+        } else {
+            rot.pools
+        }
+        val key = CoverCursorKey(snapshot.profileId, snapshot.provider)
+        val nextPools = basePools + (key to snapshot)
+
+        val entries = snapshot.entries
+        val readyIndices = entries.indices.filter { entries[it].ready }
+        val existingCursor = rot.cursors[key]
+        val nextCursor = when {
+            entries.isEmpty() || readyIndices.isEmpty() -> existingCursor
+            existingCursor?.selectedId != null -> {
+                val matchingIdx = entries.indexOfFirst { it.id == existingCursor.selectedId }
+                if (matchingIdx >= 0 && entries[matchingIdx].ready) {
+                    CoverCursor(existingCursor.selectedId, matchingIdx)
+                } else {
+                    val anchor = if (matchingIdx >= 0) matchingIdx else existingCursor.lastIndex
+                    val fallbackIdx = nearestReadyIndex(readyIndices, anchor)
+                    CoverCursor(entries[fallbackIdx].id, fallbackIdx)
+                }
+            }
+            else -> {
+                val firstIdx = readyIndices.first()
+                CoverCursor(entries[firstIdx].id, firstIdx)
+            }
+        }
+        val nextCursors = if (nextCursor != null) rot.cursors + (key to nextCursor) else rot.cursors
+
+        val activeProvider = rot.activeProvider ?: s.heroKey?.let { CoverProviderKind.forAppKey(it) }
+        val isActivePool = snapshot.provider == activeProvider
+        val regionChanged = isActivePool && snapshot.region != rot.activeRegion
+
+        var updatedRot = rot.copy(
+            cursors = nextCursors,
+            pools = nextPools,
+            activeCacheEpoch = if (epochAdvanced) snapshot.cacheEpoch else rot.activeCacheEpoch,
+            activeRegion = if (isActivePool) snapshot.region else rot.activeRegion,
+            shownEntryId = if (epochAdvanced || regionChanged) null else rot.shownEntryId,
+            shownContentVersion = if (epochAdvanced || regionChanged) null else rot.shownContentVersion,
+            shownAtMs = if (epochAdvanced || regionChanged) null else rot.shownAtMs,
+            stepDue = if (epochAdvanced || regionChanged) false else rot.stepDue,
+            timerArmedGeneration = if (epochAdvanced || regionChanged) 0L else rot.timerArmedGeneration,
+            timerArmedEntryId = if (epochAdvanced || regionChanged) null else rot.timerArmedEntryId,
+            timerArmedDueAtMs = if (epochAdvanced || regionChanged) null else rot.timerArmedDueAtMs,
+            generation = if (epochAdvanced || regionChanged) rot.generation + 1L else rot.generation
+        )
+
+        if (!isActivePool || !isCoverRotationEligible(s)) {
+            return Transition(s.copy(coverRotation = updatedRot))
+        }
+
+        val selectedEntry = nextCursor?.selectedId?.let { id ->
+            entries.firstOrNull { it.id == id && it.ready }
+        }
+        if (entries.size <= 1 || selectedEntry == null) {
+            updatedRot = updatedRot.copy(
+                stepDue = false,
+                generation = if (updatedRot.timerArmedGeneration != 0L) updatedRot.generation + 1L else updatedRot.generation,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null
+            )
+            return Transition(s.copy(coverRotation = updatedRot))
+        }
+
+        if (readyIndices.size == 1) {
+            updatedRot = updatedRot.copy(
+                generation = if (updatedRot.timerArmedGeneration != 0L) updatedRot.generation + 1L else updatedRot.generation,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null
+            )
+            return Transition(s.copy(coverRotation = updatedRot))
+        }
+
+        // entries.size >= 2 && readyIndices.size >= 2 && selectedEntry != null
+        val effects = mutableListOf<Effect>()
+        val curIdx = entries.indexOfFirst { it.id == selectedEntry.id }
+        if (updatedRot.stepDue) {
+            val nextIdx = nextReadyIndexCyclic(entries.size, curIdx, readyIndices)
+            val advancedCursor = CoverCursor(entries[nextIdx].id, nextIdx)
+            updatedRot = updatedRot.copy(
+                cursors = updatedRot.cursors + (key to advancedCursor),
+                shownEntryId = null,
+                shownContentVersion = null,
+                shownAtMs = null,
+                stepDue = false,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null,
+                generation = updatedRot.generation + 1L
+            )
+        } else if (updatedRot.shownAtMs != null &&
+            updatedRot.shownEntryId == selectedEntry.id &&
+            updatedRot.shownContentVersion == selectedEntry.contentVersion
+        ) {
+            val shownAt = updatedRot.shownAtMs!!
+            val elapsed = (nowMs - shownAt).coerceAtLeast(0L)
+            if (elapsed >= COVER_ROTATION_MS) {
+                val nextIdx = nextReadyIndexCyclic(entries.size, curIdx, readyIndices)
+                val advancedCursor = CoverCursor(entries[nextIdx].id, nextIdx)
+                updatedRot = updatedRot.copy(
+                    cursors = updatedRot.cursors + (key to advancedCursor),
+                    shownEntryId = null,
+                    shownContentVersion = null,
+                    shownAtMs = null,
+                    stepDue = false,
+                    timerArmedGeneration = 0L,
+                    timerArmedEntryId = null,
+                    timerArmedDueAtMs = null,
+                    generation = updatedRot.generation + 1L
+                )
+            } else {
+                val alreadyArmedForSame = updatedRot.timerArmedGeneration == updatedRot.generation &&
+                    updatedRot.timerArmedEntryId == selectedEntry.id
+                if (!alreadyArmedForSame) {
+                    val remaining = COVER_ROTATION_MS - elapsed
+                    updatedRot = updatedRot.copy(
+                        timerArmedGeneration = updatedRot.generation,
+                        timerArmedEntryId = selectedEntry.id,
+                        timerArmedDueAtMs = nowMs + remaining
+                    )
+                    effects.add(Effect.ScheduleCoverRotation(updatedRot.generation, remaining))
+                }
+            }
+        } else if (updatedRot.shownEntryId != null &&
+            (updatedRot.shownEntryId != selectedEntry.id || updatedRot.shownContentVersion != selectedEntry.contentVersion)
+        ) {
+            updatedRot = updatedRot.copy(
+                shownAtMs = null,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null,
+                generation = updatedRot.generation + 1L
+            )
+        }
+
+        return Transition(s.copy(coverRotation = updatedRot), effects)
+    }
+
+    private fun onCoverFrameVisible(
+        s: UiState,
+        generation: Long,
+        entryId: String,
+        contentVersion: String,
+        nowMs: Long
+    ): Transition {
+        if (!isCoverRotationEligible(s)) return Transition(s)
+        val rot = s.coverRotation
+        if (generation != rot.generation) return Transition(s)
+        val profileId = s.activeLayout.activeProfile
+        val provider = rot.activeProvider ?: s.heroKey?.let { CoverProviderKind.forAppKey(it) } ?: return Transition(s)
+        val cursor = rot.cursorFor(profileId, provider) ?: return Transition(s)
+        if (cursor.selectedId != entryId) return Transition(s)
+
+        val pool = rot.poolFor(profileId, provider)?.takeIf {
+            it.locale == s.activeLayout.locale && it.cacheEpoch == rot.activeCacheEpoch
+        } ?: return Transition(s)
+        val entry = pool.entries.firstOrNull { it.id == entryId && it.ready } ?: return Transition(s)
+        if (entry.contentVersion != contentVersion) return Transition(s)
+
+        if (rot.shownEntryId == entryId && rot.shownContentVersion == contentVersion && rot.shownAtMs != null) {
+            return Transition(s)
+        }
+
+        val readyCount = pool.entries.count { it.ready }
+        if (readyCount >= 2) {
+            val updatedRot = rot.copy(
+                shownEntryId = entryId,
+                shownContentVersion = contentVersion,
+                shownAtMs = nowMs,
+                timerArmedGeneration = generation,
+                timerArmedEntryId = entryId,
+                timerArmedDueAtMs = nowMs + COVER_ROTATION_MS
+            )
+            return Transition(
+                s.copy(coverRotation = updatedRot),
+                listOf(Effect.ScheduleCoverRotation(generation, COVER_ROTATION_MS))
+            )
+        }
+
+        val updatedRot = rot.copy(
+            shownEntryId = entryId,
+            shownContentVersion = contentVersion,
+            shownAtMs = nowMs,
+            timerArmedGeneration = 0L,
+            timerArmedEntryId = null,
+            timerArmedDueAtMs = null
+        )
+        return Transition(s.copy(coverRotation = updatedRot))
+    }
+
+    private fun onCoverRotationTick(s: UiState, generation: Long, nowMs: Long): Transition {
+        if (!isCoverRotationEligible(s)) return Transition(s)
+        val rot = s.coverRotation
+        if (generation != rot.generation || rot.timerArmedGeneration != generation) return Transition(s)
+        val profileId = s.activeLayout.activeProfile
+        val provider = rot.activeProvider ?: s.heroKey?.let { CoverProviderKind.forAppKey(it) } ?: return Transition(s)
+        val cursorKey = CoverCursorKey(profileId, provider)
+        val cursor = rot.cursors[cursorKey]
+        val pool = rot.pools[cursorKey]?.takeIf {
+            it.locale == s.activeLayout.locale && it.cacheEpoch == rot.activeCacheEpoch
+        }
+
+        if (pool != null && pool.entries.size >= 2) {
+            val readyIndices = pool.entries.indices.filter { pool.entries[it].ready }
+            if (readyIndices.size >= 2 && cursor?.selectedId != null) {
+                val curIdx = pool.entries.indexOfFirst { it.id == cursor.selectedId }
+                    .takeIf { it >= 0 }
+                    ?: cursor.lastIndex.coerceIn(0, pool.entries.lastIndex)
+                val nextIdx = nextReadyIndexCyclic(pool.entries.size, curIdx, readyIndices)
+                val updatedRot = rot.copy(
+                    cursors = rot.cursors + (cursorKey to CoverCursor(pool.entries[nextIdx].id, nextIdx)),
+                    shownEntryId = null,
+                    shownContentVersion = null,
+                    shownAtMs = null,
+                    stepDue = false,
+                    timerArmedGeneration = 0L,
+                    timerArmedEntryId = null,
+                    timerArmedDueAtMs = null,
+                    generation = rot.generation + 1L
+                )
+                return Transition(s.copy(coverRotation = updatedRot))
+            }
+            val updatedRot = rot.copy(
+                stepDue = true,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null
+            )
+            return Transition(s.copy(coverRotation = updatedRot))
+        }
+
+        val updatedRot = rot.copy(
+            stepDue = false,
+            timerArmedGeneration = 0L,
+            timerArmedEntryId = null,
+            timerArmedDueAtMs = null
+        )
+        return Transition(s.copy(coverRotation = updatedRot))
+    }
+
+    private fun isCoverRotationEligible(s: UiState): Boolean {
+        if (s.top.id != RouteId.S02) return false
+        if (!s.isResumed || !s.isVisible) return false
+        if (s.pending != null) return false
+        if (s.heroSettling) return false
+        if (s.tileEditMode) return false
+        if (s.receiverStatus.state in RECEIVER_SESSION_STATES) return false
+        val dockIdx = FocusGraph.dockIndex(s.top.focus.node) ?: return false
+        val heroKey = s.heroKey ?: return false
+        if (s.activeLayout.currentProfile().pins.getOrNull(dockIdx)?.raw != heroKey) return false
+        return CoverProviderKind.forAppKey(heroKey) != null
+    }
+
+    private fun finalizeCoverRotation(prev: UiState, action: Action, transition: Transition): Transition {
+        val rawNext = transition.next
+        val nextHeroSettling = when {
+            transition.effects.any { it is Effect.ScheduleHero } -> true
+            action is Action.HeroReady &&
+                action.revision == prev.heroRevision &&
+                (prev.top.id == RouteId.S02 || prev.top.id == RouteId.S03) -> false
+            transition.effects.any { it is Effect.CancelWork } -> false
+            rawNext.top.id != RouteId.S02 && rawNext.top.id != RouteId.S03 -> false
+            rawNext.heroRevision != prev.heroRevision -> false
+            else -> rawNext.heroSettling
+        }
+        val stateWithSettling = if (nextHeroSettling != rawNext.heroSettling) {
+            rawNext.copy(heroSettling = nextHeroSettling)
+        } else {
+            rawNext
+        }
+
+        val prevProfile = prev.activeLayout.activeProfile
+        val nextProfile = stateWithSettling.activeLayout.activeProfile
+        val profileChanged = nextProfile != prevProfile
+
+        val prevLocale = prev.activeLayout.locale
+        val nextLocale = stateWithSettling.activeLayout.locale
+        val localeChanged = nextLocale != prevLocale
+
+        var rot = stateWithSettling.coverRotation
+        val prevRot = prev.coverRotation
+
+        if (profileChanged) {
+            rot = rot.copy(
+                lastSettledProfileId = null,
+                lastSettledItemId = null,
+                activeProfileId = nextProfile,
+                activeLocale = nextLocale,
+                shownEntryId = null,
+                shownContentVersion = null,
+                shownAtMs = null,
+                stepDue = false,
+                pausedOnSameTile = false,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null,
+                generation = if (rot.generation == prevRot.generation) rot.generation + 1L else rot.generation
+            )
+        }
+
+        if (localeChanged) {
+            rot = rot.copy(
+                pools = rot.pools.filterValues { it.locale == nextLocale },
+                activeLocale = nextLocale,
+                shownEntryId = null,
+                shownContentVersion = null,
+                shownAtMs = null,
+                stepDue = false,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null,
+                generation = if (rot.generation == prevRot.generation) rot.generation + 1L else rot.generation
+            )
+        }
+
+        val prevEligible = isCoverRotationEligible(prev)
+        val nextEligible = isCoverRotationEligible(stateWithSettling)
+        val nextProvider = stateWithSettling.heroKey?.let { CoverProviderKind.forAppKey(it) }
+
+        if (prevEligible && !nextEligible) {
+            val sameTilePause = !profileChanged &&
+                !localeChanged &&
+                !nextHeroSettling &&
+                nextProvider == prevRot.activeProvider &&
+                stateWithSettling.heroKey == prev.heroKey
+            rot = rot.copy(
+                shownAtMs = null,
+                stepDue = false,
+                pausedOnSameTile = sameTilePause,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null,
+                generation = if (rot.generation == prevRot.generation) rot.generation + 1L else rot.generation
+            )
+        } else if (!prevEligible && nextEligible) {
+            rot = rot.copy(
+                activeProfileId = nextProfile,
+                activeItemId = stateWithSettling.heroKey?.let(::ItemId),
+                activeProvider = nextProvider,
+                activeLocale = nextLocale,
+                shownEntryId = null,
+                shownContentVersion = null,
+                shownAtMs = null,
+                pausedOnSameTile = false,
+                timerArmedGeneration = 0L,
+                timerArmedEntryId = null,
+                timerArmedDueAtMs = null,
+                generation = if (rot.generation == prevRot.generation) rot.generation + 1L else rot.generation
+            )
+        }
+
+        val finalState = if (rot != stateWithSettling.coverRotation) {
+            stateWithSettling.copy(coverRotation = rot)
+        } else {
+            stateWithSettling
+        }
+
+        val hadArmedTimer = prevRot.timerArmedGeneration != 0L
+        val hasCancelWork = transition.effects.any { it is Effect.CancelWork }
+        val hasSchedule = transition.effects.any { it is Effect.ScheduleCoverRotation }
+        val hasCancelRotation = transition.effects.any { it is Effect.CancelCoverRotation }
+        val nextDisarmed = finalState.coverRotation.timerArmedGeneration == 0L
+        val effects = if (hadArmedTimer && !hasCancelWork && !hasSchedule && !hasCancelRotation && (nextDisarmed || !nextEligible)) {
+            transition.effects + Effect.CancelCoverRotation
+        } else {
+            transition.effects
+        }
+
+        return if (finalState === transition.next && effects === transition.effects) {
+            transition
+        } else {
+            Transition(finalState, effects)
+        }
+    }
+
+    private fun nextReadyIndexCyclic(size: Int, curIdx: Int, readyIndices: List<Int>): Int {
+        val readySet = readyIndices.toSet()
+        for (offset in 1..size) {
+            val candidate = (curIdx + offset) % size
+            if (candidate in readySet) return candidate
+        }
+        return readyIndices.first()
+    }
+
+    private fun nearestReadyIndex(readyIndices: List<Int>, anchor: Int): Int =
+        readyIndices.minWithOrNull(compareBy<Int> { kotlin.math.abs(it - anchor) }.thenBy { it }) ?: readyIndices.first()
+
     private fun isIdleEligible(s: UiState): Boolean {
         val topId = s.top.id
         if (topId != RouteId.S02 && topId != RouteId.S04) return false
@@ -5119,6 +5613,7 @@ class KinoReducer(
 
     companion object {
         const val HERO_SETTLE_MS = 300L
+        const val COVER_ROTATION_MS = 9_000L
         const val LAUNCH_TIMEOUT_MS = 2500L
         const val PACKAGE_COALESCE_MS = 250L
         const val WALLPAPER_CYCLE_MS = 60_000L

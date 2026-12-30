@@ -89,7 +89,15 @@ sealed interface Action {
     data object ProfilePhotoPickerUnavailable : Action
     data class CustomFontChanged(val fontName: String?, val showToast: Boolean = false) : Action
     data object CustomFontNotFound : Action
-    data class CoverStatusUpdated(val revision: Long, val toastKey: String? = null) : Action
+    data class CoverStatusUpdated(val revision: Long, val toastKey: String? = null, val cacheEpoch: Long? = null) : Action
+    data class CoverPoolUpdated(val snapshot: dev.kinotv.core.model.CoverPoolSnapshot, val nowMs: Long = 0L) : Action
+    data class CoverFrameVisible(
+        val generation: Long,
+        val entryId: String,
+        val contentVersion: String,
+        val nowMs: Long
+    ) : Action
+    data class CoverRotationTick(val generation: Long, val nowMs: Long) : Action
     data class AerialCatalogUpdated(val revision: Long, val toastKey: String? = null) : Action
 
     data class StartupFailure(val elapsedMs: Long, val reason: String) : Action

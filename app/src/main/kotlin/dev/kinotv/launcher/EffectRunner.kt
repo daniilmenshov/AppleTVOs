@@ -8,6 +8,7 @@ import dev.kinotv.core.model.ReceiverConnectionState
 import dev.kinotv.core.model.ReceiverMode
 import dev.kinotv.core.ports.AppOpener
 import dev.kinotv.core.ports.Catalog
+import dev.kinotv.core.ports.Clock
 import dev.kinotv.core.ports.ReceiverPort
 import dev.kinotv.core.ports.StateStore
 import dev.kinotv.core.state.Action
@@ -67,7 +68,8 @@ class EffectRunner(
     private val onRefreshDynamicCovers: () -> Unit = {},
     private val onClearCoverCache: () -> Unit = {},
     private val onCycleAerialCategory: () -> Unit = {},
-    private val onPickAerialVideoFile: () -> Unit = {}
+    private val onPickAerialVideoFile: () -> Unit = {},
+    private val clock: Clock = Clock { android.os.SystemClock.elapsedRealtime() }
 ) {
     private val generation = AtomicLong(0L)
     private val statusSequence = AtomicLong(0L)
@@ -76,6 +78,8 @@ class EffectRunner(
     private var idleRunnable: Runnable? = null
     private var wallpaperCycleRunnable: Runnable? = null
     private var heroRunnable: Runnable? = null
+    private var coverRotationRunnable: Runnable? = null
+    private var activeCoverRotationGen: Long = -1L
     private var toastRunnable: Runnable? = null
     private var queryRunnable: Runnable? = null
     private var startTimeoutRunnable: Runnable? = null
@@ -173,6 +177,8 @@ class EffectRunner(
                 Effect.ImportCoverConfig -> onImportCoverConfig()
                 Effect.RefreshDynamicCovers -> onRefreshDynamicCovers()
                 Effect.ClearCoverCache -> onClearCoverCache()
+                is Effect.ScheduleCoverRotation -> scheduleCoverRotation(effect.generation, effect.delayMs)
+                Effect.CancelCoverRotation -> cancelCoverRotation()
                 Effect.CycleAerialCategory -> onCycleAerialCategory()
                 Effect.PickAerialVideoFile -> onPickAerialVideoFile()
             }
@@ -425,6 +431,29 @@ class EffectRunner(
         mainHandler.postDelayed(r, effect.delayMs)
     }
 
+    private fun scheduleCoverRotation(rotationGen: Long, delayMs: Long) {
+        cancelCoverRotation()
+        val gen = generation.get()
+        val safeDelay = delayMs.coerceAtLeast(0L)
+        activeCoverRotationGen = rotationGen
+        val r = Runnable {
+            if (activeCoverRotationGen != rotationGen) return@Runnable
+            coverRotationRunnable = null
+            activeCoverRotationGen = -1L
+            if (generation.get() == gen) {
+                dispatch(Action.CoverRotationTick(rotationGen, clock.elapsedMs()))
+            }
+        }
+        coverRotationRunnable = r
+        mainHandler.postDelayed(r, safeDelay)
+    }
+
+    private fun cancelCoverRotation() {
+        coverRotationRunnable?.let { mainHandler.removeCallbacks(it) }
+        coverRotationRunnable = null
+        activeCoverRotationGen = -1L
+    }
+
     private fun startIdleTimer(delayMs: Long) {
         idleRunnable?.let { mainHandler.removeCallbacks(it) }
         val gen = generation.get()
@@ -544,6 +573,7 @@ class EffectRunner(
         idleRunnable?.let { mainHandler.removeCallbacks(it) }
         wallpaperCycleRunnable?.let { mainHandler.removeCallbacks(it) }
         heroRunnable?.let { mainHandler.removeCallbacks(it) }
+        cancelCoverRotation()
         queryRunnable?.let { mainHandler.removeCallbacks(it) }
         timeoutRunnables.values.forEach { mainHandler.removeCallbacks(it) }
         timeoutRunnables.clear()

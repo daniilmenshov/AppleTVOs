@@ -189,7 +189,9 @@ data class UiState(
     val pendingProfileName: String? = null,
     val pendingProfileId: String? = null,
     val coverRevision: Long = 0L,
-    val aerialRevision: Long = 0L
+    val aerialRevision: Long = 0L,
+    val heroSettling: Boolean = false,
+    val coverRotation: CoverRotationState = CoverRotationState()
 ) {
     val top: Frame
         get() = stack.lastOrNull() ?: Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))
