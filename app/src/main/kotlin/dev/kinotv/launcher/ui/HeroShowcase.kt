@@ -28,7 +28,8 @@ data class ResolvedDiskCover(
     val file: File,
     val aspect: CoverAspect,
     val attribution: String,
-    val entryId: String
+    val entryId: String,
+    val contentVersion: String = ""
 )
 
 /**

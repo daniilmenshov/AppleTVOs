@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import dev.kinotv.core.model.CoverPoolSlot
+import dev.kinotv.core.model.CoverPoolSnapshot
 import dev.kinotv.launcher.storage.CachedCoverEntry
 import dev.kinotv.launcher.storage.CachedFeed
 import dev.kinotv.launcher.storage.CoverAspect
@@ -13,26 +15,12 @@ import dev.kinotv.launcher.storage.CoverConfigStorage
 import dev.kinotv.launcher.storage.CoverDiskCache
 import dev.kinotv.launcher.ui.HeroRequestKey
 import dev.kinotv.launcher.ui.ResolvedDiskCover
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-enum class CoverProviderKind(val key: String) {
-    NETFLIX_TMDB("tmdb"),
-    YOUTUBE("youtube"),
-    YOUTUBE_MUSIC("music");
-
-    companion object {
-        fun forAppKey(appKey: String): CoverProviderKind? = when (appKey) {
-            "app:com.netflix.ninja" -> NETFLIX_TMDB
-            "app:com.amazon.firetv.youtube" -> YOUTUBE
-            "local:yt_music",
-            "app:com.google.android.apps.youtube.music",
-            "app:com.amazon.firetv.youtube.music" -> YOUTUBE_MUSIC
-            else -> null
-        }
-    }
-}
+typealias CoverProviderKind = dev.kinotv.core.model.CoverProviderKind
 
 data class CoverSettingsSummary(
     val tmdbEnabled: Boolean = true,
@@ -52,11 +40,11 @@ data class CoverSettingsSummary(
 }
 
 /**
- * Single-flight HTTPS cover repository (M6.11b).
- * - Never executes blocking network I/O on MediaWorkPool; uses its own single-thread daemon executor.
- * - Coalesces rapid focus changes to a single latest-wins pending request (no stale queue buildup).
- * - Applies per-provider HTTP 429 cooldown backoff and drops late results after profile switches.
- * - Hydrates instant local reads from CoverDiskCache so UI rendering never blocks on network.
+ * Single-flight HTTPS cover repository (M6.11b / M6.11e / M6.11g).
+ * - Never executes blocking network/disk I/O on UI thread or MediaWorkPool.
+ * - Maintains up to 12 metadata entries per (profile, provider, locale, region) without storing a rotation cursor.
+ * - Downloads strictly current + at most one next cyclic image per request under a protected 40 MiB LRU budget.
+ * - Tracks SHA-256 content versions atomically alongside image and feed metadata.
  */
 class DynamicCoverRepository(
     private val configStorage: CoverConfigStorage,
@@ -67,7 +55,9 @@ class DynamicCoverRepository(
     private val nowMsProvider: () -> Long = System::currentTimeMillis,
     private val todayIsoProvider: () -> String = ::currentUtcDateIso,
     private val onCoverUpdated: (HeroRequestKey) -> Unit = {},
-    private val onRepositoryUpdated: () -> Unit = {}
+    private val onRepositoryUpdated: () -> Unit = {},
+    private val onPoolUpdated: (CoverPoolSnapshot) -> Unit = {},
+    private val protectedFileNamesProvider: () -> Set<String> = { emptySet() }
 ) {
     private val tmdbProvider = TmdbNetflixProvider(transport, todayIsoProvider)
     private val youtubeProvider = YouTubeCoversProvider(transport)
@@ -84,9 +74,49 @@ class DynamicCoverRepository(
         val requestKey: HeroRequestKey,
         val provider: CoverProviderKind,
         val forceRefresh: Boolean,
+        val selectedEntryId: String?,
+        val preloadEntryId: String?,
+        val protectedFileNames: Set<String>,
         val epoch: Long,
         val cacheEpoch: Long
     )
+
+    private data class ResolvedPoolEntry(
+        val id: String,
+        val fileName: String,
+        val file: File?,
+        val aspect: CoverAspect,
+        val attribution: String,
+        val contentVersion: String
+    ) {
+        val isReady: Boolean get() = file != null
+        fun toResolvedDiskCover(): ResolvedDiskCover? =
+            file?.let { ResolvedDiskCover(it, aspect, attribution, id, contentVersion) }
+    }
+
+    private data class IndexedPool(
+        val profileId: String,
+        val provider: CoverProviderKind,
+        val locale: String,
+        val region: String,
+        val epoch: Long,
+        val entries: List<ResolvedPoolEntry>
+    ) {
+        fun toSnapshot(): CoverPoolSnapshot = CoverPoolSnapshot(
+            profileId = profileId,
+            provider = provider,
+            locale = locale,
+            region = region,
+            cacheEpoch = epoch,
+            entries = entries.map { CoverPoolSlot(it.id, it.isReady, it.contentVersion) }
+        )
+
+        fun hasReadyEntry(entryId: String?): Boolean =
+            if (entryId != null) entries.any { it.id == entryId && it.isReady }
+            else entries.any { it.isReady }
+    }
+
+    private data class Freshness(val until: Long, val epoch: Long)
 
     private val pendingLock = Any()
     private var pendingRequest: CoverFetchRequest? = null
@@ -96,9 +126,10 @@ class DynamicCoverRepository(
     private val cacheEpoch = AtomicLong(0L)
     private var runningRequest: CoverFetchRequest? = null
     private var lastFocus: HeroRequestKey? = null
-    private data class Freshness(val until: Long, val epoch: Long)
-    private data class IndexedCover(val cover: ResolvedDiskCover, val epoch: Long)
-    private val freshUntil = ConcurrentHashMap<String, Freshness>()
+    private val feedFreshUntil = ConcurrentHashMap<String, Freshness>()
+    private val hydratedFeeds = ConcurrentHashMap<String, Long>()
+    private val providerCooldownUntilMs = ConcurrentHashMap<CoverProviderKind, Long>()
+    private val poolIndex = ConcurrentHashMap<String, IndexedPool>()
 
     @Volatile
     private var activeProfileId: String = "home"
@@ -120,10 +151,18 @@ class DynamicCoverRepository(
         else if (!closed) onRepositoryUpdated()
     }
 
-    private val providerCooldownUntilMs = ConcurrentHashMap<CoverProviderKind, Long>()
-    private val memoryIndex = ConcurrentHashMap<String, IndexedCover>()
+    private fun deliverPoolSnapshot(snapshot: CoverPoolSnapshot, epoch: Long) {
+        val deliver = {
+            if (!closed && cacheEpoch.get() == epoch && snapshot.profileId == activeProfileId) {
+                onPoolUpdated(snapshot)
+            }
+        }
+        if (mainHandler != null) mainHandler.post { deliver() } else deliver()
+    }
 
     fun currentConfig(): CoverConfig = config
+
+    fun currentCacheEpoch(): Long = cacheEpoch.get()
 
     fun summary(): CoverSettingsSummary {
         val cfg = config
@@ -156,6 +195,14 @@ class DynamicCoverRepository(
         appKey: String,
         locale: String,
         region: String
+    ): ResolvedDiskCover? = peekResolvedCoverForEntry(profileId, appKey, locale, region, null)
+
+    fun peekResolvedCoverForEntry(
+        profileId: String,
+        appKey: String,
+        locale: String,
+        region: String,
+        preferredEntryId: String?
     ): ResolvedDiskCover? {
         val provider = CoverProviderKind.forAppKey(appKey) ?: return null
         val cfg = config
@@ -163,16 +210,49 @@ class DynamicCoverRepository(
 
         val effectiveRegion = if (provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region.ifBlank { region }
         val feedKey = diskCache.feedFileName(provider.key, profileId, locale, effectiveRegion)
-        return memoryIndex[feedKey]?.takeIf { it.epoch == cacheEpoch.get() }?.cover
+        val pool = poolIndex[feedKey]?.takeIf { it.epoch == cacheEpoch.get() } ?: return null
+        val chosen = if (preferredEntryId != null) {
+            pool.entries.firstOrNull { it.id == preferredEntryId && it.isReady }
+        } else {
+            pool.entries.firstOrNull { it.isReady }
+        }
+        return chosen?.toResolvedDiskCover()
+    }
+
+    fun peekPool(
+        profileId: String,
+        provider: CoverProviderKind,
+        locale: String,
+        region: String
+    ): CoverPoolSnapshot? {
+        val cfg = config
+        if (!isProviderEnabled(cfg, provider)) return null
+        val effectiveRegion = if (provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region.ifBlank { region }
+        val feedKey = diskCache.feedFileName(provider.key, profileId, locale, effectiveRegion)
+        return poolIndex[feedKey]?.takeIf { it.epoch == cacheEpoch.get() }?.toSnapshot()
     }
 
     fun invalidateMemoryForFile(fileNameOrPath: String) {
         val name = fileNameOrPath.substringAfterLast('/')
-        val version = cacheEpoch.get()
-        if (memoryIndex.values.none { it.epoch == version && it.cover.file.name == name }) return
-        cacheEpoch.incrementAndGet()
-        memoryIndex.entries.removeAll { it.value.cover.file.name == name }
-        freshUntil.clear()
+        val currentEpoch = cacheEpoch.get()
+        val updatedSnapshots = ArrayList<CoverPoolSnapshot>()
+        var matchedAny = false
+
+        for ((feedKey, pool) in poolIndex.entries) {
+            if (pool.epoch != currentEpoch) continue
+            if (pool.entries.none { it.fileName == name && it.isReady }) continue
+            matchedAny = true
+            val nextEntries = pool.entries.map { entry ->
+                if (entry.fileName == name) entry.copy(file = null, contentVersion = "") else entry
+            }
+            val nextPool = pool.copy(entries = nextEntries)
+            if (poolIndex.replace(feedKey, pool, nextPool)) {
+                updatedSnapshots.add(nextPool.toSnapshot())
+            }
+        }
+        if (!matchedAny) return
+
+        updatedSnapshots.forEach { deliverPoolSnapshot(it, currentEpoch) }
         try {
             netExecutor.execute {
                 diskCache.deleteCorruptFile(name)
@@ -181,7 +261,13 @@ class DynamicCoverRepository(
         } catch (_: java.util.concurrent.RejectedExecutionException) { }
     }
 
-    fun requestForFocus(requestKey: HeroRequestKey, forceRefresh: Boolean = false) {
+    fun requestForFocus(
+        requestKey: HeroRequestKey,
+        forceRefresh: Boolean = false,
+        selectedEntryId: String? = null,
+        preloadEntryId: String? = null,
+        protectedFileNames: Set<String> = emptySet()
+    ) {
         val provider = CoverProviderKind.forAppKey(requestKey.appKey) ?: run {
             clearFocus()
             return
@@ -189,18 +275,51 @@ class DynamicCoverRepository(
         val cfg = config
         val region = if (provider == CoverProviderKind.YOUTUBE_MUSIC) "GLOBAL" else cfg.region.ifBlank { requestKey.region }
         val feedKey = diskCache.feedFileName(provider.key, requestKey.profileId, requestKey.locale, region)
+        val now = nowMsProvider()
+        val epochSnapshot = cacheEpoch.get()
+
         synchronized(pendingLock) {
             if (closed) return
             if (lastFocus != requestKey) {
                 lastFocus = requestKey
                 requestEpoch.incrementAndGet()
             }
-            val fresh = freshUntil[feedKey]
-            if (!forceRefresh && fresh != null && fresh.epoch == cacheEpoch.get() && fresh.until > nowMsProvider()) return
-            fun matchesCurrent(req: CoverFetchRequest?): Boolean = req != null && req.requestKey == requestKey &&
-                req.epoch == requestEpoch.get() && req.cacheEpoch == cacheEpoch.get()
+
+            if (!forceRefresh) {
+                val pool = poolIndex[feedKey]?.takeIf { it.epoch == epochSnapshot }
+                val fresh = feedFreshUntil[feedKey]?.takeIf { it.epoch == epochSnapshot && it.until > now }
+                val isHydrated = hydratedFeeds[feedKey] == epochSnapshot
+                val canSkipNetwork = !hasRequiredCredentials(cfg, provider) || !networkAllowed() || isProviderCoolingDown(provider)
+
+                if (pool != null && fresh != null) {
+                    val curReady = pool.hasReadyEntry(selectedEntryId)
+                    val preloadTarget = preloadEntryId ?: nextCyclicEntryId(pool.entries, selectedEntryId)
+                    val preloadReady = pool.entries.size < 2 || preloadTarget == null || pool.hasReadyEntry(preloadTarget)
+                    if (curReady && (preloadReady || canSkipNetwork)) return
+                } else if (canSkipNetwork && isHydrated && fresh != null) {
+                    return
+                }
+            }
+
+            fun matchesCurrent(req: CoverFetchRequest?): Boolean = req != null &&
+                req.requestKey == requestKey &&
+                req.selectedEntryId == selectedEntryId &&
+                req.preloadEntryId == preloadEntryId &&
+                req.forceRefresh == forceRefresh &&
+                req.epoch == requestEpoch.get() &&
+                req.cacheEpoch == epochSnapshot
+
             if (!forceRefresh && (matchesCurrent(runningRequest) || matchesCurrent(pendingRequest))) return
-            val req = CoverFetchRequest(requestKey, provider, forceRefresh, requestEpoch.get(), cacheEpoch.get())
+            val req = CoverFetchRequest(
+                requestKey = requestKey,
+                provider = provider,
+                forceRefresh = forceRefresh,
+                selectedEntryId = selectedEntryId,
+                preloadEntryId = preloadEntryId,
+                protectedFileNames = protectedFileNames,
+                epoch = requestEpoch.get(),
+                cacheEpoch = epochSnapshot
+            )
             enqueueLatest(req)
         }
     }
@@ -235,7 +354,18 @@ class DynamicCoverRepository(
                 if (canRun) for ((appKey, provider) in enabled) {
                     providerCooldownUntilMs.remove(provider)
                     val key = HeroRequestKey(profileId, appKey, locale, cfg.region, 0L)
-                    processRequest(CoverFetchRequest(key, provider, true, requestEpoch.get(), version))
+                    processRequest(
+                        CoverFetchRequest(
+                            requestKey = key,
+                            provider = provider,
+                            forceRefresh = true,
+                            selectedEntryId = null,
+                            preloadEntryId = null,
+                            protectedFileNames = protectedFileNamesProvider(),
+                            epoch = requestEpoch.get(),
+                            cacheEpoch = version
+                        )
+                    )
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) { complete(0) }
@@ -243,8 +373,9 @@ class DynamicCoverRepository(
 
     fun toggleSource(source: String) {
         cacheEpoch.incrementAndGet()
-        memoryIndex.clear()
-        freshUntil.clear()
+        poolIndex.clear()
+        feedFreshUntil.clear()
+        hydratedFeeds.clear()
         netExecutor.execute {
             val cur = config
             val updated = when (source) {
@@ -261,8 +392,9 @@ class DynamicCoverRepository(
 
     fun importDropInConfig(complete: (CoverConfigStorage.ImportResult?) -> Unit) {
         cacheEpoch.incrementAndGet()
-        memoryIndex.clear()
-        freshUntil.clear()
+        poolIndex.clear()
+        feedFreshUntil.clear()
+        hydratedFeeds.clear()
         netExecutor.execute {
             val res = runCatching { configStorage.importFromDropIn() }.getOrNull()
             if (res?.imported == true) {
@@ -277,8 +409,9 @@ class DynamicCoverRepository(
 
     fun clearCache(complete: (Boolean) -> Unit) {
         cacheEpoch.incrementAndGet()
-        memoryIndex.clear()
-        freshUntil.clear()
+        poolIndex.clear()
+        feedFreshUntil.clear()
+        hydratedFeeds.clear()
         netExecutor.execute {
             providerCooldownUntilMs.clear()
             val cleared = runCatching { diskCache.clearAll() }.getOrDefault(false)
@@ -362,35 +495,89 @@ class DynamicCoverRepository(
         val feedKey = diskCache.feedFileName(req.provider.key, req.requestKey.profileId, req.requestKey.locale, effectiveRegion)
         val now = nowMsProvider()
         val ttlMs = cfg.refreshHours.coerceIn(CoverConfig.MIN_REFRESH_HOURS, CoverConfig.MAX_REFRESH_HOURS) * 3_600_000L
-        var feed = diskCache.readFeed(feedKey)
 
-        fun publish(cover: ResolvedDiskCover) {
-            if (!isCurrent(req)) return
-            val indexed = IndexedCover(cover, req.cacheEpoch)
-            val changed = memoryIndex.put(feedKey, indexed) != indexed
-            if (!changed) return
-            val deliver = {
-                if (isCurrent(req) && memoryIndex[feedKey] == indexed) onCoverUpdated(req.requestKey)
+        fun buildAndPublishPool(
+            feed: CachedFeed,
+            verifyAllVersions: Boolean = false,
+            touchEntryId: String? = null,
+            emitCoverUpdated: Boolean = true
+        ): IndexedPool? {
+            if (!isCurrent(req)) return null
+            var feedDirty = false
+            val updatedItems = ArrayList<CachedCoverEntry>(feed.items.size)
+            val resolvedEntries = ArrayList<ResolvedPoolEntry>(feed.items.size)
+            for (entry in feed.items) {
+                val shouldTouch = touchEntryId != null && entry.id == touchEntryId
+                val valid = diskCache.getValidImageWithVersion(entry.fileName, touchLru = shouldTouch, verifyBytes = verifyAllVersions)
+                val version = if (valid != null) valid.contentVersion else entry.contentVersion
+                if (valid != null && entry.contentVersion != valid.contentVersion) {
+                    feedDirty = true
+                }
+                updatedItems.add(if (valid != null && entry.contentVersion != valid.contentVersion) entry.copy(contentVersion = valid.contentVersion) else entry)
+                resolvedEntries.add(ResolvedPoolEntry(entry.id, entry.fileName, valid?.file, entry.aspect, entry.attribution, version))
             }
-            if (mainHandler != null) mainHandler.post { deliver() } else deliver()
+            if (feedDirty && isCurrent(req)) {
+                diskCache.writeFeed(feedKey, feed.copy(items = updatedItems))
+            }
+            val nextPool = IndexedPool(
+                profileId = req.requestKey.profileId,
+                provider = req.provider,
+                locale = req.requestKey.locale,
+                region = effectiveRegion,
+                epoch = req.cacheEpoch,
+                entries = resolvedEntries
+            )
+            val prevPool = poolIndex.put(feedKey, nextPool)
+            hydratedFeeds[feedKey] = req.cacheEpoch
+            if (prevPool != nextPool) {
+                deliverPoolSnapshot(nextPool.toSnapshot(), req.cacheEpoch)
+                if (emitCoverUpdated) {
+                    val deliver = {
+                        if (isCurrent(req) && poolIndex[feedKey] == nextPool) onCoverUpdated(req.requestKey)
+                    }
+                    if (mainHandler != null) mainHandler.post { deliver() } else deliver()
+                }
+            }
+            return nextPool
         }
 
-        // Warm the memory index before considering network access, including offline use.
-        val cached = feed?.items?.firstNotNullOfOrNull { entry ->
-            diskCache.getValidImageFile(entry.fileName)?.let { ResolvedDiskCover(it, entry.aspect, entry.attribution, entry.id) }
+        fun resyncEvictedOtherPools() {
+            val currentEpoch = req.cacheEpoch
+            for ((key, pool) in poolIndex.entries) {
+                if (key == feedKey || pool.epoch != currentEpoch) continue
+                var changed = false
+                val nextEntries = pool.entries.map { entry ->
+                    if (entry.isReady && entry.file?.isFile != true) {
+                        changed = true
+                        entry.copy(file = null, contentVersion = "")
+                    } else entry
+                }
+                if (changed) {
+                    val nextPool = pool.copy(entries = nextEntries)
+                    if (poolIndex.replace(key, pool, nextPool)) {
+                        feedFreshUntil.remove(key)
+                        deliverPoolSnapshot(nextPool.toSnapshot(), currentEpoch)
+                    }
+                }
+            }
         }
-        if (cached != null) publish(cached)
+
+        // 1. Hydrate local feed before touching network (supports offline use even with expired TTL).
+        var feed = diskCache.readFeed(feedKey)
+        var pool = feed?.let { buildAndPublishPool(it, touchEntryId = req.selectedEntryId, emitCoverUpdated = true) }
         if (!isCurrent(req)) return
+
         val fresh = feed != null && (now - feed.fetchedAtMs) in 0L until ttlMs
-        if (!req.forceRefresh && fresh && cached != null) {
-            freshUntil[feedKey] = Freshness(feed!!.fetchedAtMs + ttlMs, req.cacheEpoch)
+        val coolingDown = !req.forceRefresh && now < (providerCooldownUntilMs[req.provider] ?: 0L)
+        val networkReady = hasRequiredCredentials(cfg, req.provider) && networkAllowed() && !coolingDown
+
+        if (!networkReady) {
+            hydratedFeeds[feedKey] = req.cacheEpoch
+            feedFreshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
             return
         }
-        if (!hasRequiredCredentials(cfg, req.provider) || !networkAllowed() ||
-            (!req.forceRefresh && now < (providerCooldownUntilMs[req.provider] ?: 0L))) {
-            freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
-            return
-        }
+
+        // 2. Refresh JSON metadata feed when force-refreshing or TTL expired.
         if (req.forceRefresh || !fresh) {
             val fetched = when (req.provider) {
                 CoverProviderKind.NETFLIX_TMDB -> tmdbProvider.fetch(cfg, req.requestKey.locale)
@@ -401,59 +588,186 @@ class DynamicCoverRepository(
             when (fetched) {
                 is ProviderFetchResult.RateLimited -> {
                     providerCooldownUntilMs[req.provider] = now + fetched.retryAfterSec * 1_000L
-                    freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+                    feedFreshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
                     return
                 }
                 is ProviderFetchResult.Unavailable -> {
-                    freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+                    feedFreshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
                     return
                 }
                 is ProviderFetchResult.Ok -> {
+                    val prevById = feed?.items?.associateBy { it.id }.orEmpty()
                     val entries = fetched.candidates.map { c ->
-                        CachedCoverEntry(c.id, c.imageUrl, diskCache.imageFileName(c.imageUrl), c.aspect, c.attribution, c.width, c.height)
+                        val fileName = diskCache.imageFileName(c.imageUrl)
+                        val prevEntry = prevById[c.id]
+                        val version = if (prevEntry != null && prevEntry.fileName == fileName) prevEntry.contentVersion else ""
+                        CachedCoverEntry(c.id, c.imageUrl, fileName, c.aspect, c.attribution, c.width, c.height, version)
                     }
                     feed = CachedFeed(now, entries)
                     diskCache.writeFeed(feedKey, feed)
+                    pool = buildAndPublishPool(feed, touchEntryId = req.selectedEntryId, emitCoverUpdated = false)
                 }
             }
         }
+
         val currentFeed = feed ?: return
+        if (currentFeed.items.isEmpty()) {
+            feedFreshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+            return
+        }
+
         val minW = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 480
         val minH = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 270
-        for (entry in currentFeed.items) {
-            if (!isCurrent(req)) return
-            val existing = diskCache.getValidImageFile(entry.fileName)
-            if (existing != null) {
-                publish(ResolvedDiskCover(existing, entry.aspect, entry.attribution, entry.id))
-                freshUntil[feedKey] = Freshness(currentFeed.fetchedAtMs + ttlMs, req.cacheEpoch)
-                return
-            }
+        var workingItems = currentFeed.items.toMutableList()
+
+        fun saveFeedAndPublish(touchId: String?): IndexedPool? {
+            val updated = CachedFeed(currentFeed.fetchedAtMs, workingItems.toList())
+            diskCache.writeFeed(feedKey, updated)
+            feed = updated
+            return buildAndPublishPool(updated, touchEntryId = touchId, emitCoverUpdated = true)
+        }
+
+        fun tryDownload(index: Int, protectedNames: Set<String>): Pair<Boolean, Boolean> {
+            // Returns Pair(succeeded, rateLimited)
+            if (!isCurrent(req)) return false to false
+            val entry = workingItems[index]
             val tmp = diskCache.newTempFile(entry.id)
             val dl = transport.downloadToFile(entry.imageUrl, emptyMap(), tmp, CoverDiskCache.MAX_IMAGE_BYTES)
-            if (!isCurrent(req)) { tmp.delete(); return }
-            when (dl) {
+            if (!isCurrent(req)) {
+                tmp.delete()
+                return false to false
+            }
+            return when (dl) {
                 is HttpResult.RateLimited -> {
                     providerCooldownUntilMs[req.provider] = nowMsProvider() + dl.retryAfterSec * 1_000L
                     tmp.delete()
-                    return
+                    false to true
                 }
                 is HttpResult.Ok -> {
-                    val committed = diskCache.commitDownloadedImage(tmp, entry.fileName, minW, minH)
-                    // Eviction may have removed files still represented by other memory entries.
-                    for ((key, indexed) in memoryIndex.entries) {
-                        if (!indexed.cover.file.isFile && memoryIndex.remove(key, indexed)) freshUntil.remove(key)
-                    }
+                    val committed = diskCache.commitDownloadedImageDetailed(tmp, entry.fileName, minW, minH, protectedNames)
+                    resyncEvictedOtherPools()
                     if (isCurrent(req)) notifyRepositoryUpdated()
                     if (committed != null && isCurrent(req)) {
-                        publish(ResolvedDiskCover(committed, entry.aspect, entry.attribution, entry.id))
-                        freshUntil[feedKey] = Freshness(currentFeed.fetchedAtMs + ttlMs, req.cacheEpoch)
-                        return
+                        val changed = entry.contentVersion != committed.contentVersion
+                        if (changed) {
+                            workingItems[index] = entry.copy(contentVersion = committed.contentVersion)
+                        }
+                        true to false
+                    } else {
+                        false to false
                     }
                 }
-                else -> tmp.delete()
+                else -> {
+                    tmp.delete()
+                    false to false
+                }
             }
         }
-        freshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+
+        val startIdx = if (req.selectedEntryId != null) {
+            workingItems.indexOfFirst { it.id == req.selectedEntryId }.takeIf { it >= 0 } ?: 0
+        } else 0
+
+        // 3. Ensure current slot (1) is valid on disk. On forceRefresh, re-download current to detect byte changes.
+        var currentIdx: Int? = null
+        val selectedEntry = workingItems[startIdx]
+        val existingSelected = diskCache.getValidImageWithVersion(selectedEntry.fileName, touchLru = true)
+        if (!req.forceRefresh && existingSelected != null) {
+            if (selectedEntry.contentVersion != existingSelected.contentVersion) {
+                workingItems[startIdx] = selectedEntry.copy(contentVersion = existingSelected.contentVersion)
+                pool = saveFeedAndPublish(selectedEntry.id)
+            }
+            currentIdx = startIdx
+        } else {
+            val baseProtected = req.protectedFileNames + protectedFileNamesProvider()
+            for (offset in workingItems.indices) {
+                val idx = (startIdx + offset) % workingItems.size
+                if (!req.forceRefresh && offset > 0) {
+                    val existing = diskCache.getValidImageWithVersion(workingItems[idx].fileName, touchLru = true)
+                    if (existing != null) {
+                        if (workingItems[idx].contentVersion != existing.contentVersion) {
+                            workingItems[idx] = workingItems[idx].copy(contentVersion = existing.contentVersion)
+                        }
+                        currentIdx = idx
+                        pool = saveFeedAndPublish(workingItems[idx].id)
+                        break
+                    }
+                }
+                val (ok, limited) = tryDownload(idx, baseProtected)
+                if (limited) {
+                    feedFreshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+                    return
+                }
+                if (ok) {
+                    currentIdx = idx
+                    pool = saveFeedAndPublish(workingItems[idx].id)
+                    break
+                }
+                // On forceRefresh, if re-download of the existing valid file failed (network error), keep the existing file.
+                if (req.forceRefresh && offset == 0 && existingSelected != null) {
+                    currentIdx = idx
+                    break
+                }
+                if (!isCurrent(req)) return
+            }
+        }
+
+        if (currentIdx == null || !isCurrent(req)) {
+            feedFreshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+            return
+        }
+
+        // 4. Preload strictly at most 1 next cyclic entry (slot 2) without violating protected disk budget.
+        if (workingItems.size >= 2) {
+            val currentFileName = workingItems[currentIdx].fileName
+            val preferredNextIdx = req.preloadEntryId
+                ?.let { target -> workingItems.indexOfFirst { it.id == target && it.id != workingItems[currentIdx].id } }
+                ?.takeIf { it >= 0 }
+                ?: ((currentIdx + 1) % workingItems.size)
+
+            val preferredValid = diskCache.getValidImageWithVersion(workingItems[preferredNextIdx].fileName, touchLru = false)
+            if (preferredValid != null) {
+                if (workingItems[preferredNextIdx].contentVersion != preferredValid.contentVersion) {
+                    workingItems[preferredNextIdx] = workingItems[preferredNextIdx].copy(contentVersion = preferredValid.contentVersion)
+                    pool = saveFeedAndPublish(workingItems[currentIdx].id)
+                }
+            } else {
+                val protectedForNext = req.protectedFileNames + protectedFileNamesProvider() + currentFileName
+                if (diskCache.canFitAnotherImage(protectedForNext)) {
+                    for (offset in 0 until (workingItems.size - 1)) {
+                        val idx = (preferredNextIdx + offset) % workingItems.size
+                        if (idx == currentIdx) continue
+                        val existingNext = diskCache.getValidImageWithVersion(workingItems[idx].fileName, touchLru = false)
+                        if (existingNext != null) {
+                            if (workingItems[idx].contentVersion != existingNext.contentVersion) {
+                                workingItems[idx] = workingItems[idx].copy(contentVersion = existingNext.contentVersion)
+                                pool = saveFeedAndPublish(workingItems[currentIdx].id)
+                            }
+                            break
+                        }
+                        val (ok, limited) = tryDownload(idx, protectedForNext)
+                        if (limited) {
+                            feedFreshUntil[feedKey] = Freshness(now + RETRY_DELAY_MS, req.cacheEpoch)
+                            return
+                        }
+                        if (ok) {
+                            pool = saveFeedAndPublish(workingItems[currentIdx].id)
+                            break
+                        }
+                        if (!isCurrent(req)) return
+                    }
+                }
+            }
+        }
+
+        feedFreshUntil[feedKey] = Freshness(currentFeed.fetchedAtMs + ttlMs, req.cacheEpoch)
+    }
+
+    private fun nextCyclicEntryId(entries: List<ResolvedPoolEntry>, selectedEntryId: String?): String? {
+        if (entries.size < 2) return null
+        val curIdx = if (selectedEntryId != null) entries.indexOfFirst { it.id == selectedEntryId } else entries.indexOfFirst { it.isReady }
+        if (curIdx < 0) return entries.firstOrNull()?.id
+        return entries[(curIdx + 1) % entries.size].id
     }
 
     private fun isProviderEnabled(cfg: CoverConfig, provider: CoverProviderKind): Boolean = when (provider) {

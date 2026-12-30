@@ -19,7 +19,8 @@ data class CachedCoverEntry(
     val aspect: CoverAspect,
     val attribution: String,
     val width: Int = 0,
-    val height: Int = 0
+    val height: Int = 0,
+    val contentVersion: String = ""
 )
 
 data class CachedFeed(
@@ -27,10 +28,16 @@ data class CachedFeed(
     val items: List<CachedCoverEntry>
 )
 
+data class ValidatedCoverFile(
+    val file: File,
+    val contentVersion: String
+)
+
 /**
- * Bounded 40 MiB atomic disk LRU cache for dynamic cover feeds and validated image files (M6.11b).
- * Uses BitmapFactory inJustDecodeBounds before atomic rename so corrupted or tiny payloads
- * never enter the cache. Evicts least-recently-touched `img_*.img` files when exceeding [maxBytes].
+ * Bounded 40 MiB atomic disk LRU cache for dynamic cover feeds and validated image files (M6.11b/M6.11g).
+ * Uses BitmapFactory inJustDecodeBounds and streaming SHA-256 content versioning before atomic rename
+ * so corrupted or tiny payloads never enter the cache. Evicts least-recently-touched unprotected
+ * `img_*.img` files when exceeding [maxBytes] without deleting displayed/transitioning files.
  */
 class CoverDiskCache private constructor(
     private val rootProvider: () -> File,
@@ -40,6 +47,7 @@ class CoverDiskCache private constructor(
 
     val rootDir: File by lazy(rootProvider)
     private val lock = Any()
+    private val fileVersions = HashMap<String, Pair<Long, String>>()
     @Volatile private var cachedImageBytes = 0L
 
     /** Run on a worker before reporting a pre-existing cache. */
@@ -84,7 +92,8 @@ class CoverDiskCache private constructor(
                 val attribution = (map["attribution"] as? String).orEmpty()
                 val width = (map["width"] as? Number)?.toInt() ?: 0
                 val height = (map["height"] as? Number)?.toInt() ?: 0
-                CachedCoverEntry(id, url, fileName, aspect, attribution, width, height)
+                val contentVersion = (map["contentVersion"] as? String).orEmpty()
+                CachedCoverEntry(id, url, fileName, aspect, attribution, width, height, contentVersion)
             }
             CachedFeed(fetchedAtMs, items)
         } catch (_: Throwable) {
@@ -107,7 +116,8 @@ class CoverDiskCache private constructor(
                         "aspect" to item.aspect.name,
                         "attribution" to item.attribution,
                         "width" to item.width,
-                        "height" to item.height
+                        "height" to item.height,
+                        "contentVersion" to item.contentVersion
                     )
                 }
             )
@@ -127,21 +137,24 @@ class CoverDiskCache private constructor(
     }
 
     /**
-     * Validates image dimensions & byte size, atomically promotes [tmpFile] to [targetFileName],
-     * and enforces the LRU disk budget. Always cleans up [tmpFile] on rejection.
+     * Validates image dimensions & byte size, computes streaming SHA-256 content version,
+     * protects displayed/transitioning files during LRU eviction, and atomically promotes [tmpFile].
+     * Returns null and deletes [tmpFile] if validation fails or protected files prevent fitting within [maxBytes].
      */
-    fun commitDownloadedImage(
+    fun commitDownloadedImageDetailed(
         tmpFile: File,
         targetFileName: String,
         minWidth: Int = 320,
-        minHeight: Int = 180
-    ): File? = synchronized(lock) {
+        minHeight: Int = 180,
+        protectedFileNames: Set<String> = emptySet()
+    ): ValidatedCoverFile? = synchronized(lock) {
         val safeName = sanitizeFileName(targetFileName) ?: run {
             tmpFile.delete()
             return null
         }
         try {
-            if (!tmpFile.isFile || tmpFile.length() !in 1L..MAX_IMAGE_BYTES) {
+            val newLen = tmpFile.length()
+            if (!tmpFile.isFile || newLen !in 1L..MAX_IMAGE_BYTES) {
                 tmpFile.delete()
                 return null
             }
@@ -151,46 +164,135 @@ class CoverDiskCache private constructor(
                 tmpFile.delete()
                 return null
             }
+            val version = sha256FilePrefix(tmpFile) ?: run {
+                tmpFile.delete()
+                return null
+            }
             if (!ensureDir()) {
                 tmpFile.delete()
                 return null
             }
+
+            val images = rootDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("img_") && it.name.endsWith(".img") }
+                ?.sortedBy { it.lastModified() }
+                .orEmpty()
+            val protectedTotal = images
+                .filter { it.name in protectedFileNames && it.name != safeName }
+                .sumOf { it.length() } + newLen
+            if (protectedTotal > maxBytes) {
+                tmpFile.delete()
+                return null
+            }
+
+            val existingTarget = images.firstOrNull { it.name == safeName }
+            var totalAfterReplace = images.sumOf { it.length() } - (existingTarget?.length() ?: 0L) + newLen
+            for (file in images) {
+                if (totalAfterReplace <= maxBytes) break
+                if (file.name == safeName || file.name in protectedFileNames) continue
+                val len = file.length()
+                if (file.delete()) {
+                    fileVersions.remove(file.name)
+                    totalAfterReplace -= len
+                }
+            }
+            if (totalAfterReplace > maxBytes) {
+                tmpFile.delete()
+                cachedImageBytes = imageBytesLocked()
+                return null
+            }
+
             val target = File(rootDir, safeName)
             if (!tmpFile.renameTo(target)) {
                 tmpFile.copyTo(target, overwrite = true)
                 tmpFile.delete()
             }
+            if (!target.isFile) {
+                cachedImageBytes = imageBytesLocked()
+                return null
+            }
             target.setLastModified(System.currentTimeMillis())
-            evictToBudgetLocked()
-            return target.takeIf { it.isFile }
+            fileVersions[safeName] = target.length() to version
+            cachedImageBytes = totalAfterReplace
+            return ValidatedCoverFile(target, version)
         } catch (_: Throwable) {
             tmpFile.delete()
+            cachedImageBytes = imageBytesLocked()
             return null
         }
     }
 
+    /**
+     * Validates image dimensions & byte size, atomically promotes [tmpFile] to [targetFileName],
+     * and enforces the LRU disk budget. Always cleans up [tmpFile] on rejection.
+     */
+    fun commitDownloadedImage(
+        tmpFile: File,
+        targetFileName: String,
+        minWidth: Int = 320,
+        minHeight: Int = 180
+    ): File? = commitDownloadedImageDetailed(tmpFile, targetFileName, minWidth, minHeight)?.file
+
     fun getValidImageFile(fileName: String): File? = synchronized(lock) {
         val safeName = sanitizeFileName(fileName) ?: return null
         val file = File(rootDir, safeName)
-        if (!file.isFile || file.length() <= 0L) return null
+        if (!file.isFile || file.length() <= 0L) {
+            fileVersions.remove(safeName)
+            return null
+        }
         file.setLastModified(System.currentTimeMillis())
         return file
+    }
+
+    fun getValidImageWithVersion(
+        fileName: String,
+        touchLru: Boolean = false,
+        verifyBytes: Boolean = false
+    ): ValidatedCoverFile? = synchronized(lock) {
+        val safeName = sanitizeFileName(fileName) ?: return null
+        val file = File(rootDir, safeName)
+        val len = file.length()
+        if (!file.isFile || len <= 0L) {
+            fileVersions.remove(safeName)
+            return null
+        }
+        val cached = fileVersions[safeName]
+        val version = if (!verifyBytes && cached != null && cached.first == len) {
+            cached.second
+        } else {
+            sha256FilePrefix(file)?.also { fileVersions[safeName] = len to it } ?: return null
+        }
+        if (touchLru) {
+            file.setLastModified(System.currentTimeMillis())
+        }
+        return ValidatedCoverFile(file, version)
+    }
+
+    fun canFitAnotherImage(protectedFileNames: Set<String>, minHeadroomBytes: Long = 1L): Boolean = synchronized(lock) {
+        val images = rootDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("img_") && it.name.endsWith(".img") }
+            .orEmpty()
+        val protectedSum = images
+            .filter { it.name in protectedFileNames }
+            .sumOf { it.length() }
+        protectedSum + minHeadroomBytes <= maxBytes
     }
 
     fun deleteCorruptFile(fileName: String) = synchronized(lock) {
         val safeName = sanitizeFileName(fileName) ?: return
         val file = File(rootDir, safeName)
         if (file.exists()) file.delete()
+        fileVersions.remove(safeName)
         cachedImageBytes = imageBytesLocked()
     }
 
     fun totalImageBytes(): Long = cachedImageBytes
 
-    fun evictToBudget() = synchronized(lock) {
-        evictToBudgetLocked()
+    fun evictToBudget(protectedFileNames: Set<String> = emptySet()) = synchronized(lock) {
+        evictToBudgetLocked(protectedFileNames)
     }
 
-    private fun evictToBudgetLocked() {
+    private fun evictToBudgetLocked(protectedFileNames: Set<String>) {
         val images = rootDir.listFiles()
             ?.filter { it.isFile && it.name.startsWith("img_") && it.name.endsWith(".img") }
             ?.sortedBy { it.lastModified() }
@@ -198,8 +300,10 @@ class CoverDiskCache private constructor(
         var total = images.sumOf { it.length() }
         for (file in images) {
             if (total <= maxBytes) break
+            if (file.name in protectedFileNames) continue
             val len = file.length()
             if (file.delete()) {
+                fileVersions.remove(file.name)
                 total -= len
             }
         }
@@ -207,6 +311,7 @@ class CoverDiskCache private constructor(
     }
 
     fun clearAll() = synchronized(lock) {
+        fileVersions.clear()
         if (!rootDir.exists()) { cachedImageBytes = 0L; return@synchronized true }
         val files = rootDir.listFiles() ?: return@synchronized false
         val success = files.filter { it.isFile && (it.name.startsWith("img_") || it.name.startsWith("feed_") || it.name.startsWith("tmp_")) }
@@ -234,6 +339,28 @@ class CoverDiskCache private constructor(
 
         internal fun sha256Prefix(input: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(StandardCharsets.UTF_8))
+            return formatPrefix(digest)
+        }
+
+        internal fun sha256FilePrefix(file: File): String? {
+            if (!file.isFile || file.length() <= 0L) return null
+            return try {
+                val md = MessageDigest.getInstance("SHA-256")
+                val buf = ByteArray(8 * 1024)
+                file.inputStream().use { input ->
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        md.update(buf, 0, read)
+                    }
+                }
+                formatPrefix(md.digest())
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun formatPrefix(digest: ByteArray): String {
             val sb = StringBuilder(24)
             for (i in 0 until 12) {
                 val b = digest[i].toInt() and 0xFF

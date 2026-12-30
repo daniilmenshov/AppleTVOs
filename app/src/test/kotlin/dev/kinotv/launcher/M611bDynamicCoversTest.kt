@@ -516,6 +516,224 @@ class M611bDynamicCoversTest {
         }
     }
 
+    @Test
+    fun m611g_providersCapAt12WithoutExtraRequests() {
+        val tmdbMovies = (1..10).joinToString(",") {
+            """{"id":$it,"backdrop_path":"/m$it.jpg","release_date":"2026-09-01"}"""
+        }
+        val tmdbTv = (1..10).joinToString(",") {
+            """{"id":${100 + it},"backdrop_path":"/t$it.jpg","first_air_date":"2026-09-01"}"""
+        }
+        val tmdbTransport = FakeTransport({ url, _ ->
+            when {
+                "/discover/movie" in url -> HttpResult.Ok("""{"results":[$tmdbMovies]}""")
+                "/discover/tv" in url -> HttpResult.Ok("""{"results":[$tmdbTv]}""")
+                else -> HttpResult.HttpError(404)
+            }
+        })
+        val tmdbRes = TmdbNetflixProvider(tmdbTransport, todayIsoProvider = { "2026-12-30" })
+            .fetch(CoverConfig(tmdbApiKey = "k"), "ru") as ProviderFetchResult.Ok
+        assertEquals(12, tmdbRes.candidates.size)
+        assertEquals("TMDB must stay at 2 requests (movie + tv page 1)", 2, tmdbTransport.requestedUrls.size)
+
+        val ytPopular = (1..15).joinToString(",") {
+            """{"id":"v$it","snippet":{"thumbnails":{"high":{"url":"https://i.ytimg.com/vi/v$it/hq.jpg","width":480,"height":360}}}}"""
+        }
+        val ytTransport = FakeTransport({ _, _ -> HttpResult.Ok("""{"items":[$ytPopular]}""") })
+        val ytRes = YouTubeCoversProvider(ytTransport)
+            .fetch(CoverConfig(youtubeApiKey = "k", youtubeChannels = emptyList())) as ProviderFetchResult.Ok
+        assertEquals(12, ytRes.candidates.size)
+        assertEquals("YouTube popular must stay at 1 request", 1, ytTransport.requestedUrls.size)
+        assertTrue(ytTransport.requestedUrls.single().contains("maxResults=12"))
+
+        var musicQueryCount = 0
+        val musicTransport = FakeTransport({ _, _ ->
+            val qIdx = ++musicQueryCount
+            val items = (1..3).joinToString(",") {
+                val id = qIdx * 10 + it
+                """{"collectionId":$id,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/$id/100x100bb.jpg"}"""
+            }
+            HttpResult.Ok("""{"results":[$items]}""")
+        })
+        val musicRes = GlobalMusicCoversProvider(musicTransport)
+            .fetch(CoverConfig(musicQueries = (1..8).map { "artist$it" })) as ProviderFetchResult.Ok
+        assertEquals(12, musicRes.candidates.size)
+        assertTrue("Music must stay at <= 6 queries, got ${musicTransport.requestedUrls.size}", musicTransport.requestedUrls.size <= 6)
+        assertEquals("4 queries x 3 results should stop early at 12 items", 4, musicTransport.requestedUrls.size)
+    }
+
+    @Test
+    fun m611g_diskCacheProtectsDisplayedAndTransitioningFilesAndVersionsBytes() {
+        val dir = Files.createTempDirectory("m611g-disk").toFile()
+        try {
+            val t1File = File(dir, "tmp_src1.tmp").also {
+                writeSampleJpeg(it, 640, 360, 0xFF102030.toInt(), 0xFF405060.toInt(), quality = 90)
+            }
+            val size1 = t1File.length()
+            val cache = CoverDiskCache(dir, maxBytes = size1 * 2 + 500L)
+
+            val v1 = cache.commitDownloadedImageDetailed(t1File, "img_a.img")
+            assertNotNull(v1)
+            val v1Hash = v1!!.contentVersion
+            assertTrue(v1Hash.length == 24)
+
+            val t2File = cache.newTempFile("b").also {
+                writeSampleJpeg(it, 640, 360, 0xFF502010.toInt(), 0xFF804020.toInt(), quality = 90)
+            }
+            val v2 = cache.commitDownloadedImageDetailed(t2File, "img_b.img", protectedFileNames = setOf("img_a.img"))
+            assertNotNull(v2)
+            assertTrue(File(dir, "img_a.img").exists())
+            assertTrue(File(dir, "img_b.img").exists())
+
+            val t3File = cache.newTempFile("c").also {
+                writeSampleJpeg(it, 640, 360, 0xFF106020.toInt(), 0xFF209040.toInt(), quality = 90)
+            }
+            val rejected = cache.commitDownloadedImageDetailed(t3File, "img_c.img", protectedFileNames = setOf("img_a.img", "img_b.img"))
+            assertNull("Protected files must prevent committing oversized 3rd image", rejected)
+            assertFalse("Rejected temp file must be deleted", t3File.exists())
+            assertTrue(File(dir, "img_a.img").exists())
+            assertTrue(File(dir, "img_b.img").exists())
+
+            val t3Retry = cache.newTempFile("c2").also {
+                writeSampleJpeg(it, 640, 360, 0xFF106020.toInt(), 0xFF209040.toInt(), quality = 90)
+            }
+            val v3 = cache.commitDownloadedImageDetailed(t3Retry, "img_c.img", protectedFileNames = setOf("img_b.img"))
+            assertNotNull(v3)
+            assertFalse("Unprotected oldest img_a should be evicted", File(dir, "img_a.img").exists())
+            assertTrue("Protected img_b must stay", File(dir, "img_b.img").exists())
+
+            val sameBytes = cache.newTempFile("b_same").also {
+                writeSampleJpeg(it, 640, 360, 0xFF502010.toInt(), 0xFF804020.toInt(), quality = 90)
+            }
+            val v2Same = cache.commitDownloadedImageDetailed(sameBytes, "img_b.img")
+            assertEquals(v2!!.contentVersion, v2Same!!.contentVersion)
+
+            val newBytes = cache.newTempFile("b_new").also {
+                writeSampleJpeg(it, 640, 360, 0xFF991122.toInt(), 0xFF11AAFF.toInt(), quality = 90)
+            }
+            val v2Changed = cache.commitDownloadedImageDetailed(newBytes, "img_b.img")
+            assertTrue(v2Changed!!.contentVersion != v2.contentVersion)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun m611g_repositoryPreloadsAtMostOneNextHydratesExpiredOfflineAndIsolatesCorruptEntry() {
+        val cfgDir = Files.createTempDirectory("m611g-cfg").toFile()
+        val cacheDir = Files.createTempDirectory("m611g-repo").toFile()
+        try {
+            val storage = CoverConfigStorage(cfgDir)
+            storage.save(CoverConfig(musicQueries = listOf("one")))
+            val cache = CoverDiskCache(cacheDir)
+            val downloaded = CopyOnWriteArrayList<String>()
+            var nowMs = 1_000_000L
+
+            val json12 = (1..12).joinToString(",") {
+                """{"collectionId":$it,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/item$it/100x100bb.jpg"}"""
+            }
+            val transport = FakeTransport(
+                textHandler = { _, _ -> HttpResult.Ok("""{"results":[$json12]}""") },
+                downloadHandler = { url, dest ->
+                    downloaded.add(url)
+                    writeSampleJpeg(dest, 400, 400, 0xFF102030.toInt(), (0xFF000000.toInt() or (url.hashCode() and 0xFFFFFF)), quality = 85)
+                    HttpResult.Ok(dest.length())
+                }
+            )
+            val repo = DynamicCoverRepository(
+                configStorage = storage,
+                diskCache = cache,
+                transport = transport,
+                mainHandler = null,
+                nowMsProvider = { nowMs }
+            )
+            assertTrue(repo.awaitIdleForTest())
+
+            val req1 = HeroRequestKey("home", "local:yt_music", "ru", "DE", 1L)
+            repo.requestForFocus(req1)
+            assertTrue(repo.awaitIdleForTest())
+            assertEquals("Expected strictly 2 downloads (current + 1 next), got $downloaded", 2, downloaded.size)
+            val snap = repo.peekPool("home", CoverProviderKind.YOUTUBE_MUSIC, "ru", "GLOBAL")!!
+            assertEquals(12, snap.entries.size)
+            assertEquals(2, snap.entries.count { it.ready })
+            assertTrue(snap.entries[0].ready && snap.entries[1].ready)
+            assertFalse(snap.entries[2].ready)
+
+            val file1 = repo.peekResolvedCoverForEntry("home", "local:yt_music", "ru", "GLOBAL", "music:1")!!.file
+            repo.invalidateMemoryForFile(file1.name)
+            assertTrue(repo.awaitIdleForTest())
+            assertNull(repo.peekResolvedCoverForEntry("home", "local:yt_music", "ru", "GLOBAL", "music:1"))
+            assertNotNull(repo.peekResolvedCoverForEntry("home", "local:yt_music", "ru", "GLOBAL", "music:2"))
+            repo.shutdown()
+
+            nowMs += 48 * 3_600_000L
+            val offlineTransport = FakeTransport(
+                textHandler = { _, _ -> throw AssertionError("No network allowed offline") },
+                downloadHandler = { _, _ -> throw AssertionError("No download allowed offline") }
+            )
+            val offlineRepo = DynamicCoverRepository(
+                configStorage = storage,
+                diskCache = cache,
+                transport = offlineTransport,
+                mainHandler = null,
+                networkAllowed = { false },
+                nowMsProvider = { nowMs }
+            )
+            assertTrue(offlineRepo.awaitIdleForTest())
+            offlineRepo.requestForFocus(HeroRequestKey("home", "local:yt_music", "ru", "DE", 2L))
+            assertTrue(offlineRepo.awaitIdleForTest())
+            assertEquals("music:2", offlineRepo.peekResolvedCover("home", "local:yt_music", "ru", "GLOBAL")?.entryId)
+            offlineRepo.shutdown()
+        } finally {
+            cfgDir.deleteRecursively()
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun m611g_forceRefreshDetectsReplacedBytesAndLeavesUnchangedVersion() {
+        val cfgDir = Files.createTempDirectory("m611g-ver-cfg").toFile()
+        val cacheDir = Files.createTempDirectory("m611g-ver-cache").toFile()
+        try {
+            val storage = CoverConfigStorage(cfgDir)
+            storage.save(CoverConfig(musicQueries = listOf("one")))
+            val cache = CoverDiskCache(cacheDir)
+            var colorToggle = false
+            val transport = FakeTransport(
+                textHandler = { _, _ ->
+                    HttpResult.Ok("""{"results":[{"collectionId":7,"artworkUrl100":"https://is1-ssl.mzstatic.com/image/thumb/same/100x100bb.jpg"}]}""")
+                },
+                downloadHandler = { _, dest ->
+                    val c = if (colorToggle) 0xFFEE2233.toInt() else 0xFF1155CC.toInt()
+                    writeSampleJpeg(dest, 400, 400, c, 0xFF000000.toInt(), quality = 90)
+                    HttpResult.Ok(dest.length())
+                }
+            )
+            val repo = DynamicCoverRepository(storage, cache, transport, mainHandler = null)
+            assertTrue(repo.awaitIdleForTest())
+            val req = HeroRequestKey("home", "local:yt_music", "ru", "DE", 1L)
+            repo.requestForFocus(req, selectedEntryId = "music:7")
+            assertTrue(repo.awaitIdleForTest())
+            val v1 = repo.peekResolvedCoverForEntry("home", "local:yt_music", "ru", "GLOBAL", "music:7")!!.contentVersion
+            assertTrue(v1.isNotEmpty())
+
+            repo.requestForFocus(req, forceRefresh = true, selectedEntryId = "music:7")
+            assertTrue(repo.awaitIdleForTest())
+            val vSame = repo.peekResolvedCoverForEntry("home", "local:yt_music", "ru", "GLOBAL", "music:7")!!.contentVersion
+            assertEquals(v1, vSame)
+
+            colorToggle = true
+            repo.requestForFocus(req, forceRefresh = true, selectedEntryId = "music:7")
+            assertTrue(repo.awaitIdleForTest())
+            val vChanged = repo.peekResolvedCoverForEntry("home", "local:yt_music", "ru", "GLOBAL", "music:7")!!.contentVersion
+            assertTrue("Expected contentVersion change on byte replacement", vChanged != v1)
+            repo.shutdown()
+        } finally {
+            cfgDir.deleteRecursively()
+            cacheDir.deleteRecursively()
+        }
+    }
+
     companion object {
         private fun writeSampleJpeg(file: File, w: Int, h: Int, c0: Int, c1: Int, quality: Int = 85) {
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

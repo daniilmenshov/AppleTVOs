@@ -189,4 +189,45 @@ class M611eCoverAsyncTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun rateLimit429SkipsFallbackDownloadsDuringCooldown() {
+        val root = Files.createTempDirectory("m611g-429").toFile()
+        val cache = CoverDiskCache(File(root, "cache"))
+        val textCalls = java.util.concurrent.atomic.AtomicInteger()
+        val downloads = java.util.concurrent.atomic.AtomicInteger()
+        var nowMs = 5_000L
+        val transport = object : CoverHttpTransport {
+            override fun getText(url: String, headers: Map<String, String>): HttpResult<String> {
+                textCalls.incrementAndGet()
+                return HttpResult.RateLimited(60L)
+            }
+            override fun downloadToFile(url: String, headers: Map<String, String>, destTmp: File, maxBytes: Long): HttpResult<Long> {
+                downloads.incrementAndGet()
+                return HttpResult.NetworkError("unexpected")
+            }
+        }
+        val repo = DynamicCoverRepository(
+            CoverConfigStorage(File(root, "config")), cache, transport,
+            mainHandler = null, nowMsProvider = { nowMs }
+        )
+        try {
+            assertTrue(repo.awaitIdleForTest())
+            val key = HeroRequestKey("home", "local:yt_music", "ru", "DE", 1)
+            repo.requestForFocus(key)
+            assertTrue(repo.awaitIdleForTest())
+            assertTrue(repo.isProviderCoolingDown(CoverProviderKind.YOUTUBE_MUSIC))
+            assertEquals(1, textCalls.get())
+            assertEquals(0, downloads.get())
+
+            // Within cooldown window (advance 10s < 60s), zero fallback requests may fire.
+            nowMs += 10_000L
+            repo.requestForFocus(key.copy(revision = 2), selectedEntryId = "music:2")
+            assertTrue(repo.awaitIdleForTest())
+            assertEquals("Must not call provider during 429 cooldown", 1, textCalls.get())
+            assertEquals(0, downloads.get())
+        } finally {
+            repo.shutdown()
+            root.deleteRecursively()
+        }
+    }
 }

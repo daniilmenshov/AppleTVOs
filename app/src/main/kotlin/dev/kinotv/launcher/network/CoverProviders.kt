@@ -117,7 +117,7 @@ class TmdbNetflixProvider(
 
     companion object {
         const val ATTRIBUTION = "TMDB · JustWatch"
-        private const val MAX_ITEMS = 10
+        private const val MAX_ITEMS = 12
     }
 }
 
@@ -263,7 +263,7 @@ class YouTubeCoversProvider(
 
     companion object {
         const val ATTRIBUTION = "YouTube"
-        private const val MAX_ITEMS = 10
+        private const val MAX_ITEMS = 12
         private const val MAX_CHANNELS_PER_FETCH = 4
 
         /**
@@ -346,7 +346,7 @@ class GlobalMusicCoversProvider(
 
     companion object {
         const val ATTRIBUTION = "iTunes Search"
-        private const val MAX_ITEMS = 10
+        private const val MAX_ITEMS = 12
         private const val MAX_QUERIES_PER_FETCH = 6
 
         internal fun upgradeArtworkUrl(artworkUrl100: String): String =
