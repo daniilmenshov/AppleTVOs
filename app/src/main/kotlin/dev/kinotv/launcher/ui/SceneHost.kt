@@ -56,7 +56,8 @@ class SceneHost(
     private val strFmt: (String, Array<Any>) -> String,
     resolveDrawable: (Item) -> Pair<Drawable?, Boolean>,
     imageCache: ImageCache = ImageCache(),
-    iconLoader: AppIconLoader = AppIconLoader(context, imageCache, queryPackageManager = false)
+    iconLoader: AppIconLoader = AppIconLoader(context, imageCache, queryPackageManager = false),
+    private val coverRepository: dev.kinotv.launcher.network.DynamicCoverRepository? = null
 ) {
     private enum class ScreenSlot {
         SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, RECENTS, SEARCH, CONTROL, PROFILE_PICKER, AVATAR_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
@@ -81,7 +82,9 @@ class SceneHost(
     private val controlScreen = Control(context, stage, heroView.glass, str, strFmt)
     private val profilePickerScreen = ProfilePicker(context, stage, str)
     private val avatarPickerScreen = AvatarPicker(context, stage, heroView.glass, str, strFmt)
-    private val preferencesScreen = Preferences(context, stage, str, strFmt)
+    private val preferencesScreen = Preferences(context, stage, str, strFmt) {
+        coverRepository?.summary() ?: dev.kinotv.launcher.network.CoverSettingsSummary()
+    }
     private val recoveryScreen = Recovery(context, stage, str)
     private val receiverScreen = ReceiverStatus(context, stage, str)
     private val sheet = Sheet(context, stage)
@@ -217,6 +220,13 @@ class SceneHost(
         // Keep glass coordinates in sync with the current layout after asynchronous loads.
         heroView.onBitmapChanged = { bmp ->
             refreshVisibleGlassBackdrops(bmp)
+        }
+        heroView.onCorruptCover = { file ->
+            coverRepository?.invalidateMemoryForFile(file.name)
+            try {
+                file.delete()
+            } catch (_: Throwable) {
+            }
         }
 
         hideAllInitial()
@@ -392,12 +402,17 @@ class SceneHost(
                 visualKind = showcase.visualKind,
                 emblemItem = emblemItem,
                 emblemItemId = showcase.emblemItemId,
-                requestKey = showcase.requestKey?.raw ?: showcase.showcaseKey
+                requestKey = showcase.requestKey?.raw ?: showcase.showcaseKey,
+                localCoverFile = showcase.localCoverFile,
+                localCoverAspect = showcase.localCoverAspect
             ),
             reduceMotion = app.reduceMotion,
             systemAnimatorScale = sysScale,
             forceImmediate = snapAnimations
         )
+        if (activeRoute == RouteId.S02 && !snapAnimations) {
+            showcase.requestKey?.let { reqKey -> coverRepository?.requestForFocus(reqKey) }
+        }
         val heroBmp = heroView.currentBackdropBitmap()
 
         val disableBlur = model.disableBlur || heroView.isMemoryBlurDisabled

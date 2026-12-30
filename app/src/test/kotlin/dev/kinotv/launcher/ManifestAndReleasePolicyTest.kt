@@ -100,7 +100,7 @@ class ManifestAndReleasePolicyTest {
         assertTrue("receiverLab must register the launcher boot receiver", mf.contains(".system.BootCompletedReceiver"))
         assertTrue("boot receiver is private to the package", mf.contains("android:exported=\"false\""))
         assertTrue("boot receiver listens only for full boot", mf.contains("android.intent.action.BOOT_COMPLETED"))
-        assertFalse("receiverLab must not declare INTERNET", mf.contains("android.permission.INTERNET"))
+        assertTrue("receiverLab opts into HTTPS-only INTERNET for M6.11b dynamic covers", mf.contains("android.permission.INTERNET"))
         assertFalse("receiverLab must not declare CATEGORY_HOME", mf.contains("CATEGORY_HOME"))
         assertFalse("receiverLab must not declare SYSTEM_ALERT_WINDOW", mf.contains("SYSTEM_ALERT_WINDOW"))
     }

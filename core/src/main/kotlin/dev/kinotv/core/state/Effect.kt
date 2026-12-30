@@ -50,4 +50,8 @@ sealed interface Effect {
     data object ImportCustomFontFromFolder : Effect
     data object PickCustomFontFile : Effect
     data object ResetCustomFont : Effect
+    data class ToggleCoverSource(val source: String) : Effect
+    data object ImportCoverConfig : Effect
+    data object RefreshDynamicCovers : Effect
+    data object ClearCoverCache : Effect
 }

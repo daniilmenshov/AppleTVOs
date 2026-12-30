@@ -166,6 +166,7 @@ class KinoReducer(
                     listOf(Effect.ShowToast("font_not_found", 4000L))
                 )
             }
+            is Action.CoverStatusUpdated -> Transition(s.copy(coverRevision = a.revision))
             is Action.StartupFailure -> onStartupFailure(s, a.elapsedMs, a.reason)
             is Action.DebugOpenScenario -> onDebugOpenScenario(s, a.screenId)
         }
@@ -2545,6 +2546,17 @@ class KinoReducer(
                 when (valIdx) {
                     0 -> openRoute(s, RouteId.S14, "row0")
                     1 -> Transition(s, listOf(Effect.RefreshReceiver))
+                    else -> Transition(s)
+                }
+            }
+            13 -> { // Dynamic Covers & Sources
+                when (valIdx) {
+                    0 -> Transition(s, listOf(Effect.ToggleCoverSource("tmdb")))
+                    1 -> Transition(s, listOf(Effect.ToggleCoverSource("youtube")))
+                    2 -> Transition(s, listOf(Effect.ToggleCoverSource("music")))
+                    3 -> Transition(s, listOf(Effect.ImportCoverConfig))
+                    4 -> Transition(s, listOf(Effect.RefreshDynamicCovers))
+                    5 -> Transition(s, listOf(Effect.ClearCoverCache))
                     else -> Transition(s)
                 }
             }
@@ -4965,6 +4977,7 @@ class KinoReducer(
         10 -> 2 // Refresh network status / Open Fire TV Network Settings
         11 -> 1 // Open Fire TV Controllers & Bluetooth
         12 -> 2 // Open AirPlay Receiver S14 / Refresh receiver status
+        13 -> 6 // TMDB, YouTube, Music toggles / Import / Refresh / Clear Cache
         else -> 0
     }
 
@@ -5066,7 +5079,7 @@ class KinoReducer(
         private const val S05C_ROW_COUNT = 2
         private const val S09_ROW_COUNT = 6
         private const val S09_VISIBLE_ROWS = 5
-        private const val S11_ROW_COUNT = 13
+        private const val S11_ROW_COUNT = 14
         private val S10B_ROWS = arrayOf(
             intArrayOf(0, 1, 8, 9),
             intArrayOf(2, 3, 4, 5, 6, 7),

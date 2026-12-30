@@ -412,4 +412,21 @@
     <string name="settings_airplay_hint">Управление встроенным приёмником AirPlay без создания второй службы.</string>
     <string name="settings_airplay_open">Настройки приёмника AirPlay</string>
     <string name="settings_airplay_refresh">Обновить состояние приёмника</string>
+
+    <!-- M6.11b Dynamic Covers & Sources -->
+    <string name="settings_row_covers">Обложки и источники</string>
+    <string name="settings_covers_hint">Источники: TMDB, JustWatch, YouTube, iTunes · Кэш: %1$s</string>
+    <string name="settings_sec_cover_sources">ИСТОЧНИКИ ОБЛОЖЕК</string>
+    <string name="settings_sec_cover_manage">КОНФИГ И КЭШ</string>
+    <string name="settings_cover_netflix">Netflix (TMDB)</string>
+    <string name="settings_cover_youtube">YouTube (каналы)</string>
+    <string name="settings_cover_music">YouTube Music (мир)</string>
+    <string name="settings_cover_no_key">Нет ключа</string>
+    <string name="settings_covers_import">Загрузить из covers/</string>
+    <string name="settings_covers_refresh">Обновить обложки сейчас</string>
+    <string name="settings_covers_clear_cache">Очистить кэш обложек</string>
+    <string name="toast_covers_imported">Конфиг обложек загружен</string>
+    <string name="toast_covers_not_found">Файл covers/covers.json не найден</string>
+    <string name="toast_covers_refreshed">Обновление обложек запущено</string>
+    <string name="toast_covers_cleared">Кэш обложек очищен</string>
 </resources>

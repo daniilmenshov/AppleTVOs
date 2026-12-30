@@ -16,11 +16,13 @@ import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.ItemId
 import dev.kinotv.launcher.R
 import dev.kinotv.launcher.storage.AppIconLoader
+import dev.kinotv.launcher.storage.CoverAspect
 import dev.kinotv.launcher.storage.ImageCache
 import dev.kinotv.launcher.storage.MediaWorkPool
 import dev.kinotv.launcher.ui.HeroVisualKind
 import dev.kinotv.launcher.ui.Motion
 import dev.kinotv.launcher.ui.Theme
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -43,7 +45,9 @@ class HeroView(
         val visualKind: HeroVisualKind = HeroVisualKind.WALLPAPER,
         val emblemItem: Item? = null,
         val emblemItemId: ItemId? = null,
-        val requestKey: String = cacheKey
+        val requestKey: String = cacheKey,
+        val localCoverFile: File? = null,
+        val localCoverAspect: CoverAspect? = null
     )
 
     private val appContext = context.applicationContext ?: context
@@ -96,6 +100,7 @@ class HeroView(
     private var lastH = 0
 
     var onBitmapChanged: ((Bitmap?) -> Unit)? = null
+    var onCorruptCover: ((File) -> Unit)? = null
 
     fun currentHeroBitmap(): Bitmap? = currentBitmap
 
@@ -253,7 +258,7 @@ class HeroView(
 
         MediaWorkPool.submit {
             if (!loadRequests.isCurrent(gen)) return@submit
-            val decoded = HeroBackdropRenderer.render(appContext, spec, iconLoader)
+            val decoded = HeroBackdropRenderer.render(appContext, spec, iconLoader, onCorruptCover)
             // A different wallpaper may have won while decode was running. Never let stale work
             // enter the image cache or reach the main-thread apply callback.
             if (!loadRequests.isCurrent(gen)) {

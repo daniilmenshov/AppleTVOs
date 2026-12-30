@@ -8,7 +8,8 @@ class UiBinder(
     private val reducer: KinoReducer,
     internal var timeProvider: () -> String,
     internal var dateProvider: () -> String,
-    private val blurDisabledProvider: () -> Boolean = { false }
+    private val blurDisabledProvider: () -> Boolean = { false },
+    private val coverLookup: ((profileId: String, appKey: String, locale: String, region: String) -> ResolvedDiskCover?)? = null
 ) {
     private var lastRoute: String? = null
 
@@ -18,7 +19,8 @@ class UiBinder(
             reducer = reducer,
             timeText = timeProvider(),
             dateText = dateProvider(),
-            disableBlur = blurDisabledProvider()
+            disableBlur = blurDisabledProvider(),
+            coverLookup = coverLookup
         )
         val routeChanged = lastRoute != state.top.id
         lastRoute = state.top.id

@@ -185,7 +185,8 @@ data class UiState(
     val originDockItemAvailable: Boolean = false,
     val customFontName: String? = null,
     val pendingProfileName: String? = null,
-    val pendingProfileId: String? = null
+    val pendingProfileId: String? = null,
+    val coverRevision: Long = 0L
 ) {
     val top: Frame
         get() = stack.lastOrNull() ?: Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))

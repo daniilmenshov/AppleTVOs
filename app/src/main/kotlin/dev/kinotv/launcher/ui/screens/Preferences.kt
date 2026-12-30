@@ -27,10 +27,11 @@ import dev.kinotv.launcher.ui.widgets.AvatarCircleView
 import dev.kinotv.launcher.ui.widgets.ClockView
 import dev.kinotv.launcher.ui.widgets.SettingsEmblemView
 import dev.kinotv.launcher.ui.widgets.TileView
+import dev.kinotv.launcher.network.CoverSettingsSummary
 import kotlin.math.roundToInt
 
 internal object PreferencesGeometry {
-    const val S11_ROW_COUNT = 13
+    const val S11_ROW_COUNT = 14
     const val S11_VISIBLE_ROWS = 8
     const val S12_ROW_COUNT = 6
     const val PLATE_BOTTOM = 994
@@ -54,7 +55,8 @@ class Preferences(
     private val context: Context,
     private val stage: StageLayout,
     private val str: (String) -> String,
-    private val strFmt: (String, Array<Any>) -> String
+    private val strFmt: (String, Array<Any>) -> String,
+    private val coverSummaryProvider: () -> CoverSettingsSummary = { CoverSettingsSummary() }
 ) {
     private val matteBackdrop = LightMatteBackdropView(context)
     private val title = ClockView.LabelView(context).apply {
@@ -289,7 +291,7 @@ class Preferences(
                 }
             }
             11 -> emblem.iconDrawable = iconBluetooth
-            else -> {
+            12 -> {
                 emblem.iconDrawable = iconAirplay
                 emblem.statusDotColor = when (state.receiverStatus.state) {
                     ReceiverConnectionState.STREAMING,
@@ -302,7 +304,13 @@ class Preferences(
                     else -> null
                 }
             }
+            else -> emblem.iconDrawable = iconSaver
         }
+    }
+
+    private fun formatCacheSize(bytes: Long): String {
+        val mib = bytes / (1024.0 * 1024.0)
+        return if (mib < 0.1) "0.0 MiB" else String.format(java.util.Locale.US, "%.1f MiB", mib)
     }
 
     private fun bindS11(
@@ -328,7 +336,8 @@ class Preferences(
             str("settings_row_font"),
             str("settings_row_wifi"),
             str("settings_row_bluetooth"),
-            str("settings_row_airplay")
+            str("settings_row_airplay"),
+            str("settings_row_covers")
         )
         val activeRow = state.settingsDetailRow.coerceIn(0, labels.lastIndex)
         title.text = if (inSubpage) labels[activeRow] else str("settings_title")
@@ -338,6 +347,7 @@ class Preferences(
         val netText = networkLabel(state)
         val rxText = receiverLabel(state)
         val bootText = str(if (BootLaunchPreference.isEnabled(context)) "state_on" else "state_off")
+        val coverSummary = coverSummaryProvider()
 
         // Left hint & optional spinner for active row
         hint.visibility = View.VISIBLE
@@ -362,7 +372,8 @@ class Preferences(
             9 -> if (customName != null) strFmt("settings_font_hint_custom", arrayOf(customName)) else str("settings_font_hint_inter")
             10 -> str("settings_wifi_hint")
             11 -> str("settings_bt_hint")
-            else -> str("settings_airplay_hint")
+            12 -> str("settings_airplay_hint")
+            else -> strFmt("settings_covers_hint", arrayOf(formatCacheSize(coverSummary.cacheBytes)))
         }
 
         val showSpinner = (activeRow == 10 && state.networkConnected == null) ||
@@ -404,6 +415,7 @@ class Preferences(
                     9 -> customName ?: "Inter"
                     10 -> netText
                     12 -> rxText
+                    13 -> "${coverSummary.activeSourceCount}/3"
                     else -> null
                 }
                 r.trailingChevron = actualIdx != 6
@@ -498,6 +510,35 @@ class Preferences(
                     ValueSpec(str("settings_airplay_refresh"))
                 )
             )
+            13 -> {
+                val on = str("state_on")
+                val off = str("state_off")
+                val noKey = str("settings_cover_no_key")
+                val tmdbBadge = when {
+                    !coverSummary.tmdbEnabled -> off
+                    !coverSummary.hasTmdbKey -> noKey
+                    else -> on
+                }
+                val ytBadge = when {
+                    !coverSummary.youtubeEnabled -> off
+                    !coverSummary.hasYoutubeKey -> noKey
+                    coverSummary.youtubeChannelCount > 0 -> "$on · ${coverSummary.youtubeChannelCount}"
+                    else -> on
+                }
+                val musicBadge = if (coverSummary.musicEnabled) on else off
+                listOf(
+                    str("settings_sec_cover_sources") to listOf(
+                        ValueSpec(str("settings_cover_netflix"), badge = tmdbBadge),
+                        ValueSpec(str("settings_cover_youtube"), badge = ytBadge),
+                        ValueSpec(str("settings_cover_music"), badge = musicBadge)
+                    ),
+                    str("settings_sec_cover_manage") to listOf(
+                        ValueSpec(str("settings_covers_import"), chevron = true),
+                        ValueSpec(str("settings_covers_refresh")),
+                        ValueSpec(str("settings_covers_clear_cache"), badge = formatCacheSize(coverSummary.cacheBytes))
+                    )
+                )
+            }
             else -> emptyList()
         }
 

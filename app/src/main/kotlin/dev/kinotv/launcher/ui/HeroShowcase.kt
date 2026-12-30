@@ -1,6 +1,8 @@
 package dev.kinotv.launcher.ui
 
 import dev.kinotv.core.model.Layout
+import dev.kinotv.launcher.storage.CoverAspect
+import java.io.File
 
 /**
  * Request identity capturing every dimension that determines a hero showcase frame (M6.11a/M6.11b).
@@ -18,8 +20,16 @@ data class HeroRequestKey(
 enum class HeroVisualKind {
     WALLPAPER,
     LOCAL_SHOWCASE,
-    APP_EMBLEM
+    APP_EMBLEM,
+    DYNAMIC_COVER
 }
+
+data class ResolvedDiskCover(
+    val file: File,
+    val aspect: CoverAspect,
+    val attribution: String,
+    val entryId: String
+)
 
 /**
  * Local 16:9 showcase pools and built-in emblem classification (zero network, zero keys).

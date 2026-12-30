@@ -9,6 +9,8 @@ import dev.kinotv.core.model.Layout
 import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.UiState
 import dev.kinotv.core.state.KinoReducer
+import dev.kinotv.launcher.storage.CoverAspect
+import java.io.File
 
 data class HeroShowcasePresentation(
     val wallpaperId: String,
@@ -17,7 +19,9 @@ data class HeroShowcasePresentation(
     val visualKind: HeroVisualKind = HeroVisualKind.WALLPAPER,
     val showcaseKey: String = wallpaperId,
     val emblemItemId: ItemId? = null,
-    val requestKey: HeroRequestKey? = null
+    val requestKey: HeroRequestKey? = null,
+    val localCoverFile: File? = null,
+    val localCoverAspect: CoverAspect? = null
 )
 
 data class RenderModel(
@@ -66,13 +70,14 @@ object RenderModelMapper {
     )
 
     /**
-     * Maps settled S02 focus (state.heroKey) to a synchronized wallpaper/showcase/emblem presentation.
+     * Maps settled S02 focus (state.heroKey) to a synchronized wallpaper/showcase/emblem/dynamic-cover presentation.
      * When overlays (S05/S05b/S05c/S06b/S09/S13/S15/S17/S25/S25b) open above S02 or S03, preserves
-     * the underlying showcase instead of snapping back to the profile default (REVIEW-M31, M6.11a).
+     * the underlying showcase instead of snapping back to the profile default (REVIEW-M31, M6.11a/b).
      */
     fun resolveHeroShowcase(
         state: UiState,
-        itemsById: Map<ItemId, Item>
+        itemsById: Map<ItemId, Item>,
+        coverLookup: ((profileId: String, appKey: String, locale: String, region: String) -> ResolvedDiskCover?)? = null
     ): HeroShowcasePresentation {
         val profile = state.activeLayout.currentProfile()
         val profileWp = profile.wallpaper
@@ -98,6 +103,22 @@ object RenderModelMapper {
                         region = LocalHeroShowcase.DEFAULT_REGION,
                         revision = state.heroRevision
                     )
+                    val diskCover = coverLookup?.invoke(profile.id, key, state.activeLayout.locale, LocalHeroShowcase.DEFAULT_REGION)
+                    if (diskCover != null) {
+                        val baseWp = LocalHeroShowcase.resolveLocalWallpaper(key)
+                            ?: LocalHeroShowcase.fallbackWallpaperForEmblem(key, profileWp)
+                        return HeroShowcasePresentation(
+                            wallpaperId = baseWp,
+                            titleKey = null,
+                            fallbackTitle = null,
+                            visualKind = HeroVisualKind.DYNAMIC_COVER,
+                            showcaseKey = "cover:$key:${diskCover.entryId}",
+                            emblemItemId = ItemId(key),
+                            requestKey = reqKey,
+                            localCoverFile = diskCover.file,
+                            localCoverAspect = diskCover.aspect
+                        )
+                    }
                     when {
                         LocalHeroShowcase.hasLocalShowcase(key) -> {
                             val wp = LocalHeroShowcase.resolveLocalWallpaper(key) ?: profileWp
@@ -136,12 +157,13 @@ object RenderModelMapper {
         reducer: KinoReducer,
         timeText: String,
         dateText: String,
-        disableBlur: Boolean = false
+        disableBlur: Boolean = false,
+        coverLookup: ((profileId: String, appKey: String, locale: String, region: String) -> ResolvedDiskCover?)? = null
     ): RenderModel {
         val itemsById = projectionCache.itemsById(state)
         val baseApp = state.activeLayout.appearance
         val effectiveApp = baseApp.copy(fontScale = state.effectiveFontScale())
-        val hero = resolveHeroShowcase(state, itemsById)
+        val hero = resolveHeroShowcase(state, itemsById, coverLookup)
         return RenderModel(
             state = state,
             itemsById = itemsById,

@@ -33,6 +33,7 @@ class HomeActivity : Activity() {
     private lateinit var remoteAdapter: RemoteAdapter
     private lateinit var packageObserver: PackageObserver
     private lateinit var startupGuard: StartupGuard
+    private var coverRepository: dev.kinotv.launcher.network.DynamicCoverRepository? = null
 
     private val reducer = KinoReducer()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -86,6 +87,25 @@ class HomeActivity : Activity() {
         val initialState = UiState.initial(initialLayout, appGraph.capabilities)
             .copy(customFontName = Theme.activeCustomFontName)
 
+        val coverStorage = dev.kinotv.launcher.storage.CoverConfigStorage.fromContext(applicationContext)
+        coverStorage.ensureSampleTemplate()
+        val coverDiskCache = dev.kinotv.launcher.storage.CoverDiskCache.fromContext(applicationContext)
+        lateinit var localStore: Store
+        val repo = dev.kinotv.launcher.network.DynamicCoverRepository(
+            configStorage = coverStorage,
+            diskCache = coverDiskCache,
+            mainHandler = mainHandler,
+            networkAllowed = {
+                dev.kinotv.launcher.network.DynamicCoverRepository.hasInternetPermission(applicationContext)
+            },
+            onCoverUpdated = {
+                if (!isDestroyed) {
+                    localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                }
+            }
+        )
+        coverRepository = repo
+
         sceneHost = SceneHost(
             context = this,
             stage = stage,
@@ -93,17 +113,18 @@ class HomeActivity : Activity() {
             strFmt = ::resolveStringFormat,
             resolveDrawable = appGraph.resolveDrawable,
             imageCache = appGraph.imageCache,
-            iconLoader = appGraph.iconLoader
+            iconLoader = appGraph.iconLoader,
+            coverRepository = repo
         )
         uiBinder = UiBinder(
             sceneHost = sceneHost,
             reducer = reducer,
             timeProvider = appGraph.timeStringProvider,
             dateProvider = appGraph.dateStringProvider,
-            blurDisabledProvider = { appGraph.imageCache.blurDisabledDueToMemory }
+            blurDisabledProvider = { appGraph.imageCache.blurDisabledDueToMemory },
+            coverLookup = repo::peekResolvedCover
         )
 
-        lateinit var localStore: Store
         effectRunner = EffectRunner(
             stateStore = appGraph.stateStore,
             catalog = appGraph.catalog,
@@ -128,12 +149,46 @@ class HomeActivity : Activity() {
             onPickProfilePhoto = ::startPickProfilePhoto,
             onImportCustomFontFromFolder = ::importCustomFontFromFolder,
             onPickCustomFontFile = ::startPickCustomFontFile,
-            onResetCustomFont = ::resetCustomFont
+            onResetCustomFont = ::resetCustomFont,
+            onToggleCoverSource = { source ->
+                repo.toggleSource(source)
+                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+            },
+            onImportCoverConfig = {
+                Thread {
+                    val res = repo.importDropInConfig()
+                    mainHandler.post {
+                        if (isDestroyed) return@post
+                        localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                        if (res.imported) {
+                            repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale)
+                            showTransientCoverToast("toast_covers_imported")
+                        } else {
+                            showTransientCoverToast("toast_covers_not_found")
+                        }
+                    }
+                }.start()
+            },
+            onRefreshDynamicCovers = {
+                repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale)
+                showTransientCoverToast("toast_covers_refreshed")
+            },
+            onClearCoverCache = {
+                Thread {
+                    repo.clearCache()
+                    mainHandler.post {
+                        if (isDestroyed) return@post
+                        localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                        showTransientCoverToast("toast_covers_cleared")
+                    }
+                }.start()
+            }
         )
         localStore = Store(
             initialState = initialState,
             reducer = reducer,
             onStateChanged = { state ->
+                repo.setActiveProfile(state.activeLayout.activeProfile)
                 val bindStartNs = SystemClock.elapsedRealtimeNanos()
                 uiBinder.bind(state, snapAnimations = !state.isResumed)
                 LaunchMetrics.recordUiBind(SystemClock.elapsedRealtimeNanos() - bindStartNs)
@@ -242,6 +297,7 @@ class HomeActivity : Activity() {
         mainHandler.removeCallbacks(minuteTickRunnable)
         remoteAdapter.cancelAll()
         sceneHost.cancelAnimations()
+        coverRepository?.shutdown()
         effectRunner.shutdown()
         super.onDestroy()
     }
@@ -407,6 +463,12 @@ class HomeActivity : Activity() {
         Theme.reloadFonts(applicationContext)
         store.dispatch(Action.CustomFontChanged(null, showToast = true))
         invalidateStageRecursive()
+    }
+
+    private fun showTransientCoverToast(messageKey: String) {
+        val reqId = store.state.nextRequestId
+        android.widget.Toast.makeText(this, resolveString(messageKey), android.widget.Toast.LENGTH_SHORT).show()
+        if (reqId < 0) return
     }
 
     private fun invalidateStageRecursive() {

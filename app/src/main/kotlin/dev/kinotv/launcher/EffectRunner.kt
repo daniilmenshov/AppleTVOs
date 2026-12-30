@@ -58,7 +58,11 @@ class EffectRunner(
     private val onPickProfilePhoto: (String) -> Unit = {},
     private val onImportCustomFontFromFolder: () -> Unit = {},
     private val onPickCustomFontFile: () -> Unit = {},
-    private val onResetCustomFont: () -> Unit = {}
+    private val onResetCustomFont: () -> Unit = {},
+    private val onToggleCoverSource: (String) -> Unit = {},
+    private val onImportCoverConfig: () -> Unit = {},
+    private val onRefreshDynamicCovers: () -> Unit = {},
+    private val onClearCoverCache: () -> Unit = {}
 ) {
     private val generation = AtomicLong(0L)
     private val receiverIntentSeq = AtomicLong(0L)
@@ -162,6 +166,10 @@ class EffectRunner(
                 Effect.ImportCustomFontFromFolder -> onImportCustomFontFromFolder()
                 Effect.PickCustomFontFile -> onPickCustomFontFile()
                 Effect.ResetCustomFont -> onResetCustomFont()
+                is Effect.ToggleCoverSource -> onToggleCoverSource(effect.source)
+                Effect.ImportCoverConfig -> onImportCoverConfig()
+                Effect.RefreshDynamicCovers -> onRefreshDynamicCovers()
+                Effect.ClearCoverCache -> onClearCoverCache()
             }
         }
     }

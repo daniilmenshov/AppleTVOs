@@ -412,4 +412,21 @@
     <string name="settings_airplay_hint">Steuerung des integrierten AirPlay-Empfängers über den vorhandenen Dienst.</string>
     <string name="settings_airplay_open">AirPlay-Empfänger öffnen</string>
     <string name="settings_airplay_refresh">Empfängerstatus aktualisieren</string>
+
+    <!-- M6.11b Dynamic Covers & Sources -->
+    <string name="settings_row_covers">Cover &amp; Quellen</string>
+    <string name="settings_covers_hint">Quellen: TMDB, JustWatch, YouTube, iTunes · Cache: %1$s</string>
+    <string name="settings_sec_cover_sources">COVER-QUELLEN</string>
+    <string name="settings_sec_cover_manage">KONFIGURATION &amp; CACHE</string>
+    <string name="settings_cover_netflix">Netflix (TMDB)</string>
+    <string name="settings_cover_youtube">YouTube (Kanäle)</string>
+    <string name="settings_cover_music">YouTube Music (Global)</string>
+    <string name="settings_cover_no_key">Kein Schlüssel</string>
+    <string name="settings_covers_import">Aus covers/ laden</string>
+    <string name="settings_covers_refresh">Cover jetzt aktualisieren</string>
+    <string name="settings_covers_clear_cache">Cover-Cache leeren</string>
+    <string name="toast_covers_imported">Cover-Konfiguration geladen</string>
+    <string name="toast_covers_not_found">covers/covers.json nicht gefunden</string>
+    <string name="toast_covers_refreshed">Cover-Aktualisierung gestartet</string>
+    <string name="toast_covers_cleared">Cover-Cache geleert</string>
 </resources>

@@ -14,15 +14,18 @@ import android.graphics.RectF
 import android.graphics.Shader
 import dev.kinotv.launcher.R
 import dev.kinotv.launcher.storage.AppIconLoader
+import dev.kinotv.launcher.storage.CoverAspect
 import dev.kinotv.launcher.ui.HeroVisualKind
 import dev.kinotv.launcher.ui.Theme
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Renders tvOS 26 studio radial backdrops with centered app emblems (matching IMG_2614.png).
+ * Renders tvOS 26 studio radial backdrops with centered app emblems (matching IMG_2614.png)
+ * and M6.11b disk-cached dynamic covers (16:9 widescreen & square album art bloom).
  * Runs strictly off the UI thread inside MediaWorkPool. Output is bounded to 1280x720 RGB_565
  * (~1.76 MiB; OOM fallback 640x360) and cached in the existing ImageCache.
  */
@@ -38,15 +41,152 @@ internal object HeroBackdropRenderer {
     fun render(
         context: Context,
         spec: HeroView.HeroSpec,
-        iconLoader: AppIconLoader?
+        iconLoader: AppIconLoader?,
+        onCorruptCover: ((File) -> Unit)? = null
     ): Bitmap? {
         return when (spec.visualKind) {
             HeroVisualKind.WALLPAPER, HeroVisualKind.LOCAL_SHOWCASE ->
                 HeroView.decodeOrFallback(context, spec.wallpaperId)
             HeroVisualKind.APP_EMBLEM ->
                 renderEmblemBackdrop(context, spec, iconLoader)
+            HeroVisualKind.DYNAMIC_COVER ->
+                renderDynamicCover(context, spec, iconLoader, onCorruptCover)
         }
     }
+
+    private fun renderDynamicCover(
+        context: Context,
+        spec: HeroView.HeroSpec,
+        iconLoader: AppIconLoader?,
+        onCorruptCover: ((File) -> Unit)?
+    ): Bitmap? {
+        val file = spec.localCoverFile
+        if (file == null || !file.isFile || file.length() <= 0L) {
+            return HeroView.decodeOrFallback(context, spec.wallpaperId)
+        }
+        val aspect = spec.localCoverAspect ?: CoverAspect.WIDESCREEN_16_9
+        return when (aspect) {
+            CoverAspect.WIDESCREEN_16_9 -> {
+                val decoded = decodeFileCapped(file, HERO_W, HERO_H, Bitmap.Config.RGB_565)
+                if (decoded == null) {
+                    onCorruptCover?.invoke(file)
+                    return HeroView.decodeOrFallback(context, spec.wallpaperId)
+                }
+                val out = allocateRgb565() ?: return decoded
+                try {
+                    val canvas = Canvas(out)
+                    val bw = decoded.width.toFloat()
+                    val bh = decoded.height.toFloat()
+                    val scale = maxOf(out.width / bw.coerceAtLeast(1f), out.height / bh.coerceAtLeast(1f))
+                    val drawW = bw * scale
+                    val drawH = bh * scale
+                    val left = (out.width - drawW) / 2f
+                    val top = (out.height - drawH) / 2f
+                    canvas.drawBitmap(
+                        decoded,
+                        null,
+                        RectF(left, top, left + drawW, top + drawH),
+                        Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+                    )
+                    out
+                } finally {
+                    if (!decoded.isRecycled && decoded !== out) decoded.recycle()
+                }
+            }
+            CoverAspect.SQUARE_ALBUM -> {
+                val decoded = decodeFileCapped(file, 600, 600, Bitmap.Config.ARGB_8888)
+                if (decoded == null) {
+                    onCorruptCover?.invoke(file)
+                    return renderEmblemBackdrop(context, spec, iconLoader)
+                }
+                val out = allocateRgb565() ?: run {
+                    decoded.recycle()
+                    return renderEmblemBackdrop(context, spec, iconLoader)
+                }
+                try {
+                    val canvas = Canvas(out)
+                    val scale = out.width.toFloat() / HERO_W.toFloat()
+                    val cx = EMBLEM_CX * scale
+                    val cy = EMBLEM_CY * scale
+                    val seedColor = sampleAverageColor(decoded)
+                    val palette = studioRadialPalette(seedColor)
+                    drawStudioBackdrop(out, cx, cy, palette, scale)
+
+                    // Subtle enlarged translucent halo glow behind the album card
+                    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            cx, cy, 290f * scale,
+                            intArrayOf(withAlpha(seedColor, 0x56), withAlpha(seedColor, 0x1A), 0x00000000),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawCircle(cx, cy, 290f * scale, haloPaint)
+
+                    // Centered crisp Apple tvOS Music square album card (308x308, r=28)
+                    val cardSide = 308f * scale
+                    val cardRadius = 28f * scale
+                    drawShowcaseCardBitmap(canvas, decoded, cx, cy, cardSide, cardSide, cardRadius, scale)
+                    out
+                } finally {
+                    if (!decoded.isRecycled) decoded.recycle()
+                }
+            }
+        }
+    }
+
+    private fun decodeFileCapped(
+        file: File,
+        maxW: Int,
+        maxH: Int,
+        config: Bitmap.Config
+    ): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxW && bounds.outHeight / (sample * 2) >= maxH) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = config
+                inDither = true
+            }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun sampleAverageColor(bmp: Bitmap): Int {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return 0xFFA8121D.toInt()
+        var r = 0L; var g = 0L; var b = 0L; var count = 0L
+        val stepX = maxOf(1, w / 8)
+        val stepY = maxOf(1, h / 8)
+        var y = stepY / 2
+        while (y < h) {
+            var x = stepX / 2
+            while (x < w) {
+                val p = bmp.getPixel(x, y)
+                r += Color.red(p)
+                g += Color.green(p)
+                b += Color.blue(p)
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count == 0L) 0xFFA8121D.toInt() else Color.rgb((r / count).toInt(), (g / count).toInt(), (b / count).toInt())
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
     /**
      * Derives a rich dark studio 3-stop radial palette from any seed color.

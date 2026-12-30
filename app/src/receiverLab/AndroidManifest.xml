@@ -4,6 +4,8 @@
     <!-- Lab-only custom signature permission to bind the isolated KinoTV Receiver bridge -->
     <uses-permission android:name="dev.kinotv.permission.RECEIVER_IPC_V1" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- M6.11b HTTPS-only dynamic covers; cleartext HTTP stays blocked by main usesCleartextTraffic=false -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
         <package android:name="dev.kinotv.receiver.lab" />
