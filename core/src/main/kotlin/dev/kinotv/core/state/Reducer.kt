@@ -657,7 +657,7 @@ class KinoReducer(
                     firstRow = GridMath.libraryFirstRowForFocus(targetIdx, libItems.size, cols),
                     preferredCol = currentIdx
                 )
-                Transition(s.copy(stack = s.stack + frame))
+                Transition(s.copy(stack = s.stack + frame, heroRevision = s.heroRevision + 1))
             }
         }
     }
@@ -761,11 +761,16 @@ class KinoReducer(
                             preferredCol = targetSlot
                         )
                         val popped = s.stack.dropLast(2) + newParent
-                        val nextRev = s.heroRevision + 1
-                        Transition(
-                            s.copy(stack = popped, pinAssignSlot = null, folderAssignId = null, heroRevision = nextRev),
-                            listOf(Effect.ScheduleHero(pinItem, nextRev, HERO_SETTLE_MS))
-                        )
+                        val targetKey = pinItem?.raw ?: "default"
+                        if (s.heroKey == targetKey) {
+                            Transition(s.copy(stack = popped, pinAssignSlot = null, folderAssignId = null))
+                        } else {
+                            val nextRev = s.heroRevision + 1
+                            Transition(
+                                s.copy(stack = popped, pinAssignSlot = null, folderAssignId = null, heroRevision = nextRev),
+                                listOf(Effect.ScheduleHero(pinItem, nextRev, HERO_SETTLE_MS))
+                            )
+                        }
                     } else {
                         Transition(s)
                     }
@@ -799,11 +804,16 @@ class KinoReducer(
                     preferredCol = targetSlot
                 )
                 val popped = s.stack.dropLast(2) + newParent
-                val nextRev = s.heroRevision + 1
-                Transition(
-                    s.copy(stack = popped, pinAssignSlot = null, folderAssignId = null, heroRevision = nextRev),
-                    listOf(Effect.ScheduleHero(pinItem, nextRev, HERO_SETTLE_MS))
-                )
+                val targetKey = pinItem?.raw ?: "default"
+                if (s.heroKey == targetKey) {
+                    Transition(s.copy(stack = popped, pinAssignSlot = null, folderAssignId = null))
+                } else {
+                    val nextRev = s.heroRevision + 1
+                    Transition(
+                        s.copy(stack = popped, pinAssignSlot = null, folderAssignId = null, heroRevision = nextRev),
+                        listOf(Effect.ScheduleHero(pinItem, nextRev, HERO_SETTLE_MS))
+                    )
+                }
             } else {
                 Transition(s)
             }
@@ -3259,8 +3269,9 @@ class KinoReducer(
     }
 
     private fun onHeroReady(s: UiState, revision: Long, key: String): Transition {
-        // Stale hero responses are strictly dropped (SPEC §2, T20)
+        // Stale hero responses and late arrivals after leaving S02/S03 are strictly dropped (SPEC §2, T20, M6.11a)
         if (revision != s.heroRevision) return Transition(s)
+        if (s.top.id != RouteId.S02 && s.top.id != RouteId.S03) return Transition(s)
         return Transition(s.copy(heroKey = key))
     }
 

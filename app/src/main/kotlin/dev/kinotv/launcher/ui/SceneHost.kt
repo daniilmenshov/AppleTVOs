@@ -69,7 +69,7 @@ class SceneHost(
 
     var externalLaunchTransitionMode: ExternalLaunchTransitionMode = ExternalLaunchTransitionMode.SYSTEM_SCALE_UP
 
-    val heroView = HeroView(context, imageCache)
+    val heroView = HeroView(context, imageCache, iconLoader)
     private val setupScreen = Setup(context, stage, str)
     private val homeScreen = Home(context, stage, str, iconLoader, resolveDrawable)
     private val shelfScreen = Shelf(context, stage, str)
@@ -354,18 +354,46 @@ class SceneHost(
         val backdropRoute = state.stack.getOrNull(baseIdx)?.id ?: activeRoute
         val libraryBackdrop = backdropRoute == RouteId.S04 ||
             (backdropRoute == RouteId.S06a && (state.reorderOrigin == RouteId.S04 || state.reorderUnifiedView))
+        val freezeBackdrop = libraryBackdrop ||
+            activeRoute == RouteId.S05 ||
+            activeRoute == RouteId.S05b ||
+            activeRoute == RouteId.S05c ||
+            activeRoute == RouteId.S06b ||
+            activeRoute == RouteId.S07 ||
+            activeRoute == RouteId.S08 ||
+            activeRoute == RouteId.S09 ||
+            activeRoute == RouteId.S10b ||
+            activeRoute == RouteId.S13 ||
+            activeRoute == RouteId.S15 ||
+            activeRoute == RouteId.S17 ||
+            activeRoute == RouteId.S25 ||
+            activeRoute == RouteId.S25b
         val blurBackdrop = libraryBackdrop ||
             activeRoute == RouteId.S06b ||
             activeRoute == RouteId.S08 ||
             activeRoute == RouteId.S10b
 
+        heroView.setBackdropFrozen(
+            frozen = freezeBackdrop && !snapAnimations,
+            reduceMotion = app.reduceMotion,
+            systemAnimatorScale = sysScale
+        )
         heroView.setBackdropBlurEnabled(
             enabled = blurBackdrop,
             disableBlur = app.reduceTransparency || app.highContrast || model.disableBlur
         )
 
-        heroView.setWallpaper(
-            wallpaperId = model.wallpaperId,
+        val showcase = model.heroShowcase
+        val emblemItem = showcase.emblemItemId?.let { model.itemsById[it] }
+        heroView.setHeroSpec(
+            spec = HeroView.HeroSpec(
+                cacheKey = showcase.showcaseKey,
+                wallpaperId = showcase.wallpaperId,
+                visualKind = showcase.visualKind,
+                emblemItem = emblemItem,
+                emblemItemId = showcase.emblemItemId,
+                requestKey = showcase.requestKey?.raw ?: showcase.showcaseKey
+            ),
             reduceMotion = app.reduceMotion,
             systemAnimatorScale = sysScale,
             forceImmediate = snapAnimations

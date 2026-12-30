@@ -13,7 +13,11 @@ import dev.kinotv.core.state.KinoReducer
 data class HeroShowcasePresentation(
     val wallpaperId: String,
     val titleKey: String?,
-    val fallbackTitle: String? = null
+    val fallbackTitle: String? = null,
+    val visualKind: HeroVisualKind = HeroVisualKind.WALLPAPER,
+    val showcaseKey: String = wallpaperId,
+    val emblemItemId: ItemId? = null,
+    val requestKey: HeroRequestKey? = null
 )
 
 data class RenderModel(
@@ -28,7 +32,8 @@ data class RenderModel(
     val heroTitleFallback: String?,
     val timeText: String,
     val dateText: String,
-    val disableBlur: Boolean = false
+    val disableBlur: Boolean = false,
+    val heroShowcase: HeroShowcasePresentation = HeroShowcasePresentation(wallpaperId, heroTitleKey, heroTitleFallback)
 )
 
 object RenderModelMapper {
@@ -61,41 +66,68 @@ object RenderModelMapper {
     )
 
     /**
-     * Maps settled S02 focus (state.heroKey) to a synchronized wallpaper + title showcase (REVIEW.md visual #2).
+     * Maps settled S02 focus (state.heroKey) to a synchronized wallpaper/showcase/emblem presentation.
      * When overlays (S05/S05b/S05c/S06b/S09/S13/S15/S17/S25/S25b) open above S02 or S03, preserves
-     * the underlying wallpaper and title instead of snapping back to the profile default (REVIEW-M31).
+     * the underlying showcase instead of snapping back to the profile default (REVIEW-M31, M6.11a).
      */
     fun resolveHeroShowcase(
         state: UiState,
         itemsById: Map<ItemId, Item>
     ): HeroShowcasePresentation {
-        val profileWp = state.activeLayout.currentProfile().wallpaper
+        val profile = state.activeLayout.currentProfile()
+        val profileWp = profile.wallpaper
         val baseRoute = state.stack.lastOrNull { it.id !in overlayRoutes }?.id ?: state.top.id
         return when (baseRoute) {
             RouteId.S03 -> {
                 val wp = Layout.BUILTIN_WALLPAPERS[state.shelfIndex % Layout.BUILTIN_WALLPAPERS.size]
-                HeroShowcasePresentation(wp, wallpaperTitleKey(wp))
+                HeroShowcasePresentation(wp, wallpaperTitleKey(wp), visualKind = HeroVisualKind.WALLPAPER, showcaseKey = wp)
             }
             RouteId.S19 -> {
                 val wp = Layout.BUILTIN_WALLPAPERS[state.activeWallpaperIndex % Layout.BUILTIN_WALLPAPERS.size]
-                HeroShowcasePresentation(wp, wallpaperTitleKey(wp))
+                HeroShowcasePresentation(wp, wallpaperTitleKey(wp), visualKind = HeroVisualKind.WALLPAPER, showcaseKey = wp)
             }
             RouteId.S02, RouteId.S04, RouteId.S06a -> {
                 val key = state.heroKey
                 if (key.isNullOrBlank() || key == "default") {
-                    HeroShowcasePresentation(profileWp, null, null)
+                    HeroShowcasePresentation(profileWp, null, null, HeroVisualKind.WALLPAPER, profileWp)
                 } else {
-                    when (key) {
-                        "app:com.netflix.ninja" -> HeroShowcasePresentation("builtin:dusk", null, null)
-                        "app:com.amazon.firetv.youtube" -> HeroShowcasePresentation("builtin:ocean", null, null)
-                        "app:com.amazon.cloud9", "local:browser" -> HeroShowcasePresentation("builtin:ocean", null, null)
-                        "local:receiver" -> HeroShowcasePresentation("builtin:midnight", null, null)
-                        "app:com.amazon.venezia", "local:store" -> HeroShowcasePresentation("builtin:dusk", null, null)
-                        else -> HeroShowcasePresentation(profileWp, null, null)
+                    val reqKey = HeroRequestKey(
+                        profileId = profile.id,
+                        appKey = key,
+                        locale = state.activeLayout.locale,
+                        region = LocalHeroShowcase.DEFAULT_REGION,
+                        revision = state.heroRevision
+                    )
+                    when {
+                        LocalHeroShowcase.hasLocalShowcase(key) -> {
+                            val wp = LocalHeroShowcase.resolveLocalWallpaper(key) ?: profileWp
+                            HeroShowcasePresentation(
+                                wallpaperId = wp,
+                                titleKey = null,
+                                fallbackTitle = null,
+                                visualKind = HeroVisualKind.LOCAL_SHOWCASE,
+                                showcaseKey = "showcase:$key:$wp",
+                                emblemItemId = ItemId(key),
+                                requestKey = reqKey
+                            )
+                        }
+                        LocalHeroShowcase.isKnownEmblemKey(key) || itemsById.containsKey(ItemId(key)) -> {
+                            val baseWp = LocalHeroShowcase.fallbackWallpaperForEmblem(key, profileWp)
+                            HeroShowcasePresentation(
+                                wallpaperId = baseWp,
+                                titleKey = null,
+                                fallbackTitle = null,
+                                visualKind = HeroVisualKind.APP_EMBLEM,
+                                showcaseKey = "emblem:$key",
+                                emblemItemId = ItemId(key),
+                                requestKey = reqKey
+                            )
+                        }
+                        else -> HeroShowcasePresentation(profileWp, null, null, HeroVisualKind.WALLPAPER, profileWp, requestKey = reqKey)
                     }
                 }
             }
-            else -> HeroShowcasePresentation(profileWp, wallpaperTitleKey(profileWp))
+            else -> HeroShowcasePresentation(profileWp, wallpaperTitleKey(profileWp), visualKind = HeroVisualKind.WALLPAPER, showcaseKey = profileWp)
         }
     }
 
@@ -122,7 +154,8 @@ object RenderModelMapper {
             heroTitleFallback = hero.fallbackTitle,
             timeText = timeText,
             dateText = dateText,
-            disableBlur = disableBlur
+            disableBlur = disableBlur,
+            heroShowcase = hero
         )
     }
 }

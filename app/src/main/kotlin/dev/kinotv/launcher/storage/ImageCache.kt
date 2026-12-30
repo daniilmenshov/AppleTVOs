@@ -378,6 +378,22 @@ class AppIconLoader(
         return null
     }
 
+    /**
+     * Off-UI-thread helper for [dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer].
+     * Checks memory cache first and falls back to synchronous PackageManager decoding only when allowed.
+     */
+    internal fun cachedOrLoadIconForHero(item: Item): LoadedTileIcon? {
+        if (artworkKey(item) != null) return null
+        val pkg = item.packageName ?: item.id.packageNameOrNull ?: return null
+        val knownVersion = packageVersions[pkg]
+        if (knownVersion != null) {
+            val key = "$pkg:$knownVersion:${MAX_BANNER_W}x${MAX_BANNER_H}"
+            imageCache.getIcon(key)?.let { return it }
+        }
+        if (!queryPackageManager || pm == null) return null
+        return decodeFromPackageManager(pkg, MAX_BANNER_W, MAX_BANNER_H)
+    }
+
     private fun decodeFromPackageManager(pkg: String, maxW: Int, maxH: Int): LoadedTileIcon? {
         val manager = pm ?: return null
         return try {

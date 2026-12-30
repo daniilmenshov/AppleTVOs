@@ -12,24 +12,40 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.View
+import dev.kinotv.core.model.Item
+import dev.kinotv.core.model.ItemId
 import dev.kinotv.launcher.R
+import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.storage.ImageCache
 import dev.kinotv.launcher.storage.MediaWorkPool
+import dev.kinotv.launcher.ui.HeroVisualKind
 import dev.kinotv.launcher.ui.Motion
 import dev.kinotv.launcher.ui.Theme
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Full-bleed background view (z0 wallpaper + z1 top/bottom legibility scrims).
- * - Decodes built-in WebP wallpapers off the UI thread as RGB_565 capped at 1920x1080 (SPEC §2.1).
- * - Latest-wins generation guard drops stale decodes under rapid focus changes.
- * - Holds at most one previous and one current bitmap for 200ms linear crossfade (SPEC §4.1).
+ * Full-bleed background view (z0 wallpaper/showcase/emblem + z1 top/bottom legibility scrims).
+ * - Decodes built-in WebP wallpapers & renders studio emblem backdrops off the UI thread as RGB_565 (SPEC §2.1, M6.11a).
+ * - Latest-wins generation guard drops stale decodes under rapid focus changes or while frozen.
+ * - Holds at most one previous and one current bitmap for crossfade (SPEC §4.1).
+ * - Supports freezing the visible composition (including mid-fade blend) when entering Library or overlays.
  * - Falls back smoothly to layered twilight gradient if decode fails or OOM occurs.
  */
 class HeroView(
     context: Context,
-    private val imageCache: ImageCache = ImageCache()
+    private val imageCache: ImageCache = ImageCache(),
+    private val iconLoader: AppIconLoader? = null
 ) : View(context) {
+
+    data class HeroSpec(
+        val cacheKey: String,
+        val wallpaperId: String,
+        val visualKind: HeroVisualKind = HeroVisualKind.WALLPAPER,
+        val emblemItem: Item? = null,
+        val emblemItemId: ItemId? = null,
+        val requestKey: String = cacheKey
+    )
+
     private val appContext = context.applicationContext ?: context
     private var previousBitmap: Bitmap? = null
     private var currentBitmap: Bitmap? = null
@@ -40,6 +56,8 @@ class HeroView(
     private val loadRequests = WallpaperRequestState()
     private val blurGeneration = AtomicLong(0L)
     private var backdropBlurEnabled = false
+    private var backdropFrozen = false
+    private var frozenBlendBlurKey: String? = null
     private var libraryMix = 0f
 
     internal fun setLibraryMix(mix: Float) {
@@ -53,10 +71,15 @@ class HeroView(
     internal val glass = SharedGlassBackdrop()
     internal var onGlassChanged: (() -> Unit)? = null
 
+    private fun activeBlurKey(): String = frozenBlendBlurKey ?: currentKey
+
     private fun syncGlass() {
-        val next = blurredBackdrop?.takeIf { allowGlass && blurredBackdropKey == currentKey }
-        val old = if (allowGlass && previousKey.isNotEmpty()) imageCache.get(blurCacheKey(previousKey)) else null
-        glass.update(next, old, fadeAlpha)
+        val expected = activeBlurKey()
+        val next = blurredBackdrop?.takeIf { allowGlass && blurredBackdropKey == expected }
+        val old = if (frozenBlendBlurKey == null && allowGlass && previousKey.isNotEmpty()) {
+            imageCache.get(blurCacheKey(previousKey))
+        } else null
+        glass.update(next, old, if (frozenBlendBlurKey != null) 1f else fadeAlpha)
         onGlassChanged?.invoke()
     }
     private var blurredBackdrop: Bitmap? = null
@@ -78,14 +101,76 @@ class HeroView(
 
     fun currentBackdropBitmap(): Bitmap? {
         val blurred = blurredBackdrop
-        return if (backdropBlurEnabled && blurredBackdropKey == currentKey && blurred != null && !blurred.isRecycled) {
+        val expected = activeBlurKey()
+        return if (backdropBlurEnabled && blurredBackdropKey == expected && blurred != null && !blurred.isRecycled) {
             blurred
         } else currentBitmap
     }
 
     val isBackdropBlurEnabled: Boolean get() = backdropBlurEnabled
+    val isBackdropFrozen: Boolean get() = backdropFrozen
     val isBackdropBlurReady: Boolean get() = !backdropBlurEnabled || currentBackdropBitmap() !== currentBitmap
     val isMemoryBlurDisabled: Boolean get() = imageCache.blurDisabledDueToMemory
+
+    internal fun currentFadeAlphaForTest(): Float = fadeAlpha
+    internal fun currentKeyForTest(): String = currentKey
+
+    /**
+     * Freezes or unfreezes the visible backdrop composition (M6.11a).
+     * When frozen (e.g. entering Library S04 or overlays), cancels active fade without dropping
+     * previousBitmap/fadeAlpha, cancels in-flight loads, and blurs the frozen composite.
+     * When unfrozen, resumes any interrupted crossfade smoothly without restarting from zero.
+     */
+    fun setBackdropFrozen(
+        frozen: Boolean,
+        reduceMotion: Boolean = false,
+        systemAnimatorScale: Float = 1f
+    ) {
+        if (backdropFrozen == frozen) return
+        backdropFrozen = frozen
+        if (frozen) {
+            fadeAnimator?.cancel()
+            fadeAnimator = null
+            loadRequests.cancelPending()
+            frozenBlendBlurKey = if (previousBitmap != null && fadeAlpha < 0.999f) {
+                "frozen:$previousKey|$currentKey|${(fadeAlpha * 100f).toInt()}"
+            } else {
+                null
+            }
+            if (allowGlass) ensureBackdropBlur()
+            syncGlass()
+            invalidate()
+        } else {
+            val hadFrozenBlend = frozenBlendBlurKey != null
+            frozenBlendBlurKey = null
+            if (previousBitmap != null && fadeAlpha < 0.999f) {
+                val startAlpha = fadeAlpha.coerceIn(0f, 1f)
+                val remainingMs = (Motion.HERO_FADE_MS * (1f - startAlpha)).toLong().coerceAtLeast(1L)
+                fadeAnimator?.cancel()
+                fadeAnimator = Motion.animateOrSnap(
+                    from = startAlpha,
+                    to = 1f,
+                    baseMs = remainingMs,
+                    interpolator = Motion.linearInterpolator,
+                    reduceMotion = reduceMotion,
+                    systemAnimatorScale = systemAnimatorScale,
+                    onUpdate = { v ->
+                        fadeAlpha = v
+                        syncGlass()
+                        invalidate()
+                    },
+                    onEnd = {
+                        previousBitmap = null
+                        previousKey = ""
+                        syncGlass()
+                    }
+                )
+            }
+            if (hadFrozenBlend && allowGlass) ensureBackdropBlur()
+            syncGlass()
+            invalidate()
+        }
+    }
 
     /** Enables the cached API 28 friendly blur used by the unified S04 library scene. */
     fun setBackdropBlurEnabled(enabled: Boolean, disableBlur: Boolean = false) {
@@ -119,6 +204,7 @@ class HeroView(
         previousBitmap = null
         previousKey = ""
         fadeAlpha = 1f
+        frozenBlendBlurKey = null
         blurGeneration.incrementAndGet()
         pendingBlurKey = null
         syncGlass()
@@ -131,23 +217,43 @@ class HeroView(
         systemAnimatorScale: Float,
         forceImmediate: Boolean = false
     ) {
+        setHeroSpec(
+            spec = HeroSpec(
+                cacheKey = wallpaperId,
+                wallpaperId = wallpaperId,
+                visualKind = HeroVisualKind.WALLPAPER
+            ),
+            reduceMotion = reduceMotion,
+            systemAnimatorScale = systemAnimatorScale,
+            forceImmediate = forceImmediate
+        )
+    }
+
+    fun setHeroSpec(
+        spec: HeroSpec,
+        reduceMotion: Boolean,
+        systemAnimatorScale: Float,
+        forceImmediate: Boolean = false
+    ) {
+        if (backdropFrozen && currentBitmap != null && !forceImmediate) return
+        val key = spec.cacheKey
         val gen = loadRequests.request(
-            key = wallpaperId,
+            key = key,
             currentKey = currentKey,
             hasCurrentBitmap = currentBitmap != null,
             forceImmediate = forceImmediate
         ) ?: return
 
-        val cacheKey = "hero:$wallpaperId"
+        val cacheKey = "hero:$key"
         val cached = imageCache.get(cacheKey)
         if (cached != null && !cached.isRecycled) {
-            applyLoadedBitmap(wallpaperId, cached, reduceMotion, systemAnimatorScale, forceImmediate, gen)
+            applyLoadedBitmap(key, cached, reduceMotion, systemAnimatorScale, forceImmediate, gen)
             return
         }
 
         MediaWorkPool.submit {
             if (!loadRequests.isCurrent(gen)) return@submit
-            val decoded = decodeOrFallback(appContext, wallpaperId)
+            val decoded = HeroBackdropRenderer.render(appContext, spec, iconLoader)
             // A different wallpaper may have won while decode was running. Never let stale work
             // enter the image cache or reach the main-thread apply callback.
             if (!loadRequests.isCurrent(gen)) {
@@ -163,7 +269,7 @@ class HeroView(
             }
             MediaWorkPool.postMain {
                 if (!loadRequests.isCurrent(gen)) return@postMain
-                applyLoadedBitmap(wallpaperId, decoded, reduceMotion, systemAnimatorScale, forceImmediate, gen)
+                applyLoadedBitmap(key, decoded, reduceMotion, systemAnimatorScale, forceImmediate, gen)
             }
         }
     }
@@ -177,11 +283,13 @@ class HeroView(
         requestGeneration: Long
     ) {
         loadRequests.complete(requestGeneration)
+        if (backdropFrozen && currentBitmap != null && !forceImmediate) return
         if (next == null) {
             currentBitmap = null
             previousBitmap = null
             previousKey = ""
             currentKey = wallpaperId
+            frozenBlendBlurKey = null
             syncGlass()
             onBitmapChanged?.invoke(null)
             invalidate()
@@ -192,6 +300,7 @@ class HeroView(
         previousKey = if (previousBitmap != null) currentKey else ""
         currentBitmap = next
         currentKey = wallpaperId
+        frozenBlendBlurKey = null
         fadeAlpha = if (previousBitmap == null) 1f else 0f
         syncGlass()
         onBitmapChanged?.invoke(next)
@@ -249,29 +358,33 @@ class HeroView(
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Theme.WINDOW_BG)
-        val sourcePrev = previousBitmap
-        val sourceCurr = currentBitmap
-        val prev = if (backdropBlurEnabled && previousKey.isNotEmpty()) {
-            imageCache.get(blurCacheKey(previousKey))?.takeUnless { it.isRecycled } ?: sourcePrev
-        } else sourcePrev
-        val texture = blurredBackdrop?.takeIf { allowGlass && blurredBackdropKey == currentKey && !it.isRecycled }
-        val curr = if (libraryMix >= 1f) texture ?: sourceCurr else sourceCurr
-        if (prev != null && fadeAlpha < 1f) {
+        val sourcePrev = previousBitmap?.takeUnless { it.isRecycled }
+        val sourceCurr = currentBitmap?.takeUnless { it.isRecycled }
+        val expectedBlur = activeBlurKey()
+        val texture = blurredBackdrop?.takeIf { allowGlass && blurredBackdropKey == expectedBlur && !it.isRecycled }
+
+        if (texture != null && libraryMix >= 0.999f) {
+            // Single-pass draw when fully blurred (fixes prior double-blending bug).
             bitmapPaint.alpha = 255
-            drawCenterCrop(canvas, prev)
-        }
-        if (curr != null) {
-            bitmapPaint.alpha = (fadeAlpha.coerceIn(0f, 1f) * 255f).toInt()
-            drawCenterCrop(canvas, curr)
-        }
-        if (texture != null && libraryMix > 0f && libraryMix < 1f) {
-            bitmapPaint.alpha = (libraryMix * 255f).toInt()
             drawCenterCrop(canvas, texture)
+        } else {
+            if (sourcePrev != null && fadeAlpha < 1f) {
+                bitmapPaint.alpha = 255
+                drawCenterCrop(canvas, sourcePrev)
+            }
+            if (sourceCurr != null) {
+                bitmapPaint.alpha = (fadeAlpha.coerceIn(0f, 1f) * 255f).toInt()
+                drawCenterCrop(canvas, sourceCurr)
+            }
+            if (texture != null && libraryMix > 0f) {
+                bitmapPaint.alpha = (libraryMix.coerceIn(0f, 1f) * 255f).toInt()
+                drawCenterCrop(canvas, texture)
+            }
         }
         // z1 subtle top + bottom scrims preserving vivid wallpaper brightness like R0
         canvas.drawRect(0f, 0f, width.toFloat(), height * 0.22f, topScrimPaint)
         canvas.drawRect(0f, height * 0.46f, width.toFloat(), height.toFloat(), bottomScrimPaint)
-        if (backdropBlurEnabled && currentBackdropBitmap() === sourceCurr) {
+        if (backdropBlurEnabled && currentBackdropBitmap() === currentBitmap) {
             // Until the worker finishes (or when memory pressure blocks caching), retain the same
             // wallpaper and soften contrast with a translucent tint instead of dropping the scene.
             fallbackBlurPaint.color = 0x38090F19
@@ -282,18 +395,25 @@ class HeroView(
     private val fallbackBlurPaint = Paint()
 
     private fun ensureBackdropBlur() {
-        val source = currentBitmap ?: return
-        val key = currentKey
+        val source = currentBitmap?.takeUnless { it.isRecycled } ?: return
+        val blendTag = frozenBlendBlurKey
+        val prevSnap = if (blendTag != null && fadeAlpha < 0.999f) previousBitmap?.takeUnless { it.isRecycled } else null
+        val alphaSnap = fadeAlpha.coerceIn(0f, 1f)
+        val key = if (prevSnap != null && blendTag != null) blendTag else currentKey
+        val isTransientBlend = prevSnap != null && blendTag != null
+
         val blurred = blurredBackdrop
         if (blurredBackdropKey == key && blurred != null && !blurred.isRecycled) return
         val cacheKey = blurCacheKey(key)
-        val cached = imageCache.get(cacheKey)
-        if (cached != null && !cached.isRecycled) {
-            blurredBackdrop = cached
-            blurredBackdropKey = key
-            syncGlass()
-            invalidate()
-            return
+        if (!isTransientBlend) {
+            val cached = imageCache.get(cacheKey)
+            if (cached != null && !cached.isRecycled) {
+                blurredBackdrop = cached
+                blurredBackdropKey = key
+                syncGlass()
+                invalidate()
+                return
+            }
         }
         if (pendingBlurKey == key || failedBlurKey == key) return
 
@@ -301,14 +421,14 @@ class HeroView(
         val generation = blurGeneration.incrementAndGet()
         MediaWorkPool.submit {
             if (blurGeneration.get() != generation || source.isRecycled) return@submit
-            val result = computeBlurredBackdrop(source)
-            if (blurGeneration.get() != generation || !allowGlass || currentKey != key) {
+            val result = computeBlurredBackdrop(source, prevSnap, alphaSnap)
+            if (blurGeneration.get() != generation || !allowGlass || activeBlurKey() != key) {
                 result?.takeUnless { it.isRecycled }?.recycle()
                 return@submit
             }
-            if (result != null) imageCache.put(cacheKey, result)
+            if (!isTransientBlend && result != null) imageCache.put(cacheKey, result)
             MediaWorkPool.postMain {
-                if (blurGeneration.get() == generation && allowGlass && currentKey == key) {
+                if (blurGeneration.get() == generation && allowGlass && activeBlurKey() == key) {
                     if (result != null && !result.isRecycled) {
                         blurredBackdrop = result
                         blurredBackdropKey = key
@@ -320,28 +440,45 @@ class HeroView(
                     invalidate()
                     syncGlass()
                     onBitmapChanged?.invoke(currentBitmap)
-                } else if (result != null && imageCache.get(cacheKey) !== result) {
+                } else if (result != null && (isTransientBlend || imageCache.get(cacheKey) !== result)) {
                     result.takeUnless { it.isRecycled }?.recycle()
                 }
             }
         }
     }
 
-    private fun computeBlurredBackdrop(source: Bitmap): Bitmap? {
+    private fun computeBlurredBackdrop(
+        source: Bitmap,
+        previous: Bitmap? = null,
+        mixAlpha: Float = 1f
+    ): Bitmap? {
         return try {
             if (source.width <= 0 || source.height <= 0) return null
             val outW = 480
             val outH = 270
             val small = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(small)
-            val sourceW = source.width.toFloat()
-            val sourceH = source.height.toFloat()
-            val scale = maxOf(outW / sourceW, outH / sourceH)
-            val drawW = sourceW * scale
-            val drawH = sourceH * scale
-            val left = (outW - drawW) / 2f
-            val top = (outH - drawH) / 2f
-            canvas.drawBitmap(source, null, RectF(left, top, left + drawW, top + drawH), Paint(Paint.FILTER_BITMAP_FLAG))
+            val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+            fun drawFit(bmp: Bitmap, alpha: Int) {
+                val sw = bmp.width.toFloat()
+                val sh = bmp.height.toFloat()
+                if (sw <= 0f || sh <= 0f) return
+                val scale = maxOf(outW / sw, outH / sh)
+                val drawW = sw * scale
+                val drawH = sh * scale
+                val left = (outW - drawW) / 2f
+                val top = (outH - drawH) / 2f
+                drawPaint.alpha = alpha
+                canvas.drawBitmap(bmp, null, RectF(left, top, left + drawW, top + drawH), drawPaint)
+            }
+
+            if (previous != null && !previous.isRecycled && mixAlpha < 0.999f) {
+                drawFit(previous, 255)
+                drawFit(source, (mixAlpha.coerceIn(0f, 1f) * 255f).toInt())
+            } else {
+                drawFit(source, 255)
+            }
 
             val pixels = IntArray(outW * outH)
             val scratch = IntArray(pixels.size)
