@@ -167,6 +167,21 @@ class KinoReducer(
                 )
             }
             is Action.CoverStatusUpdated -> Transition(s.copy(coverRevision = a.revision))
+            is Action.AerialCatalogUpdated -> {
+                if (a.toastKey != null) {
+                    val reqId = s.nextRequestId
+                    Transition(
+                        s.copy(
+                            aerialRevision = a.revision,
+                            toast = ToastMessage(a.toastKey, id = reqId),
+                            nextRequestId = reqId + 1
+                        ),
+                        listOf(Effect.ShowToast(a.toastKey))
+                    )
+                } else {
+                    Transition(s.copy(aerialRevision = a.revision))
+                }
+            }
             is Action.StartupFailure -> onStartupFailure(s, a.elapsedMs, a.reason)
             is Action.DebugOpenScenario -> onDebugOpenScenario(s, a.screenId)
         }
@@ -2096,7 +2111,10 @@ class KinoReducer(
             FocusGraph.S09_RECEIVER -> openRoute(withoutPanel, RouteId.S14, "row0")
             FocusGraph.S09_SETTINGS -> openRoute(withoutPanel.copy(settingsDetailRow = 0), RouteId.S11, "row0")
             FocusGraph.S09_ACCESS -> openRoute(withoutPanel, RouteId.S12, "row0")
-            FocusGraph.S09_SAVER -> openRoute(withoutPanel, RouteId.S19, "wake")
+            FocusGraph.S09_SAVER -> {
+                val opened = openRoute(withoutPanel, RouteId.S19, "wake")
+                opened.copy(effects = opened.effects + Effect.StartWallpaperCycle(WALLPAPER_CYCLE_MS))
+            }
             FocusGraph.S09_RECOVERY -> openRoute(withoutPanel, RouteId.S25, "row0")
             FocusGraph.S09_PROFILES -> {
                 val activeIdx = s.activeLayout.profiles.indexOfFirst { it.id == s.activeLayout.activeProfile }.coerceAtLeast(0)
@@ -2480,17 +2498,39 @@ class KinoReducer(
                 }
                 Transition(persisting, effects)
             }
-            1 -> { // Wallpaper & Screensaver
-                if (valIdx == Layout.BUILTIN_WALLPAPERS.size) {
-                    return openRoute(s, RouteId.S19, "wake")
+            1 -> { // Wallpaper & Aerial Screensaver
+                when (valIdx) {
+                    Layout.BUILTIN_WALLPAPERS.size -> {
+                        val opened = openRoute(s, RouteId.S19, "wake")
+                        return opened.copy(effects = opened.effects + Effect.StartWallpaperCycle(WALLPAPER_CYCLE_MS))
+                    }
+                    Layout.BUILTIN_WALLPAPERS.size + 1 -> {
+                        return Transition(s, listOf(Effect.CycleAerialCategory))
+                    }
+                    Layout.BUILTIN_WALLPAPERS.size + 2 -> {
+                        val options = IDLE_SECONDS_OPTIONS
+                        val cur = s.activeLayout.appearance.idleSeconds
+                        val curIdx = options.indexOf(cur)
+                        val nextIdle = options[(curIdx + 1) % options.size]
+                        val updated = s.activeLayout.copy(
+                            appearance = s.activeLayout.appearance.copy(idleSeconds = nextIdle)
+                        )
+                        val (persisting, reqId) = beginPersist(s, updated)
+                        return Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+                    }
+                    Layout.BUILTIN_WALLPAPERS.size + 3 -> {
+                        return Transition(s, listOf(Effect.PickAerialVideoFile))
+                    }
+                    else -> {
+                        val wp = Layout.BUILTIN_WALLPAPERS.getOrNull(valIdx) ?: return Transition(s)
+                        val updated = s.activeLayout.updateCurrentProfile { it.copy(wallpaper = wp) }
+                        val (persisting, reqId) = beginPersist(
+                            s.copy(activeWallpaperIndex = valIdx, heroKey = null),
+                            updated
+                        )
+                        Transition(persisting, listOf(Effect.Persist(updated, reqId)))
+                    }
                 }
-                val wp = Layout.BUILTIN_WALLPAPERS.getOrNull(valIdx) ?: return Transition(s)
-                val updated = s.activeLayout.updateCurrentProfile { it.copy(wallpaper = wp) }
-                val (persisting, reqId) = beginPersist(
-                    s.copy(activeWallpaperIndex = valIdx, heroKey = null),
-                    updated
-                )
-                Transition(persisting, listOf(Effect.Persist(updated, reqId)))
             }
             2 -> { // Hidden apps restore
                 val hiddenId = s.activeLayout.currentProfile().hidden.getOrNull(valIdx) ?: return Transition(s)
@@ -3893,9 +3933,9 @@ class KinoReducer(
                 if (!s.activeLayout.features.receiver || (!snapshot.registered && s.capabilities.receiverIpcAvailable && current.state == ReceiverConnectionState.OFF)) {
                     return Transition(s)
                 }
+                nextStack = nextStack.filterNot { it.id == RouteId.S19 }
                 val sid = snapshot.sessionId
                 if (sid != null) {
-                    nextStack = nextStack.filterNot { it.id == RouteId.S19 }
                     if (nextStack.none { it.id == RouteId.S15 }) {
                         nextStack = nextStack + Frame(RouteId.S15, FocusId(RouteId.S15, "cancel"), argument = sid)
                         effects.add(Effect.SchedulePairingTimeout(sid, PAIRING_TIMEOUT_MS))
@@ -3922,9 +3962,10 @@ class KinoReducer(
             ReceiverConnectionState.STREAMING -> {
                 awaitingReturn = false
                 returnGraceId = null
+                nextStack = nextStack.filterNot { it.id == RouteId.S19 }
                 val sid = snapshot.sessionId
                 if (sid != null) {
-                    nextStack = nextStack.filterNot { it.id == RouteId.S15 || it.id == RouteId.S19 }
+                    nextStack = nextStack.filterNot { it.id == RouteId.S15 }
                     if (nextStack.none { it.id == RouteId.S16 }) {
                         nextStack = nextStack + Frame(RouteId.S16, FocusId(RouteId.S16, "stop"), argument = sid)
                         controlsVisible = true
@@ -4969,7 +5010,7 @@ class KinoReducer(
 
     private fun s11ValuesCount(s: UiState): Int = when (s.settingsDetailRow) {
         0 -> 2 // RU, DE
-        1 -> Layout.BUILTIN_WALLPAPERS.size + 1 // 4 wallpapers + Start Screensaver
+        1 -> Layout.BUILTIN_WALLPAPERS.size + 4 // 4 wallpapers + Start + Aerial category + Idle timer + Import
         2 -> s.activeLayout.currentProfile().hidden.size
         7 -> 1 + utilityItems(s).size
         8 -> 1 // Avatar picker button
@@ -5065,6 +5106,7 @@ class KinoReducer(
         const val LAUNCH_TIMEOUT_MS = 2500L
         const val PACKAGE_COALESCE_MS = 250L
         const val WALLPAPER_CYCLE_MS = 60_000L
+        val IDLE_SECONDS_OPTIONS = listOf(120, 180, 300, 600, 0)
         const val STARTUP_LOOP_WINDOW_MS = 60_000L
         const val PROJECTIVY_PACKAGE = "com.spocky.projengmenu"
 

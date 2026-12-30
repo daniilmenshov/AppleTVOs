@@ -54,4 +54,6 @@ sealed interface Effect {
     data object ImportCoverConfig : Effect
     data object RefreshDynamicCovers : Effect
     data object ClearCoverCache : Effect
+    data object CycleAerialCategory : Effect
+    data object PickAerialVideoFile : Effect
 }

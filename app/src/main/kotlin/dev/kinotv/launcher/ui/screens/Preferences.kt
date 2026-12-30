@@ -28,6 +28,8 @@ import dev.kinotv.launcher.ui.widgets.ClockView
 import dev.kinotv.launcher.ui.widgets.SettingsEmblemView
 import dev.kinotv.launcher.ui.widgets.TileView
 import dev.kinotv.launcher.network.CoverSettingsSummary
+import dev.kinotv.launcher.storage.AerialCatalogSummary
+import dev.kinotv.launcher.storage.AerialCategory
 import kotlin.math.roundToInt
 
 internal object PreferencesGeometry {
@@ -56,7 +58,8 @@ class Preferences(
     private val stage: StageLayout,
     private val str: (String) -> String,
     private val strFmt: (String, Array<Any>) -> String,
-    private val coverSummaryProvider: () -> CoverSettingsSummary = { CoverSettingsSummary() }
+    private val coverSummaryProvider: () -> CoverSettingsSummary = { CoverSettingsSummary() },
+    private val aerialSummaryProvider: () -> AerialCatalogSummary = { AerialCatalogSummary() }
 ) {
     private val matteBackdrop = LightMatteBackdropView(context)
     private val title = ClockView.LabelView(context).apply {
@@ -313,6 +316,10 @@ class Preferences(
         return if (mib < 0.1) "0.0 MiB" else String.format(java.util.Locale.US, "%.1f MiB", mib)
     }
 
+    private fun formatIdleTimer(idleSeconds: Int): String =
+        if (idleSeconds <= 0) str("idle_timer_off")
+        else strFmt("idle_timer_min_fmt", arrayOf((idleSeconds / 60).coerceAtLeast(1)))
+
     private fun bindS11(
         state: UiState,
         itemsById: Map<ItemId, Item>,
@@ -348,12 +355,17 @@ class Preferences(
         val rxText = receiverLabel(state)
         val bootText = str(if (BootLaunchPreference.isEnabled(context)) "state_on" else "state_off")
         val coverSummary = coverSummaryProvider()
+        val aerialSummary = aerialSummaryProvider()
 
         // Left hint & optional spinner for active row
         hint.visibility = View.VISIBLE
         hint.text = when (activeRow) {
             0 -> str("settings_lang_hint")
-            1 -> str("settings_wallpaper_hint")
+            1 -> if (aerialSummary.totalClipCount > 0) {
+                strFmt("settings_aerial_hint_clips", arrayOf(aerialSummary.totalClipCount, formatCacheSize(aerialSummary.totalBytes)))
+            } else {
+                str("settings_aerial_hint_empty")
+            }
             2 -> if (state.activeLayout.currentProfile().hidden.isEmpty()) str("settings_hidden_empty") else str("settings_hidden_hint")
             3 -> str("settings_access_hint")
             4 -> str("settings_firetv_hint")
@@ -411,6 +423,11 @@ class Preferences(
                 r.title = label
                 r.badgeText = when (actualIdx) {
                     0 -> state.activeLayout.locale.uppercase()
+                    1 -> if (aerialSummary.totalClipCount > 0 && aerialSummary.selectedCategory != AerialCategory.STATIC_ONLY) {
+                        "Aerial · ${aerialSummary.matchingClipCount}"
+                    } else {
+                        str("aerial_cat_static")
+                    }
                     6 -> bootText
                     9 -> customName ?: "Inter"
                     10 -> netText
@@ -439,6 +456,7 @@ class Preferences(
         // Mode B: Grouped Subpage (IMG_2609.png)
         rows.forEach { it.visibility = View.GONE }
         var valueStartIndex = 0
+        val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
         val sections: List<Pair<String, List<ValueSpec>>> = when (activeRow) {
             0 -> listOf(
                 str("settings_sec_language") to listOf(
@@ -448,6 +466,13 @@ class Preferences(
             )
             1 -> {
                 val wp = state.activeLayout.currentProfile().wallpaper
+                val catLabel = str(aerialSummary.selectedCategory.labelKey)
+                val catBadge = if (aerialSummary.selectedCategory == AerialCategory.STATIC_ONLY || aerialSummary.totalClipCount == 0) {
+                    catLabel
+                } else {
+                    "$catLabel · ${aerialSummary.matchingClipCount}"
+                }
+                val importBadge = if (aerialSummary.totalBytes > 0L) formatCacheSize(aerialSummary.totalBytes) else null
                 listOf(
                     str("settings_sec_wallpapers") to listOf(
                         ValueSpec(str("shelf_title_mountain"), badge = if (wp == Layout.BUILTIN_WALLPAPERS[0]) "✓" else null),
@@ -455,14 +480,16 @@ class Preferences(
                         ValueSpec(str("shelf_title_dusk"), badge = if (wp == Layout.BUILTIN_WALLPAPERS[2]) "✓" else null),
                         ValueSpec(str("shelf_title_midnight"), badge = if (wp == Layout.BUILTIN_WALLPAPERS[3]) "✓" else null)
                     ),
-                    str("settings_sec_screensaver") to listOf(
-                        ValueSpec(str("settings_saver_start_now"), chevron = true)
+                    str("settings_sec_aerial") to listOf(
+                        ValueSpec(str("settings_saver_start_now"), chevron = true),
+                        ValueSpec(str("settings_aerial_category"), badge = catBadge),
+                        ValueSpec(str("settings_aerial_idle_timer"), badge = formatIdleTimer(state.activeLayout.appearance.idleSeconds)),
+                        ValueSpec(str("settings_aerial_import"), badge = importBadge, chevron = true)
                     )
                 )
             }
             2 -> {
                 val hidden = state.activeLayout.currentProfile().hidden
-                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
                 valueStartIndex = (focusedValIdx - (MAX_VALUES - 1)).coerceAtLeast(0)
                 val items = hidden.drop(valueStartIndex).take(MAX_VALUES).map { id ->
                     ValueSpec(itemsById[id]?.name ?: id.packageNameOrNull ?: id.raw)
@@ -475,7 +502,6 @@ class Preferences(
                     state.items.filter { CatalogClassifier.isUtility(it) && it.id != ItemId.LOCAL_RECOVERY }
                         .forEach { add(it.name) }
                 }
-                val focusedValIdx = FocusGraph.valueIndex(focusNode) ?: 0
                 valueStartIndex = (focusedValIdx - (MAX_VALUES - 1)).coerceAtLeast(0)
                 listOf(str("settings_sec_utilities") to utilities.drop(valueStartIndex).take(MAX_VALUES).map { ValueSpec(it, chevron = true) })
             }
@@ -542,12 +568,13 @@ class Preferences(
             else -> emptyList()
         }
 
-        renderGroupedValues(sections, valueStartIndex, focusNode, appearance, scale)
+        renderGroupedValues(sections, valueStartIndex, focusedValIdx, focusNode, appearance, scale)
     }
 
     private fun renderGroupedValues(
         sections: List<Pair<String, List<ValueSpec>>>,
-        startIndex: Int,
+        baseStartIndex: Int,
+        focusedValIdx: Int,
         focusNode: String,
         appearance: Appearance,
         scale: Float
@@ -555,47 +582,63 @@ class Preferences(
         sectionHeaders.forEach { it.visibility = View.GONE }
         values.forEach { it.visibility = View.GONE }
 
+        val flat = ArrayList<Pair<String, ValueSpec>>()
+        for ((headerTitle, specs) in sections) {
+            for (spec in specs) {
+                flat.add(headerTitle to spec)
+            }
+        }
+        if (flat.isEmpty()) return
+
+        val needsWindow = flat.size > MAX_VALUES
+        val localOffset = if (needsWindow) (focusedValIdx - (MAX_VALUES - 1)).coerceIn(0, flat.size - MAX_VALUES) else 0
+        val slice = flat.subList(localOffset, minOf(flat.size, localOffset + MAX_VALUES))
+        val effectiveStartIndex = baseStartIndex + localOffset
+
         val rowH = (74 * appearance.effectiveFontScale).roundToInt().coerceIn(74, 82)
         val rowStep = rowH + 12
         var curY = 214
         var valueSlot = 0
         var headerSlot = 0
+        var lastHeader: String? = null
 
-        for ((headerTitle, specs) in sections) {
-            if (specs.isEmpty()) continue
-            if (headerSlot < sectionHeaders.size) {
-                val h = sectionHeaders[headerSlot++]
-                h.visibility = View.VISIBLE
-                h.text = headerTitle
-                stage.updateNodeRect(h, RIGHT_X + 24, curY, RIGHT_W - 48, 28, zOrder = 3.5f)
+        for ((headerTitle, spec) in slice) {
+            if (valueSlot >= values.size) break
+            if (headerTitle != lastHeader) {
+                if (lastHeader != null) {
+                    curY += 28
+                }
+                if (headerSlot < sectionHeaders.size) {
+                    val h = sectionHeaders[headerSlot++]
+                    h.visibility = View.VISIBLE
+                    h.text = headerTitle
+                    stage.updateNodeRect(h, RIGHT_X + 24, curY, RIGHT_W - 48, 28, zOrder = 3.5f)
+                }
+                curY += 36
+                lastHeader = headerTitle
             }
-            curY += 36
-            for (spec in specs) {
-                if (valueSlot >= values.size) break
-                val v = values[valueSlot]
-                val globalIdx = startIndex + valueSlot
-                val isFocused = focusNode == "value$globalIdx"
-                v.visibility = View.VISIBLE
-                (v.layoutParams as StageLayout.LayoutParams).nodeId = "value$globalIdx"
-                v.isSettingsRow = true
-                v.cornerRadiusVirtual = if (isFocused) 18f else 16f
-                v.title = spec.title
-                v.badgeText = spec.badge
-                v.trailingChevron = spec.chevron
-                v.tileFocused = isFocused
-                v.highContrast = appearance.highContrast
-                v.reduceTransparency = appearance.reduceTransparency
-                v.reduceMotion = appearance.reduceMotion
-                v.stageScale = scale
-                v.textSizeVirtual = (26f * appearance.effectiveFontScale).coerceAtMost(32f)
-                val sc = if (isFocused && !appearance.reduceMotion) 1.03f else 1f
-                v.scaleX = sc
-                v.scaleY = sc
-                stage.updateNodeRect(v, RIGHT_X, curY, RIGHT_W, rowH, zOrder = if (isFocused) 5f else 4f)
-                curY += rowStep
-                valueSlot++
-            }
-            curY += 28
+            val v = values[valueSlot]
+            val globalIdx = effectiveStartIndex + valueSlot
+            val isFocused = focusNode == "value$globalIdx"
+            v.visibility = View.VISIBLE
+            (v.layoutParams as StageLayout.LayoutParams).nodeId = "value$globalIdx"
+            v.isSettingsRow = true
+            v.cornerRadiusVirtual = if (isFocused) 18f else 16f
+            v.title = spec.title
+            v.badgeText = spec.badge
+            v.trailingChevron = spec.chevron
+            v.tileFocused = isFocused
+            v.highContrast = appearance.highContrast
+            v.reduceTransparency = appearance.reduceTransparency
+            v.reduceMotion = appearance.reduceMotion
+            v.stageScale = scale
+            v.textSizeVirtual = (26f * appearance.effectiveFontScale).coerceAtMost(32f)
+            val sc = if (isFocused && !appearance.reduceMotion) 1.03f else 1f
+            v.scaleX = sc
+            v.scaleY = sc
+            stage.updateNodeRect(v, RIGHT_X, curY, RIGHT_W, rowH, zOrder = if (isFocused) 5f else 4f)
+            curY += rowStep
+            valueSlot++
         }
     }
 

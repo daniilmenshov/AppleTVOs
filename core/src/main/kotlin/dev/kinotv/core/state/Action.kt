@@ -89,6 +89,7 @@ sealed interface Action {
     data class CustomFontChanged(val fontName: String?, val showToast: Boolean = false) : Action
     data object CustomFontNotFound : Action
     data class CoverStatusUpdated(val revision: Long) : Action
+    data class AerialCatalogUpdated(val revision: Long, val toastKey: String? = null) : Action
 
     data class StartupFailure(val elapsedMs: Long, val reason: String) : Action
     data class DebugOpenScenario(val screenId: String) : Action

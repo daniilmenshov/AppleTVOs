@@ -6,14 +6,18 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.view.SurfaceView
 import android.view.View
 import dev.kinotv.core.model.Item
+import dev.kinotv.core.model.ReceiverConnectionState
 import dev.kinotv.core.model.RouteId
 import dev.kinotv.core.model.UiState
 import dev.kinotv.core.state.FocusGraph
 import dev.kinotv.launcher.input.AccessibilityLabels
 import kotlin.math.roundToLong
 import dev.kinotv.launcher.integration.ReceiverStatus
+import dev.kinotv.launcher.storage.AerialCatalogSummary
+import dev.kinotv.launcher.storage.AerialClip
 import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.storage.ImageCache
 import dev.kinotv.launcher.system.LaunchTransitionOptions
@@ -30,10 +34,15 @@ import dev.kinotv.launcher.ui.screens.Search
 import dev.kinotv.launcher.ui.screens.Setup
 import dev.kinotv.launcher.ui.screens.Shelf
 import dev.kinotv.launcher.ui.screens.TileMenu
+import dev.kinotv.launcher.ui.widgets.AerialOverlayView
+import dev.kinotv.launcher.ui.widgets.AerialPlaybackState
+import dev.kinotv.launcher.ui.widgets.AerialPlayerController
+import dev.kinotv.launcher.ui.widgets.AndroidMediaPlayerBackend
 import dev.kinotv.launcher.ui.widgets.ClockView
 import dev.kinotv.launcher.ui.widgets.GlassPlate
 import dev.kinotv.launcher.ui.widgets.HeroView
 import dev.kinotv.launcher.ui.widgets.LaunchMorphOverlay
+import dev.kinotv.launcher.ui.widgets.MediaPlayerBackend
 import dev.kinotv.launcher.ui.widgets.Sheet
 import dev.kinotv.launcher.ui.widgets.TileView
 
@@ -57,7 +66,10 @@ class SceneHost(
     resolveDrawable: (Item) -> Pair<Drawable?, Boolean>,
     imageCache: ImageCache = ImageCache(),
     iconLoader: AppIconLoader = AppIconLoader(context, imageCache, queryPackageManager = false),
-    private val coverRepository: dev.kinotv.launcher.network.DynamicCoverRepository? = null
+    private val coverRepository: dev.kinotv.launcher.network.DynamicCoverRepository? = null,
+    private val aerialSummaryProvider: () -> AerialCatalogSummary = { AerialCatalogSummary() },
+    private val aerialClipsProvider: (locale: String) -> List<AerialClip> = { emptyList() },
+    aerialPlayerFactory: () -> MediaPlayerBackend = { AndroidMediaPlayerBackend() }
 ) {
     private enum class ScreenSlot {
         SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, RECENTS, SEARCH, CONTROL, PROFILE_PICKER, AVATAR_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
@@ -82,22 +94,43 @@ class SceneHost(
     private val controlScreen = Control(context, stage, heroView.glass, str, strFmt)
     private val profilePickerScreen = ProfilePicker(context, stage, str)
     private val avatarPickerScreen = AvatarPicker(context, stage, heroView.glass, str, strFmt)
-    private val preferencesScreen = Preferences(context, stage, str, strFmt) {
-        coverRepository?.summary() ?: dev.kinotv.launcher.network.CoverSettingsSummary()
-    }
+    private val preferencesScreen = Preferences(
+        context, stage, str, strFmt,
+        coverSummaryProvider = {
+            coverRepository?.summary() ?: dev.kinotv.launcher.network.CoverSettingsSummary()
+        },
+        aerialSummaryProvider = aerialSummaryProvider
+    )
     private val recoveryScreen = Recovery(context, stage, str)
     private val receiverScreen = ReceiverStatus(context, stage, str)
     private val sheet = Sheet(context, stage)
     val launchMorphOverlay = LaunchMorphOverlay(context)
 
-    // S19 screensaver clock/date overlay
+    // S19 Aerial video layer (z=1.0), overlay/vignette/caption (z=1.5), and clock/date (z=3.0)
+    val aerialSurfaceView = SurfaceView(context).apply {
+        visibility = View.GONE
+    }
+    val aerialOverlayView = AerialOverlayView(context).apply {
+        visibility = View.GONE
+    }
+    val aerialController = AerialPlayerController(
+        surfaceView = aerialSurfaceView,
+        playerFactory = aerialPlayerFactory,
+        onStateChanged = ::onAerialPlaybackStateChanged
+    )
     private val saverClock = ClockView.LabelView(context).apply {
-        fontWeight = 700
+        fontWeight = 600
         textSizeVirtual = 116f
         tabularNums = false
         clockStyle = true
+        textShadow = true
     }
-    private val saverDate = ClockView.LabelView(context).apply { fontWeight = 400; textSizeVirtual = 36f }
+    private val saverDate = ClockView.LabelView(context).apply {
+        fontWeight = 500
+        textSizeVirtual = 36f
+        textShadow = true
+        color = 0xEBFFFFFF.toInt()
+    }
     private val loadingSpinner = dev.kinotv.launcher.ui.widgets.AppleSpinnerView(context)
 
     // z8 transient Liquid Glass v2 toast
@@ -181,6 +214,8 @@ class SceneHost(
         sheet.attach()
         stage.addNode(launchMorphOverlay, "", 0, 0, 1920, 1080, zOrder = 8.20f, fullBleed = true)
 
+        stage.addNode(aerialSurfaceView, "", 0, 0, 1920, 1080, zOrder = 1.0f, fullBleed = true)
+        stage.addNode(aerialOverlayView, "", 0, 0, 1920, 1080, zOrder = 1.5f, fullBleed = true)
         stage.addNode(saverClock, "clock", 106, 794, 650, 138, zOrder = 3f)
         stage.addNode(saverDate, "date", 116, 944, 830, 60, zOrder = 3f)
         stage.addNode(loadingSpinner, "loadingSpinner", 924, 504, 72, 72, zOrder = 8.4f)
@@ -220,6 +255,9 @@ class SceneHost(
         // Keep glass coordinates in sync with the current layout after asynchronous loads.
         heroView.onBitmapChanged = { bmp ->
             refreshVisibleGlassBackdrops(bmp)
+            if (aerialOverlayView.visibility == View.VISIBLE) {
+                aerialOverlayView.coverBitmap = bmp
+            }
         }
         heroView.onCorruptCover = { file ->
             coverRepository?.invalidateMemoryForFile(file.name)
@@ -262,6 +300,11 @@ class SceneHost(
                 val v = if (visible) View.VISIBLE else View.GONE
                 saverClock.visibility = v
                 saverDate.visibility = v
+                aerialOverlayView.visibility = v
+                if (!visible) {
+                    aerialController.deactivate("slot_hidden")
+                    aerialOverlayView.resetForStaticFallback()
+                }
             }
         }
     }
@@ -414,6 +457,22 @@ class SceneHost(
             showcase.requestKey?.let { reqKey -> coverRepository?.requestForFocus(reqKey) }
         }
         val heroBmp = heroView.currentBackdropBitmap()
+
+        val airPlayBlocking = state.receiverStatus.state in setOf(
+            ReceiverConnectionState.PAIRING,
+            ReceiverConnectionState.CONNECTING,
+            ReceiverConnectionState.STREAMING
+        )
+        if (activeRoute != RouteId.S19 || !state.isResumed || airPlayBlocking) {
+            aerialController.deactivate(
+                when {
+                    airPlayBlocking -> "airplay_preempt"
+                    !state.isResumed -> "not_resumed"
+                    else -> "route_exit"
+                }
+            )
+            aerialOverlayView.resetForStaticFallback()
+        }
 
         val disableBlur = model.disableBlur || heroView.isMemoryBlurDisabled
         if (lastDisableBlur != disableBlur) {
@@ -641,13 +700,37 @@ class SceneHost(
                 )
             }
             RouteId.S19 -> {
+                aerialOverlayView.visibility = View.VISIBLE
+                aerialOverlayView.stageScale = scale
+                aerialOverlayView.reduceMotion = app.reduceMotion
+                aerialOverlayView.systemAnimatorScale = state.capabilities.systemAnimatorScale
+                aerialOverlayView.highContrast = app.highContrast
+                aerialOverlayView.coverBitmap = heroBmp
+
+                val airPlayBlocking = state.receiverStatus.state in setOf(
+                    ReceiverConnectionState.PAIRING,
+                    ReceiverConnectionState.CONNECTING,
+                    ReceiverConnectionState.STREAMING
+                )
+                if (!suppressVisualFocus && state.isResumed && !airPlayBlocking) {
+                    val clips = aerialClipsProvider(state.activeLayout.locale)
+                    aerialController.activate(clips, airPlayBlocked = false)
+                } else {
+                    aerialController.deactivate(if (airPlayBlocking) "airplay_preempt" else "inactive_bind")
+                    aerialOverlayView.resetForStaticFallback()
+                }
+
                 saverClock.visibility = View.VISIBLE
                 saverClock.text = model.timeText
                 saverClock.stageScale = scale
+                saverClock.fontWeight = 600
+                saverClock.textShadow = !app.highContrast
                 saverDate.visibility = View.VISIBLE
                 saverDate.text = model.dateText
                 saverDate.stageScale = scale
-                saverDate.color = Theme.TEXT_SECONDARY
+                saverDate.fontWeight = 500
+                saverDate.textShadow = !app.highContrast
+                saverDate.color = 0xEBFFFFFF.toInt()
             }
             RouteId.S25 -> recoveryScreen.bind(state, app, scale, heroBmp)
             RouteId.S25b -> {
@@ -1136,7 +1219,37 @@ class SceneHost(
         stage.invalidate()
     }
 
+    private fun onAerialPlaybackStateChanged(pbState: AerialPlaybackState) {
+        val clip = pbState.currentClip
+        if (!pbState.isVideoActive || pbState.isStaticFallback || clip == null) {
+            aerialOverlayView.resetForStaticFallback()
+            stage.invalidate()
+            return
+        }
+        aerialOverlayView.categoryEyebrow = str(clip.category.labelKey)
+        aerialOverlayView.locationTitle = clip.locationSubtitle ?: clip.title
+        aerialOverlayView.showLocationCaption = true
+        if (!pbState.firstFrameRendered) {
+            aerialOverlayView.setVideoPreparing()
+        } else {
+            aerialOverlayView.setVideoFirstFrameRendered(true)
+        }
+        stage.invalidate()
+    }
+
+    /** Deterministic Aerial active-playback preview for visual screenshot checks. */
+    fun previewAerialPlayingForTest(clip: AerialClip, categoryLabel: String = str(clip.category.labelKey)) {
+        aerialOverlayView.visibility = View.VISIBLE
+        aerialOverlayView.previewPlayingForTest(
+            eyebrow = categoryLabel,
+            title = clip.locationSubtitle ?: clip.title
+        )
+        stage.invalidate()
+    }
+
     fun cancelAnimations() {
+        aerialController.deactivate("cancel_animations")
+        aerialOverlayView.cancelAnimations()
         controlPanelAnimator?.cancel()
         controlPanelAnimator = null
         controlClosing = false

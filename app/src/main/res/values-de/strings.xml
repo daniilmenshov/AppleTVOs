@@ -429,4 +429,21 @@
     <string name="toast_covers_not_found">covers/covers.json nicht gefunden</string>
     <string name="toast_covers_refreshed">Cover-Aktualisierung gestartet</string>
     <string name="toast_covers_cleared">Cover-Cache geleert</string>
+    <string name="settings_sec_aerial">AERIAL-BILDSCHIRMSCHONER</string>
+    <string name="settings_aerial_category">Aerial-Kategorie</string>
+    <string name="settings_aerial_idle_timer">Start nach Inaktivität</string>
+    <string name="settings_aerial_import">Aerial-Videos importieren</string>
+    <string name="settings_aerial_hint_clips">Lokale H.264 1080p: %1$d Clips · %2$s (getrennt vom Cover-Cache)</string>
+    <string name="settings_aerial_hint_empty">Kopiere .mp4 (H.264 1080p) in den Ordner aerial/ oder wähle eine Datei. Ohne Videos laufen statische Bilder.</string>
+    <string name="aerial_cat_all">Alle</string>
+    <string name="aerial_cat_cities">Städte</string>
+    <string name="aerial_cat_ocean">Ozean</string>
+    <string name="aerial_cat_mountains">Berge</string>
+    <string name="aerial_cat_earth">Erde</string>
+    <string name="aerial_cat_static">Nur Bilder</string>
+    <string name="idle_timer_off">Aus</string>
+    <string name="idle_timer_min_fmt">%1$d Min.</string>
+    <string name="toast_aerial_imported">Aerial-Video importiert</string>
+    <string name="toast_aerial_not_found">Keine Videos im Ordner aerial/ gefunden</string>
+    <string name="toast_aerial_invalid">Lokale MP4-Datei (H.264) erforderlich</string>
 </resources>

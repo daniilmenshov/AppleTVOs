@@ -34,6 +34,8 @@ class HomeActivity : Activity() {
     private lateinit var packageObserver: PackageObserver
     private lateinit var startupGuard: StartupGuard
     private var coverRepository: dev.kinotv.launcher.network.DynamicCoverRepository? = null
+    @Volatile private var cachedAerialSummary = dev.kinotv.launcher.storage.AerialCatalogSummary()
+    @Volatile private var cachedAerialClips: List<dev.kinotv.launcher.storage.AerialClip> = emptyList()
 
     private val reducer = KinoReducer()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -114,7 +116,9 @@ class HomeActivity : Activity() {
             resolveDrawable = appGraph.resolveDrawable,
             imageCache = appGraph.imageCache,
             iconLoader = appGraph.iconLoader,
-            coverRepository = repo
+            coverRepository = repo,
+            aerialSummaryProvider = { cachedAerialSummary },
+            aerialClipsProvider = { cachedAerialClips }
         )
         uiBinder = UiBinder(
             sceneHost = sceneHost,
@@ -182,7 +186,12 @@ class HomeActivity : Activity() {
                         showTransientCoverToast("toast_covers_cleared")
                     }
                 }.start()
-            }
+            },
+            onCycleAerialCategory = {
+                val nextCat = dev.kinotv.launcher.storage.AerialVideoStorage.cycleCategory(applicationContext)
+                refreshAerialCatalogAsync(ensureStructure = false, toastKey = null, categoryOverride = nextCat)
+            },
+            onPickAerialVideoFile = ::startPickAerialVideoFile
         )
         localStore = Store(
             initialState = initialState,
@@ -236,6 +245,7 @@ class HomeActivity : Activity() {
 
         captureDebugIntentScenario(intent)
         store.dispatch(Action.Boot(appGraph.clock.elapsedMs()))
+        refreshAerialCatalogAsync(ensureStructure = true)
         maybeDispatchPendingDebugScenario(store.state)
     }
 
@@ -254,6 +264,7 @@ class HomeActivity : Activity() {
         store.dispatch(Action.NetworkStatusChanged(net.connected, net.transport))
         store.dispatch(Action.YtMusicStrategyChanged(dev.kinotv.launcher.system.YtMusicPreference.get(this).prefValue))
         store.dispatch(Action.Resume(appGraph.clock.elapsedMs()))
+        refreshAerialCatalogAsync(ensureStructure = false)
         scheduleNextMinuteTick()
     }
 
@@ -271,6 +282,7 @@ class HomeActivity : Activity() {
 
     override fun onStop() {
         packageObserver.unregister()
+        sceneHost.cancelAnimations()
         store.dispatch(Action.Visibility(false))
         super.onStop()
     }
@@ -345,6 +357,7 @@ class HomeActivity : Activity() {
         val config = Configuration(resources.configuration)
         config.setLocale(locale)
         localizedContext = createConfigurationContext(config)
+        refreshAerialCatalogAsync(ensureStructure = false)
         uiBinder.bind(store.state, snapAnimations = true)
     }
 
@@ -404,6 +417,18 @@ class HomeActivity : Activity() {
                         store.dispatch(Action.CustomFontNotFound)
                     }
                 }
+            }.start()
+            return
+        }
+        if (requestCode == REQ_PICK_AERIAL_VIDEO) {
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) return
+            Thread {
+                val imported = dev.kinotv.launcher.storage.AerialVideoStorage.importFromUri(applicationContext, uri)
+                refreshAerialCatalogAsync(
+                    ensureStructure = false,
+                    toastKey = if (imported != null) "toast_aerial_imported" else "toast_aerial_invalid"
+                )
             }.start()
             return
         }
@@ -485,9 +510,66 @@ class HomeActivity : Activity() {
         mainHandler.postDelayed(minuteTickRunnable, delayMs)
     }
 
+    @Suppress("DEPRECATION")
+    private fun startPickAerialVideoFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("video/mp4", "video/quicktime", "video/x-m4v")
+            )
+        }
+        try {
+            startActivityForResult(intent, REQ_PICK_AERIAL_VIDEO)
+        } catch (_: android.content.ActivityNotFoundException) {
+            refreshAerialCatalogAsync(
+                ensureStructure = true,
+                toastKeyIfNonEmpty = "toast_aerial_imported",
+                toastKeyIfEmpty = "toast_aerial_not_found"
+            )
+        }
+    }
+
+    private fun refreshAerialCatalogAsync(
+        ensureStructure: Boolean,
+        toastKey: String? = null,
+        toastKeyIfNonEmpty: String? = null,
+        toastKeyIfEmpty: String? = null,
+        categoryOverride: dev.kinotv.launcher.storage.AerialCategory? = null
+    ) {
+        val localeTag = activeLocaleTag
+        Thread({
+            if (ensureStructure) {
+                dev.kinotv.launcher.storage.AerialVideoStorage.ensureDropInStructure(applicationContext)
+            }
+            val selectedCat = categoryOverride
+                ?: dev.kinotv.launcher.storage.AerialVideoStorage.getSelectedCategory(applicationContext)
+            val summary = dev.kinotv.launcher.storage.AerialVideoStorage.summaryFromDirs(
+                internalDir = dev.kinotv.launcher.storage.AerialVideoStorage.internalDir(applicationContext),
+                dropInDir = dev.kinotv.launcher.storage.AerialVideoStorage.dropInDir(applicationContext),
+                selectedCategory = selectedCat,
+                locale = localeTag
+            )
+            val clips = dev.kinotv.launcher.storage.AerialVideoStorage.scanClips(
+                applicationContext,
+                selectedCat,
+                localeTag
+            )
+            cachedAerialSummary = summary
+            cachedAerialClips = clips
+            val effectiveToast = toastKey ?: if (summary.totalClipCount > 0) toastKeyIfNonEmpty else toastKeyIfEmpty
+            mainHandler.post {
+                if (isDestroyed || !::store.isInitialized) return@post
+                store.dispatch(Action.AerialCatalogUpdated(store.state.aerialRevision + 1L, toastKey = effectiveToast))
+            }
+        }, "kino-aerial-scan").apply { isDaemon = true }.start()
+    }
+
     companion object {
         const val EXTRA_DEBUG_SCENARIO = "dev.kinotv.DEBUG_SCENARIO"
         private const val REQ_PICK_AVATAR_PHOTO = 6102
         private const val REQ_PICK_CUSTOM_FONT = 6103
+        private const val REQ_PICK_AERIAL_VIDEO = 6104
     }
 }

@@ -62,7 +62,9 @@ class EffectRunner(
     private val onToggleCoverSource: (String) -> Unit = {},
     private val onImportCoverConfig: () -> Unit = {},
     private val onRefreshDynamicCovers: () -> Unit = {},
-    private val onClearCoverCache: () -> Unit = {}
+    private val onClearCoverCache: () -> Unit = {},
+    private val onCycleAerialCategory: () -> Unit = {},
+    private val onPickAerialVideoFile: () -> Unit = {}
 ) {
     private val generation = AtomicLong(0L)
     private val receiverIntentSeq = AtomicLong(0L)
@@ -170,6 +172,8 @@ class EffectRunner(
                 Effect.ImportCoverConfig -> onImportCoverConfig()
                 Effect.RefreshDynamicCovers -> onRefreshDynamicCovers()
                 Effect.ClearCoverCache -> onClearCoverCache()
+                Effect.CycleAerialCategory -> onCycleAerialCategory()
+                Effect.PickAerialVideoFile -> onPickAerialVideoFile()
             }
         }
     }

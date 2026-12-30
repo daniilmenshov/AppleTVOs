@@ -429,4 +429,21 @@
     <string name="toast_covers_not_found">Файл covers/covers.json не найден</string>
     <string name="toast_covers_refreshed">Обновление обложек запущено</string>
     <string name="toast_covers_cleared">Кэш обложек очищен</string>
+    <string name="settings_sec_aerial">ВИДЕОЗАСТАВКИ AERIAL</string>
+    <string name="settings_aerial_category">Категория Aerial</string>
+    <string name="settings_aerial_idle_timer">Запуск при простое</string>
+    <string name="settings_aerial_import">Импорт видео Aerial</string>
+    <string name="settings_aerial_hint_clips">Локальные H.264 1080p: %1$d рол. · %2$s (отдельно от кэша обложек)</string>
+    <string name="settings_aerial_hint_empty">Скопируйте .mp4 (H.264 1080p) в папку aerial/ или выберите файл. Без видео показываются статичные фоны.</string>
+    <string name="aerial_cat_all">Все</string>
+    <string name="aerial_cat_cities">Города</string>
+    <string name="aerial_cat_ocean">Океан</string>
+    <string name="aerial_cat_mountains">Горы</string>
+    <string name="aerial_cat_earth">Земля</string>
+    <string name="aerial_cat_static">Только фото</string>
+    <string name="idle_timer_off">Выкл</string>
+    <string name="idle_timer_min_fmt">%1$d мин</string>
+    <string name="toast_aerial_imported">Видео Aerial добавлено</string>
+    <string name="toast_aerial_not_found">Видео не найдены в папке aerial/</string>
+    <string name="toast_aerial_invalid">Нужен локальный файл MP4 (H.264)</string>
 </resources>
