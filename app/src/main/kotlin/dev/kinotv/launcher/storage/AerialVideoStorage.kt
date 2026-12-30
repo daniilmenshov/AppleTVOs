@@ -50,8 +50,11 @@ data class AerialClip(
     val category: AerialCategory,
     val title: String,
     val locationSubtitle: String?,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val lastModifiedMs: Long = 0L
 )
+
+data class AerialCatalog(val summary: AerialCatalogSummary, val clips: List<AerialClip>, val allClips: List<AerialClip>, val locale: String)
 
 data class AerialCatalogSummary(
     val selectedCategory: AerialCategory = AerialCategory.ALL,
@@ -286,7 +289,9 @@ object AerialVideoStorage {
         dropInDir: File?,
         selectedCategory: AerialCategory,
         locale: String
-    ): AerialCatalogSummary {
+    ): AerialCatalogSummary = catalogFromDirs(internalDir, dropInDir, selectedCategory, locale).summary
+
+    fun catalogFromDirs(internalDir: File, dropInDir: File?, selectedCategory: AerialCategory, locale: String): AerialCatalog {
         val all = collectValidClips(internalDir, dropInDir, locale)
         val counts = LinkedHashMap<AerialCategory, Int>()
         var totalBytes = 0L
@@ -299,13 +304,19 @@ object AerialVideoStorage {
             AerialCategory.STATIC_ONLY -> 0
             else -> counts[selectedCategory] ?: 0
         }
-        return AerialCatalogSummary(
+        val summary = AerialCatalogSummary(
             selectedCategory = selectedCategory,
             totalClipCount = all.size,
             matchingClipCount = matching,
             totalBytes = totalBytes,
             countsByCategory = counts
         )
+        val clips = when (selectedCategory) {
+            AerialCategory.ALL -> all
+            AerialCategory.STATIC_ONLY -> emptyList()
+            else -> all.filter { it.category == selectedCategory }
+        }
+        return AerialCatalog(summary, clips, all, locale)
     }
 
     /**
@@ -413,7 +424,8 @@ object AerialVideoStorage {
                     category = category,
                     title = defaultTitle,
                     locationSubtitle = localizedCaption,
-                    sizeBytes = size
+                    sizeBytes = size,
+                    lastModifiedMs = file.lastModified()
                 )
             }
         }

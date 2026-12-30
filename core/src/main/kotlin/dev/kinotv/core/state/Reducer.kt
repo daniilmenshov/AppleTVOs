@@ -166,7 +166,13 @@ class KinoReducer(
                     listOf(Effect.ShowToast("font_not_found", 4000L))
                 )
             }
-            is Action.CoverStatusUpdated -> Transition(s.copy(coverRevision = a.revision))
+            is Action.CoverStatusUpdated -> {
+                if (a.toastKey == null) Transition(s.copy(coverRevision = a.revision))
+                else Transition(
+                    s.copy(coverRevision = a.revision, toast = ToastMessage(a.toastKey, id = s.nextRequestId), nextRequestId = s.nextRequestId + 1),
+                    listOf(Effect.ShowToast(a.toastKey))
+                )
+            }
             is Action.AerialCatalogUpdated -> {
                 if (a.toastKey != null) {
                     val reqId = s.nextRequestId
@@ -394,6 +400,13 @@ class KinoReducer(
             replacingPackages = s.replacingPackages - availablePkgs
         )
         val top = next.top
+        if (top.id == RouteId.S07) {
+            val recents = recentItems(next)
+            val previousIndex = FocusGraph.rowIndex(top.focus.node) ?: 0
+            val selectedIndex = recents.indexOfFirst { it.id == top.focus.item }
+            val index = if (selectedIndex >= 0) selectedIndex else previousIndex.coerceIn(0, (recents.size - 1).coerceAtLeast(0))
+            return Transition(replaceTop(next, top.copy(focus = FocusId(RouteId.S07, FocusGraph.rowNode(index), recents.getOrNull(index)?.id))))
+        }
         if (top.id == RouteId.S04) {
             val libItems = next.libraryGridItems(libraryItems(next))
             if (top.focus.node == FocusGraph.TILE_EDIT_ACTIONS && libItems.isNotEmpty()) {
@@ -3262,7 +3275,10 @@ class KinoReducer(
     private fun onLaunchStarted(s: UiState, requestId: Long): Transition {
         if (s.pending != requestId) return Transition(s)
         val launchedId = s.pendingLaunchItemId
-        val base = s.copy(awaitingResumeAfterLaunch = true, pendingLaunchItemId = null)
+        val returnedStack = if (s.pendingOrigin?.route == RouteId.S07 && s.top.id == RouteId.S07) {
+            s.stack.dropLast(1).ifEmpty { listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) }
+        } else s.stack
+        val base = s.copy(stack = returnedStack, awaitingResumeAfterLaunch = true, pendingLaunchItemId = null)
         if (launchedId != null && (launchedId.isApp || launchedId == ItemId.LOCAL_YT_MUSIC)) {
             val updatedLayout = base.activeLayout.updateCurrentProfile { p ->
                 val nextRecents = (listOf(launchedId) + p.recent.filterNot { it == launchedId }).take(Profile.MAX_RECENTS)
@@ -3279,7 +3295,7 @@ class KinoReducer(
     }
 
     private fun onLaunchFailed(s: UiState, requestId: Long, failure: Failure): Transition {
-        if (s.pending != null && s.pending != requestId) return Transition(s)
+        if (s.pending != requestId) return Transition(s)
         val origin = s.pendingOrigin
         val nextId = s.nextRequestId
         val cleared = s.copy(
@@ -4921,9 +4937,7 @@ class KinoReducer(
         val recents = recentItems(s)
         val idx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
         val target = recents.getOrNull(idx) ?: return Transition(s)
-        val base = s.stack.dropLast(1)
-        val popped = s.copy(stack = if (base.isEmpty()) listOf(Frame(RouteId.S02, FocusId(RouteId.S02, "pin0"))) else base)
-        return activateItem(popped, target.id)
+        return activateItem(s, target.id)
     }
 
     private fun onRemoveRecent(s: UiState, itemId: ItemId): Transition {
@@ -4932,11 +4946,12 @@ class KinoReducer(
         val updated = s.activeLayout.updateCurrentProfile { p ->
             p.copy(recent = p.recent.filterNot { it == itemId })
         }
-        val nextRecents = updated.currentProfile().recent
+        val nextRecents = updated.currentProfile().recent.mapNotNull { id -> s.items.firstOrNull { it.id == id } }
         val nextStack = if (s.top.id == RouteId.S07) {
             val curIdx = FocusGraph.rowIndex(s.top.focus.node) ?: 0
-            val clampedIdx = curIdx.coerceIn(0, (nextRecents.size - 1).coerceAtLeast(0))
-            val nextItem = nextRecents.getOrNull(clampedIdx)
+            val retainedIdx = nextRecents.indexOfFirst { it.id == s.top.focus.item }
+            val clampedIdx = if (retainedIdx >= 0) retainedIdx else curIdx.coerceIn(0, (nextRecents.size - 1).coerceAtLeast(0))
+            val nextItem = nextRecents.getOrNull(clampedIdx)?.id
             s.stack.dropLast(1) + s.top.copy(focus = FocusId(RouteId.S07, FocusGraph.rowNode(clampedIdx), nextItem))
         } else s.stack
         val base = s.copy(stack = nextStack, layout = if (s.draftLayout == null) updated else s.layout)

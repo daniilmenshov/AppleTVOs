@@ -71,7 +71,8 @@ class CoverConfigStorage(
         val hasTmdbKey: Boolean,
         val hasYoutubeKey: Boolean,
         val channelCount: Int,
-        val musicQueryCount: Int
+        val musicQueryCount: Int,
+        val invalidOrUnreadable: Boolean = false
     )
 
     private val configFile: File get() = File(privateDir, CONFIG_FILENAME)
@@ -123,7 +124,8 @@ class CoverConfigStorage(
                 hasTmdbKey = current.tmdbApiKey.isNotBlank(),
                 hasYoutubeKey = current.youtubeApiKey.isNotBlank(),
                 channelCount = current.youtubeChannels.size,
-                musicQueryCount = current.musicQueries.size
+                musicQueryCount = current.musicQueries.size,
+                invalidOrUnreadable = candidate.exists()
             )
         }
         val parsed = try {
@@ -135,7 +137,8 @@ class CoverConfigStorage(
             hasTmdbKey = current.tmdbApiKey.isNotBlank(),
             hasYoutubeKey = current.youtubeApiKey.isNotBlank(),
             channelCount = current.youtubeChannels.size,
-            musicQueryCount = current.musicQueries.size
+            musicQueryCount = current.musicQueries.size,
+            invalidOrUnreadable = true
         )
         val saved = save(parsed)
         return ImportResult(
@@ -143,7 +146,8 @@ class CoverConfigStorage(
             hasTmdbKey = parsed.tmdbApiKey.isNotBlank(),
             hasYoutubeKey = parsed.youtubeApiKey.isNotBlank(),
             channelCount = parsed.youtubeChannels.size,
-            musicQueryCount = parsed.musicQueries.size
+            musicQueryCount = parsed.musicQueries.size,
+            invalidOrUnreadable = !saved
         )
     }
 

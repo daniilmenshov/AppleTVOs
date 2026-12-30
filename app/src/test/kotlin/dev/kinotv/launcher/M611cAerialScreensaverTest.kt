@@ -533,6 +533,18 @@ class M611cAerialScreensaverTest {
                 Charsets.UTF_8
             )
 
+            val first = AerialVideoStorage.catalogFromDirs(internalDir, dropInDir, AerialCategory.OCEAN, "ru")
+            val same = AerialVideoStorage.catalogFromDirs(internalDir, dropInDir, AerialCategory.OCEAN, "ru")
+            assertEquals(first, same)
+            assertEquals(3, first.summary.totalClipCount)
+            assertEquals(1, first.clips.size)
+            val changedVideo = File(dropInDir, "cities/tokyo_night.m4v")
+            assertTrue(changedVideo.setLastModified(changedVideo.lastModified() + 5000))
+            val replaced = AerialVideoStorage.catalogFromDirs(internalDir, dropInDir, AerialCategory.OCEAN, "ru")
+            assertEquals(first.summary, replaced.summary)
+            assertNotEquals(first, replaced)
+            assertNotEquals(first, AerialVideoStorage.catalogFromDirs(internalDir, dropInDir, AerialCategory.OCEAN, "de"))
+
             val allRu = AerialVideoStorage.scanClips(internalDir, dropInDir, AerialCategory.ALL, "ru")
             assertEquals(3, allRu.size)
             val cal = allRu.first { it.file.name == "california_coast.mp4" }

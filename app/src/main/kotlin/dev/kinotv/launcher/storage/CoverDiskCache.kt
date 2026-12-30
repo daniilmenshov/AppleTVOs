@@ -196,11 +196,10 @@ class CoverDiskCache(
     }
 
     fun clearAll() = synchronized(lock) {
-        rootDir.listFiles()?.forEach { file ->
-            if (file.isFile && (file.name.startsWith("img_") || file.name.startsWith("feed_") || file.name.startsWith("tmp_"))) {
-                file.delete()
-            }
-        }
+        if (!rootDir.exists()) return@synchronized true
+        val files = rootDir.listFiles() ?: return@synchronized false
+        files.filter { it.isFile && (it.name.startsWith("img_") || it.name.startsWith("feed_") || it.name.startsWith("tmp_")) }
+            .map { it.delete() }.all { it }
     }
 
     private fun ensureDir(): Boolean = rootDir.exists() || rootDir.mkdirs()

@@ -426,8 +426,11 @@
     <string name="settings_covers_refresh">Cover jetzt aktualisieren</string>
     <string name="settings_covers_clear_cache">Cover-Cache leeren</string>
     <string name="toast_covers_imported">Cover-Konfiguration geladen</string>
+    <string name="toast_covers_import_failed">Cover-Konfiguration konnte nicht geladen werden</string>
     <string name="toast_covers_not_found">covers/covers.json nicht gefunden</string>
     <string name="toast_covers_refreshed">Cover-Aktualisierung gestartet</string>
+    <string name="toast_covers_refresh_unavailable">Keine Cover-Aktualisierung möglich</string>
+    <string name="toast_covers_clear_failed">Cover-Cache konnte nicht geleert werden</string>
     <string name="toast_covers_cleared">Cover-Cache geleert</string>
     <string name="settings_sec_aerial">AERIAL-BILDSCHIRMSCHONER</string>
     <string name="settings_aerial_category">Aerial-Kategorie</string>

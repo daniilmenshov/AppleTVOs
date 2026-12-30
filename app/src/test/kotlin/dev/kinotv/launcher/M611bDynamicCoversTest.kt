@@ -368,6 +368,13 @@ class M611bDynamicCoversTest {
         val dropDir = Files.createTempDirectory("kinotv-drop").toFile()
         try {
             val storage = CoverConfigStorage(privDir, dropDir)
+            val absent = storage.importFromDropIn()
+            assertFalse(absent.imported)
+            assertFalse(absent.invalidOrUnreadable)
+            File(dropDir, CoverConfigStorage.DROPIN_FILENAME).writeText("not json")
+            val invalid = storage.importFromDropIn()
+            assertFalse(invalid.imported)
+            assertTrue(invalid.invalidOrUnreadable)
             File(dropDir, CoverConfigStorage.DROPIN_FILENAME).writeText(
                 """{"tmdbApiKey":"SUPER_SECRET_TMDB","youtubeApiKey":"SUPER_SECRET_YT","youtubeChannels":["@mkbhd","@veritasium"],"region":"de","refreshHours":10}"""
             )
@@ -450,6 +457,7 @@ class M611bDynamicCoversTest {
                 mainHandler = null,
                 networkAllowed = { false }
             )
+            assertEquals(0, repo.forceRefreshAll("home", "ru"))
             Theme.init(ctx)
             val stage = StageLayout(ctx)
             val imgCache = ImageCache()

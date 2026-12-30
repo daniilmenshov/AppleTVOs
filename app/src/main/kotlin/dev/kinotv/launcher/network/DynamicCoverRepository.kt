@@ -189,8 +189,9 @@ class DynamicCoverRepository(
         enqueueLatest(req)
     }
 
-    fun forceRefreshAll(profileId: String, locale: String) {
+    fun forceRefreshAll(profileId: String, locale: String): Int {
         val cfg = config
+        var scheduled = 0
         val targets = listOf(
             "app:com.netflix.ninja" to CoverProviderKind.NETFLIX_TMDB,
             "app:com.amazon.firetv.youtube" to CoverProviderKind.YOUTUBE,
@@ -204,10 +205,12 @@ class DynamicCoverRepository(
             val req = CoverFetchRequest(rk, provider, forceRefresh = true, epoch = requestEpoch.get())
             try {
                 netExecutor.execute { processRequest(req) }
+                scheduled++
             } catch (_: Throwable) {
                 // Ignore if already shutting down
             }
         }
+        return scheduled
     }
 
     fun toggleSource(source: String): CoverConfig {
@@ -234,10 +237,10 @@ class DynamicCoverRepository(
         return res
     }
 
-    fun clearCache() {
+    fun clearCache(): Boolean {
         memoryIndex.clear()
         providerCooldownUntilMs.clear()
-        diskCache.clearAll()
+        return diskCache.clearAll()
     }
 
     fun isProviderCoolingDown(provider: CoverProviderKind): Boolean =
