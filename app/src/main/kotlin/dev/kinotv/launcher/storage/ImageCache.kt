@@ -193,11 +193,77 @@ class ImageCache(
     private val builtInPending = HashMap<Int, MutableList<(Bitmap?) -> Unit>>()
     private var builtInGeneration = 0L
 
+    private val dynamicCoverLock = Any()
+    private val dynamicCoverCache = LinkedHashMap<String, Bitmap>(4, 0.75f, true)
+
     @Volatile
     var blurDisabledDueToMemory: Boolean = false
         private set
 
     fun get(key: String): Bitmap? = cache.get(key)?.bitmap
+
+    fun getDynamicCover(key: String): Bitmap? = synchronized(dynamicCoverLock) {
+        val bmp = dynamicCoverCache[key]
+        if (bmp != null && bmp.isRecycled) {
+            dynamicCoverCache.remove(key)
+            null
+        } else {
+            bmp
+        }
+    }
+
+    fun putDynamicCover(key: String, bitmap: Bitmap, keepKeys: Set<String> = emptySet()) {
+        synchronized(dynamicCoverLock) {
+            dynamicCoverCache[key] = bitmap
+            while (dynamicCoverCache.size > MAX_DYNAMIC_COVER_SLOTS) {
+                val victim = dynamicCoverCache.keys.firstOrNull { it != key && it !in keepKeys }
+                    ?: dynamicCoverCache.keys.firstOrNull { it != key }
+                    ?: break
+                dynamicCoverCache.remove(victim)
+            }
+        }
+    }
+
+    fun retainDynamicCovers(keepKeys: Set<String>) {
+        synchronized(dynamicCoverLock) {
+            val iter = dynamicCoverCache.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (entry.key !in keepKeys || entry.value.isRecycled) {
+                    iter.remove()
+                }
+            }
+            trimDynamicCoversToLocked(MAX_DYNAMIC_COVER_SLOTS)
+        }
+    }
+
+    fun evictAllDynamicCovers() {
+        synchronized(dynamicCoverLock) {
+            dynamicCoverCache.clear()
+        }
+    }
+
+    private fun trimDynamicCoversTo(maxSlots: Int) {
+        synchronized(dynamicCoverLock) {
+            trimDynamicCoversToLocked(maxSlots)
+        }
+    }
+
+    private fun trimDynamicCoversToLocked(maxSlots: Int) {
+        val iter = dynamicCoverCache.entries.iterator()
+        while (dynamicCoverCache.size > maxSlots && iter.hasNext()) {
+            iter.next()
+            iter.remove()
+        }
+    }
+
+    internal fun dynamicCoverBitmapsForTest(): Set<Bitmap> = synchronized(dynamicCoverLock) {
+        val out = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Bitmap, Boolean>())
+        for (bmp in dynamicCoverCache.values) {
+            if (!bmp.isRecycled) out.add(bmp)
+        }
+        out
+    }
 
     fun put(key: String, bitmap: Bitmap) {
         if (bitmap.allocationByteCount > cache.maxSize() / 2) return
@@ -291,11 +357,13 @@ class ImageCache(
         when (level) {
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
                 cache.trimToSize((cache.maxSize() * 3) / 4)
+                trimDynamicCoversTo(MAX_DYNAMIC_COVER_SLOTS)
             }
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
                 cache.trimToSize(cache.maxSize() / 2)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
+                trimDynamicCoversTo(1)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -304,6 +372,7 @@ class ImageCache(
                 cache.evictAll()
                 iconCache.evictAll()
                 builtInTileCache.evictAll()
+                evictAllDynamicCovers()
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -312,6 +381,7 @@ class ImageCache(
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
+                trimDynamicCoversTo(1)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -319,6 +389,7 @@ class ImageCache(
                 cache.trimToSize(cache.maxSize() / 4)
                 iconCache.trimToSize(iconCache.maxSize() / 2)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 2)
+                trimDynamicCoversTo(1)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -326,6 +397,7 @@ class ImageCache(
                 cache.trimToSize(cache.maxSize() / 8)
                 iconCache.trimToSize(iconCache.maxSize() / 4)
                 builtInTileCache.trimToSize(builtInTileCache.maxSize() / 4)
+                trimDynamicCoversTo(1)
                 dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                 dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
             }
@@ -335,6 +407,7 @@ class ImageCache(
                     cache.evictAll()
                     iconCache.evictAll()
                     builtInTileCache.evictAll()
+                    evictAllDynamicCovers()
                     dev.kinotv.launcher.ui.widgets.HeroView.trimBlurScratch()
                     dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer.trimScratch()
                 }
@@ -344,6 +417,7 @@ class ImageCache(
 
     companion object {
         private const val BLUR_TONES_SIZE = 24 * 14
+        const val MAX_DYNAMIC_COVER_SLOTS = 2
         private val builtInExecutor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "kino-built-in-icons").apply { isDaemon = true }
         }

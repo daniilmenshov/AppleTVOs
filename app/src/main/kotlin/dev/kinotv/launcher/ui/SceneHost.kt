@@ -69,7 +69,9 @@ class SceneHost(
     private val coverRepository: dev.kinotv.launcher.network.DynamicCoverRepository? = null,
     private val aerialSummaryProvider: () -> AerialCatalogSummary = { AerialCatalogSummary() },
     private val aerialClipsProvider: (locale: String) -> List<AerialClip> = { emptyList() },
-    aerialPlayerFactory: () -> MediaPlayerBackend = { AndroidMediaPlayerBackend() }
+    aerialPlayerFactory: () -> MediaPlayerBackend = { AndroidMediaPlayerBackend() },
+    private val clock: dev.kinotv.core.ports.Clock = dev.kinotv.core.ports.Clock { android.os.SystemClock.elapsedRealtime() },
+    private val onCoverPoolSync: ((dev.kinotv.core.model.CoverPoolSnapshot) -> Unit)? = null
 ) {
     private enum class ScreenSlot {
         SETUP, HOME, SHELF, LIBRARY, TILE_MENU, FOLDER, RECENTS, SEARCH, CONTROL, PROFILE_PICKER, AVATAR_PICKER, PREFERENCES, RECOVERY, RECEIVER, SHEET, SAVER
@@ -82,7 +84,7 @@ class SceneHost(
 
     var externalLaunchTransitionMode: ExternalLaunchTransitionMode = ExternalLaunchTransitionMode.SYSTEM_SCALE_UP
 
-    val heroView = HeroView(context, imageCache, iconLoader)
+    val heroView = HeroView(context, imageCache, iconLoader, clock)
     private val setupScreen = Setup(context, stage, str)
     private val homeScreen = Home(context, stage, str, iconLoader, resolveDrawable)
     private val shelfScreen = Shelf(context, stage, str)
@@ -432,6 +434,11 @@ class SceneHost(
             disableBlur = app.reduceTransparency || app.highContrast || model.disableBlur
         )
 
+        val airPlayBlocking = state.receiverStatus.state in setOf(
+            ReceiverConnectionState.PAIRING,
+            ReceiverConnectionState.CONNECTING,
+            ReceiverConnectionState.STREAMING
+        )
         val showcase = model.heroShowcase
         val emblemItem = showcase.emblemItemId?.let { model.itemsById[it] }
         heroView.setHeroSpec(
@@ -443,23 +450,74 @@ class SceneHost(
                 emblemItemId = showcase.emblemItemId,
                 requestKey = showcase.requestKey?.raw ?: showcase.showcaseKey,
                 localCoverFile = showcase.localCoverFile,
-                localCoverAspect = showcase.localCoverAspect
+                localCoverAspect = showcase.localCoverAspect,
+                coverEntryId = showcase.coverEntryId,
+                coverContentVersion = showcase.coverContentVersion,
+                rotationGeneration = showcase.rotationGeneration
             ),
             reduceMotion = app.reduceMotion,
             systemAnimatorScale = sysScale,
             forceImmediate = snapAnimations
         )
-        if (activeRoute == RouteId.S02 && !snapAnimations) {
-            val request = showcase.requestKey
-            if (request != null) coverRepository?.requestForFocus(request) else coverRepository?.clearFocus()
-        } else coverRepository?.clearFocus()
+        val rotationFetchAllowed = activeRoute == RouteId.S02 &&
+            !snapAnimations &&
+            state.isResumed &&
+            state.isVisible &&
+            !state.heroSettling &&
+            state.pending == null &&
+            !airPlayBlocking
+        val request = showcase.requestKey
+        if (rotationFetchAllowed && request != null) {
+            val repo = coverRepository
+            if (repo != null) {
+                val provider = dev.kinotv.core.model.CoverProviderKind.forAppKey(request.appKey)
+                if (provider != null && onCoverPoolSync != null) {
+                    val rot = state.coverRotation
+                    val hasValidPool = rot.poolFor(request.profileId, provider)?.let {
+                        it.locale == request.locale && it.cacheEpoch == repo.currentCacheEpoch()
+                    } == true
+                    if (!hasValidPool) {
+                        repo.peekPool(request.profileId, provider, request.locale, request.region)
+                            ?.let { onCoverPoolSync.invoke(it) }
+                    }
+                }
+                repo.requestForFocus(
+                    requestKey = request,
+                    selectedEntryId = showcase.selectedCoverEntryId,
+                    preloadEntryId = showcase.downloadPreloadEntryId,
+                    protectedFileNames = heroView.activeCoverFileNames()
+                )
+            }
+            val nextCover = showcase.nextCover
+            if (nextCover != null) {
+                val nextKey = if (nextCover.contentVersion.isNotEmpty()) {
+                    "cover:${request.appKey}:${nextCover.entryId}:${nextCover.contentVersion}"
+                } else {
+                    "cover:${request.appKey}:${nextCover.entryId}"
+                }
+                heroView.setPreloadCoverSpec(
+                    HeroView.HeroSpec(
+                        cacheKey = nextKey,
+                        wallpaperId = showcase.wallpaperId,
+                        visualKind = HeroVisualKind.DYNAMIC_COVER,
+                        emblemItem = emblemItem,
+                        emblemItemId = showcase.emblemItemId,
+                        requestKey = request.raw,
+                        localCoverFile = nextCover.file,
+                        localCoverAspect = nextCover.aspect,
+                        coverEntryId = nextCover.entryId,
+                        coverContentVersion = nextCover.contentVersion,
+                        rotationGeneration = showcase.rotationGeneration
+                    )
+                )
+            } else {
+                heroView.setPreloadCoverSpec(null)
+            }
+        } else {
+            coverRepository?.clearFocus()
+            heroView.setPreloadCoverSpec(null)
+        }
         val heroBmp = heroView.currentBackdropBitmap()
-
-        val airPlayBlocking = state.receiverStatus.state in setOf(
-            ReceiverConnectionState.PAIRING,
-            ReceiverConnectionState.CONNECTING,
-            ReceiverConnectionState.STREAMING
-        )
         if (activeRoute != RouteId.S19 || !state.isResumed || airPlayBlocking) {
             aerialController.deactivate(
                 when {

@@ -76,6 +76,9 @@ internal object HeroBackdropRenderer {
                     onCorruptCover?.invoke(file)
                     return HeroView.decodeOrFallback(context, spec.wallpaperId)
                 }
+                if (decoded.width == HERO_W && decoded.height == HERO_H && decoded.config == Bitmap.Config.RGB_565) {
+                    return decoded
+                }
                 val out = allocateRgb565() ?: return decoded
                 try {
                     val canvas = Canvas(out)
@@ -98,7 +101,7 @@ internal object HeroBackdropRenderer {
                 }
             }
             CoverAspect.SQUARE_ALBUM -> {
-                val decoded = decodeFileCapped(file, 600, 600, Bitmap.Config.ARGB_8888)
+                val decoded = decodeFileCapped(file, 384, 384, Bitmap.Config.ARGB_8888)
                 if (decoded == null) {
                     onCorruptCover?.invoke(file)
                     return renderEmblemBackdrop(context, spec, iconLoader)
@@ -145,8 +148,12 @@ internal object HeroBackdropRenderer {
         maxH: Int,
         config: Bitmap.Config
     ): Bitmap? {
+        val tempStorage = decodeTempStorageRef.getAndSet(null) ?: ByteArray(DECODE_TEMP_STORAGE_BYTES)
         return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+                inTempStorage = tempStorage
+            }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
@@ -157,12 +164,15 @@ internal object HeroBackdropRenderer {
                 inSampleSize = sample
                 inPreferredConfig = config
                 inDither = true
+                inTempStorage = tempStorage
             }
             BitmapFactory.decodeFile(file.absolutePath, opts)
         } catch (_: OutOfMemoryError) {
             null
         } catch (_: Throwable) {
             null
+        } finally {
+            decodeTempStorageRef.compareAndSet(null, tempStorage)
         }
     }
 
@@ -387,16 +397,19 @@ internal object HeroBackdropRenderer {
     }
 
     // Single bounded global scratch buffers (NOT ThreadLocal) so RSS stays flat and trimmable.
+    private const val DECODE_TEMP_STORAGE_BYTES = 16 * 1024
+    private val decodeTempStorageRef = AtomicReference<ByteArray?>(null)
     private val scratchBufferRef = AtomicReference<ShortBuffer?>(null)
     private val studioLutRef = AtomicReference<StudioLut?>(null)
 
     fun trimScratch() {
+        decodeTempStorageRef.set(null)
         scratchBufferRef.set(null)
         studioLutRef.set(null)
     }
 
     internal fun hasScratchForTest(): Boolean =
-        scratchBufferRef.get() != null || studioLutRef.get() != null
+        decodeTempStorageRef.get() != null || scratchBufferRef.get() != null || studioLutRef.get() != null
 
     internal fun drawStudioBackdropForTest(
         bmp: Bitmap,

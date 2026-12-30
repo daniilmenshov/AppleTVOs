@@ -14,6 +14,7 @@ import android.graphics.Shader
 import android.view.View
 import dev.kinotv.core.model.Item
 import dev.kinotv.core.model.ItemId
+import dev.kinotv.core.ports.Clock
 import dev.kinotv.launcher.R
 import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.storage.CoverAspect
@@ -23,6 +24,8 @@ import dev.kinotv.launcher.ui.HeroVisualKind
 import dev.kinotv.launcher.ui.Motion
 import dev.kinotv.launcher.ui.Theme
 import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -30,14 +33,16 @@ import java.util.concurrent.atomic.AtomicReference
  * Full-bleed background view (z0 wallpaper/showcase/emblem + z1 top/bottom legibility scrims).
  * - Decodes built-in WebP wallpapers & renders studio emblem backdrops off the UI thread as RGB_565 (SPEC §2.1, M6.11a).
  * - Latest-wins generation guard drops stale decodes under rapid focus changes or while frozen.
- * - Holds at most one previous and one current bitmap for crossfade (SPEC §4.1).
+ * - Holds at most two live full-resolution dynamic cover bitmaps across HeroView + dynamicCoverCache + preload (M6.11g).
+ * - Reports first visible frame of each dynamic cover via monotonic Clock for 9-second rotation timing.
  * - Supports freezing the visible composition (including mid-fade blend) when entering Library or overlays.
  * - Falls back smoothly to layered twilight gradient if decode fails or OOM occurs.
  */
 class HeroView(
     context: Context,
     private val imageCache: ImageCache = ImageCache(),
-    private val iconLoader: AppIconLoader? = null
+    private val iconLoader: AppIconLoader? = null,
+    private val clock: Clock = Clock { android.os.SystemClock.elapsedRealtime() }
 ) : View(context) {
 
     data class HeroSpec(
@@ -48,7 +53,10 @@ class HeroView(
         val emblemItemId: ItemId? = null,
         val requestKey: String = cacheKey,
         val localCoverFile: File? = null,
-        val localCoverAspect: CoverAspect? = null
+        val localCoverAspect: CoverAspect? = null,
+        val coverEntryId: String? = null,
+        val coverContentVersion: String = "",
+        val rotationGeneration: Long = 0L
     )
 
     private val appContext = context.applicationContext ?: context
@@ -56,6 +64,20 @@ class HeroView(
     private var currentBitmap: Bitmap? = null
     private var previousKey: String = ""
     private var currentKey: String = ""
+    private var previousIsDynamic = false
+    private var currentIsDynamic = false
+    private var previousCoverFileName: String? = null
+    private var currentCoverFileName: String? = null
+    private var currentCoverEntryId: String? = null
+    private var currentCoverVersion: String = ""
+    private var currentRotationGeneration: Long = 0L
+    private var reportedVisibleGeneration: Long = -1L
+    private var reportedVisibleKey: String = ""
+    private var awaitingResumeFadeCompletion = false
+    private var desiredPreloadSpec: HeroSpec? = null
+    private val preloadGeneration = AtomicLong(0L)
+    private var activePreloadKey: String = ""
+
     private var fadeAlpha: Float = 1f
     private var fadeAnimator: ValueAnimator? = null
     private val loadRequests = WallpaperRequestState()
@@ -77,6 +99,25 @@ class HeroView(
     internal var onGlassChanged: (() -> Unit)? = null
 
     private fun activeBlurKey(): String = frozenBlendBlurKey ?: currentKey
+
+    private fun activeDynamicCacheKeys(): Set<String> {
+        val keys = LinkedHashSet<String>(2)
+        if (currentIsDynamic && currentKey.isNotEmpty()) keys.add("hero:$currentKey")
+        if (previousIsDynamic && previousKey.isNotEmpty()) keys.add("hero:$previousKey")
+        return keys
+    }
+
+    private fun cancelPreload() {
+        preloadGeneration.incrementAndGet()
+        activePreloadKey = ""
+    }
+
+    private fun clearPreviousSlot() {
+        previousBitmap = null
+        previousKey = ""
+        previousIsDynamic = false
+        previousCoverFileName = null
+    }
 
     private fun syncGlass() {
         val expected = activeBlurKey()
@@ -105,6 +146,7 @@ class HeroView(
 
     var onBitmapChanged: ((Bitmap?) -> Unit)? = null
     var onCorruptCover: ((File) -> Unit)? = null
+    var onCoverFrameVisible: ((generation: Long, entryId: String, contentVersion: String, nowMs: Long) -> Unit)? = null
 
     fun currentHeroBitmap(): Bitmap? = currentBitmap
 
@@ -116,6 +158,21 @@ class HeroView(
         } else currentBitmap
     }
 
+    fun activeCoverFileNames(): Set<String> {
+        val out = LinkedHashSet<String>(2)
+        currentCoverFileName?.let(out::add)
+        previousCoverFileName?.let(out::add)
+        return out
+    }
+
+    internal fun liveDynamicCoverBitmapsForTest(): Set<Bitmap> {
+        val out = Collections.newSetFromMap(IdentityHashMap<Bitmap, Boolean>())
+        if (currentIsDynamic) currentBitmap?.takeUnless { it.isRecycled }?.let(out::add)
+        if (previousIsDynamic) previousBitmap?.takeUnless { it.isRecycled }?.let(out::add)
+        out.addAll(imageCache.dynamicCoverBitmapsForTest())
+        return out
+    }
+
     val isBackdropBlurEnabled: Boolean get() = backdropBlurEnabled
     val isBackdropFrozen: Boolean get() = backdropFrozen
     val isBackdropBlurReady: Boolean get() = !backdropBlurEnabled || currentBackdropBitmap() !== currentBitmap
@@ -125,10 +182,11 @@ class HeroView(
     internal fun currentKeyForTest(): String = currentKey
 
     /**
-     * Freezes or unfreezes the visible backdrop composition (M6.11a).
+     * Freezes or unfreezes the visible backdrop composition (M6.11a/g).
      * When frozen (e.g. entering Library S04 or overlays), cancels active fade without dropping
-     * previousBitmap/fadeAlpha, cancels in-flight loads, and blurs the frozen composite.
-     * When unfrozen, resumes any interrupted crossfade smoothly without restarting from zero.
+     * previousBitmap/fadeAlpha, cancels in-flight loads & preload, and blurs the frozen composite.
+     * When unfrozen, resumes any interrupted crossfade smoothly and defers next rotation timer start
+     * until resumed fade completes (or steady frame becomes visible).
      */
     fun setBackdropFrozen(
         frozen: Boolean,
@@ -141,6 +199,7 @@ class HeroView(
             fadeAnimator?.cancel()
             fadeAnimator = null
             loadRequests.cancelPending()
+            cancelPreload()
             frozenBlendBlurKey = if (previousBitmap != null && fadeAlpha < 0.999f) {
                 "frozen:$previousKey|$currentKey|${(fadeAlpha * 100f).toInt()}"
             } else {
@@ -153,6 +212,7 @@ class HeroView(
             val hadFrozenBlend = frozenBlendBlurKey != null
             frozenBlendBlurKey = null
             if (previousBitmap != null && fadeAlpha < 0.999f) {
+                awaitingResumeFadeCompletion = true
                 val startAlpha = fadeAlpha.coerceIn(0f, 1f)
                 val remainingMs = (Motion.HERO_FADE_MS * (1f - startAlpha)).toLong().coerceAtLeast(1L)
                 fadeAnimator?.cancel()
@@ -169,11 +229,18 @@ class HeroView(
                         invalidate()
                     },
                     onEnd = {
-                        previousBitmap = null
-                        previousKey = ""
+                        clearPreviousSlot()
+                        awaitingResumeFadeCompletion = false
+                        imageCache.retainDynamicCovers(activeDynamicCacheKeys())
                         syncGlass()
+                        invalidate()
+                        maybeStartPreload()
                     }
                 )
+            } else {
+                awaitingResumeFadeCompletion = false
+                invalidate()
+                maybeStartPreload()
             }
             if (hadFrozenBlend && allowGlass) ensureBackdropBlur()
             syncGlass()
@@ -206,19 +273,76 @@ class HeroView(
         invalidate()
     }
 
-    /** Cancels stale decode/fade work while the launcher is backgrounded or being destroyed. */
+    /** Cancels stale decode/fade/preload work while the launcher is backgrounded or being destroyed. */
     fun cancelPendingWallpaperLoad() {
         loadRequests.cancelPending()
+        cancelPreload()
         fadeAnimator?.cancel()
         fadeAnimator = null
-        previousBitmap = null
-        previousKey = ""
+        clearPreviousSlot()
+        awaitingResumeFadeCompletion = false
         fadeAlpha = 1f
         frozenBlendBlurKey = null
         blurGeneration.incrementAndGet()
         pendingBlurKey = null
+        imageCache.retainDynamicCovers(activeDynamicCacheKeys())
         syncGlass()
         invalidate()
+    }
+
+    fun setPreloadCoverSpec(spec: HeroSpec?) {
+        desiredPreloadSpec = spec
+        if (spec == null) {
+            cancelPreload()
+            return
+        }
+        maybeStartPreload()
+    }
+
+    private fun maybeStartPreload() {
+        val spec = desiredPreloadSpec ?: return
+        if (spec.visualKind != HeroVisualKind.DYNAMIC_COVER) return
+        if (backdropFrozen || previousBitmap != null || loadRequests.pendingKeyForTest().isNotEmpty()) return
+        if (spec.cacheKey == currentKey) return
+        val cacheKey = "hero:${spec.cacheKey}"
+        if (imageCache.getDynamicCover(cacheKey) != null) return
+        if (activePreloadKey == spec.cacheKey) return
+
+        val gen = preloadGeneration.incrementAndGet()
+        activePreloadKey = spec.cacheKey
+        MediaWorkPool.submit {
+            if (preloadGeneration.get() != gen) return@submit
+            var corrupt = false
+            val coverModifiedAtStart = spec.localCoverFile?.lastModified()
+            val decoded = HeroBackdropRenderer.render(appContext, spec, iconLoader) { file ->
+                corrupt = true
+                if (preloadGeneration.get() == gen && file.lastModified() == coverModifiedAtStart) {
+                    onCorruptCover?.invoke(file)
+                }
+            }
+            if (corrupt || decoded == null || preloadGeneration.get() != gen) {
+                decoded?.takeUnless { it.isRecycled }?.recycle()
+                MediaWorkPool.postMain {
+                    if (preloadGeneration.get() == gen) activePreloadKey = ""
+                }
+                return@submit
+            }
+            MediaWorkPool.postMain {
+                if (preloadGeneration.get() != gen || backdropFrozen || previousBitmap != null || loadRequests.pendingKeyForTest().isNotEmpty()) {
+                    decoded.takeUnless { it.isRecycled }?.recycle()
+                    if (preloadGeneration.get() == gen) activePreloadKey = ""
+                    return@postMain
+                }
+                val activeKeys = activeDynamicCacheKeys()
+                if (activeKeys.size >= ImageCache.MAX_DYNAMIC_COVER_SLOTS) {
+                    decoded.takeUnless { it.isRecycled }?.recycle()
+                    activePreloadKey = ""
+                    return@postMain
+                }
+                imageCache.putDynamicCover(cacheKey, decoded, keepKeys = activeKeys + cacheKey)
+                activePreloadKey = ""
+            }
+        }
     }
 
     fun setWallpaper(
@@ -247,6 +371,18 @@ class HeroView(
     ) {
         if (backdropFrozen && currentBitmap != null && !forceImmediate) return
         val key = spec.cacheKey
+        if (!backdropFrozen && key == currentKey && currentBitmap != null) {
+            currentRotationGeneration = spec.rotationGeneration
+            if (currentIsDynamic) {
+                currentCoverEntryId = spec.coverEntryId
+                currentCoverVersion = spec.coverContentVersion
+                if (currentRotationGeneration > 0L &&
+                    (reportedVisibleGeneration != currentRotationGeneration || reportedVisibleKey != currentKey)
+                ) {
+                    invalidate()
+                }
+            }
+        }
         val gen = loadRequests.request(
             key = key,
             currentKey = currentKey,
@@ -254,17 +390,33 @@ class HeroView(
             forceImmediate = forceImmediate
         ) ?: return
 
+        val isDynamic = spec.visualKind == HeroVisualKind.DYNAMIC_COVER
         val cacheKey = "hero:$key"
-        val cached = imageCache.get(cacheKey)
+        val cached = if (isDynamic) imageCache.getDynamicCover(cacheKey) else imageCache.get(cacheKey)
         if (cached != null && !cached.isRecycled) {
-            applyLoadedBitmap(key, cached, reduceMotion, systemAnimatorScale, forceImmediate, gen)
+            applyLoadedBitmap(spec, cached, isCorruptFallback = false, reduceMotion, systemAnimatorScale, forceImmediate, gen)
             return
+        }
+
+        if (isDynamic) {
+            cancelPreload()
+            if (previousBitmap != null) {
+                fadeAnimator?.cancel()
+                fadeAnimator = null
+                clearPreviousSlot()
+                awaitingResumeFadeCompletion = false
+                fadeAlpha = 1f
+                syncGlass()
+            }
+            imageCache.retainDynamicCovers(activeDynamicCacheKeys())
         }
 
         MediaWorkPool.submit {
             if (!loadRequests.isCurrent(gen)) return@submit
+            var coverCorrupt = false
             val coverModifiedAtStart = spec.localCoverFile?.lastModified()
             val decoded = HeroBackdropRenderer.render(appContext, spec, iconLoader) { file ->
+                coverCorrupt = true
                 if (loadRequests.isCurrent(gen) && file.lastModified() == coverModifiedAtStart) onCorruptCover?.invoke(file)
             }
             // A different wallpaper may have won while decode was running. Never let stale work
@@ -273,7 +425,7 @@ class HeroView(
                 decoded?.takeUnless { it.isRecycled }?.recycle()
                 return@submit
             }
-            if (decoded != null) {
+            if (decoded != null && !isDynamic) {
                 if (!loadRequests.isCurrent(gen)) {
                     decoded.takeUnless { it.isRecycled }?.recycle()
                     return@submit
@@ -281,40 +433,76 @@ class HeroView(
                 imageCache.put(cacheKey, decoded)
             }
             MediaWorkPool.postMain {
-                if (!loadRequests.isCurrent(gen)) return@postMain
-                applyLoadedBitmap(key, decoded, reduceMotion, systemAnimatorScale, forceImmediate, gen)
+                if (!loadRequests.isCurrent(gen)) {
+                    if (isDynamic) decoded?.takeUnless { it.isRecycled }?.recycle()
+                    return@postMain
+                }
+                if (decoded != null && isDynamic && !coverCorrupt) {
+                    imageCache.putDynamicCover(cacheKey, decoded, keepKeys = activeDynamicCacheKeys() + cacheKey)
+                }
+                applyLoadedBitmap(
+                    spec = spec,
+                    next = decoded,
+                    isCorruptFallback = isDynamic && coverCorrupt,
+                    reduceMotion = reduceMotion,
+                    systemAnimatorScale = systemAnimatorScale,
+                    forceImmediate = forceImmediate,
+                    requestGeneration = gen
+                )
             }
         }
     }
 
     private fun applyLoadedBitmap(
-        wallpaperId: String,
+        spec: HeroSpec,
         next: Bitmap?,
+        isCorruptFallback: Boolean,
         reduceMotion: Boolean,
         systemAnimatorScale: Float,
         forceImmediate: Boolean,
         requestGeneration: Long
     ) {
+        val wallpaperId = spec.cacheKey
+        val nextIsDynamic = spec.visualKind == HeroVisualKind.DYNAMIC_COVER && !isCorruptFallback
         loadRequests.complete(requestGeneration)
         if (backdropFrozen && currentBitmap != null && !forceImmediate) return
         if (next == null) {
             currentBitmap = null
-            previousBitmap = null
-            previousKey = ""
+            currentIsDynamic = false
+            currentCoverFileName = null
+            currentCoverEntryId = null
+            currentCoverVersion = ""
+            currentRotationGeneration = spec.rotationGeneration
+            clearPreviousSlot()
             currentKey = wallpaperId
             frozenBlendBlurKey = null
+            imageCache.retainDynamicCovers(activeDynamicCacheKeys())
             syncGlass()
             onBitmapChanged?.invoke(null)
             invalidate()
             return
         }
         fadeAnimator?.cancel()
-        previousBitmap = if (forceImmediate) null else currentBitmap
-        previousKey = if (previousBitmap != null) currentKey else ""
+        fadeAnimator = null
+        awaitingResumeFadeCompletion = false
+        if (forceImmediate) {
+            clearPreviousSlot()
+        } else {
+            previousBitmap = currentBitmap
+            previousKey = if (previousBitmap != null) currentKey else ""
+            previousIsDynamic = if (previousBitmap != null) currentIsDynamic else false
+            previousCoverFileName = if (previousBitmap != null) currentCoverFileName else null
+        }
         currentBitmap = next
         currentKey = wallpaperId
+        currentIsDynamic = nextIsDynamic
+        currentCoverFileName = if (nextIsDynamic) spec.localCoverFile?.name else null
+        currentCoverEntryId = if (nextIsDynamic) spec.coverEntryId else null
+        currentCoverVersion = if (nextIsDynamic) spec.coverContentVersion else ""
+        currentRotationGeneration = spec.rotationGeneration
         frozenBlendBlurKey = null
         fadeAlpha = if (previousBitmap == null) 1f else 0f
+        imageCache.retainDynamicCovers(activeDynamicCacheKeys())
         syncGlass()
         onBitmapChanged?.invoke(next)
         if (allowGlass) ensureBackdropBlur()
@@ -322,6 +510,7 @@ class HeroView(
         if (previousBitmap == null || forceImmediate) {
             fadeAlpha = 1f
             invalidate()
+            maybeStartPreload()
         } else {
             fadeAnimator = Motion.animateOrSnap(
                 from = 0f,
@@ -336,9 +525,12 @@ class HeroView(
                     invalidate()
                 },
                 onEnd = {
-                    previousBitmap = null
-                    previousKey = ""
+                    clearPreviousSlot()
+                    awaitingResumeFadeCompletion = false
+                    imageCache.retainDynamicCovers(activeDynamicCacheKeys())
                     syncGlass()
+                    invalidate()
+                    maybeStartPreload()
                 }
             )
         }
@@ -386,8 +578,25 @@ class HeroView(
                 drawCenterCrop(canvas, sourcePrev)
             }
             if (sourceCurr != null) {
-                bitmapPaint.alpha = (fadeAlpha.coerceIn(0f, 1f) * 255f).toInt()
+                val currAlpha = (fadeAlpha.coerceIn(0f, 1f) * 255f).toInt()
+                bitmapPaint.alpha = currAlpha
                 drawCenterCrop(canvas, sourceCurr)
+                if (!backdropFrozen &&
+                    !awaitingResumeFadeCompletion &&
+                    currentIsDynamic &&
+                    currAlpha > 0 &&
+                    currentRotationGeneration > 0L &&
+                    !currentCoverEntryId.isNullOrEmpty() &&
+                    (reportedVisibleGeneration != currentRotationGeneration || reportedVisibleKey != currentKey)
+                ) {
+                    val gen = currentRotationGeneration
+                    val entryId = currentCoverEntryId!!
+                    val ver = currentCoverVersion
+                    reportedVisibleGeneration = gen
+                    reportedVisibleKey = currentKey
+                    val nowMs = clock.elapsedMs()
+                    onCoverFrameVisible?.invoke(gen, entryId, ver, nowMs)
+                }
             }
             if (texture != null && libraryMix > 0f) {
                 bitmapPaint.alpha = (libraryMix.coerceIn(0f, 1f) * 255f).toInt()

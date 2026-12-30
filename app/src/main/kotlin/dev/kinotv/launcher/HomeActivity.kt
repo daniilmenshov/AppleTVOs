@@ -102,15 +102,36 @@ class HomeActivity : Activity() {
             diskCache = coverDiskCache,
             mainHandler = mainHandler,
             networkAllowed = {
-                dev.kinotv.launcher.network.DynamicCoverRepository.hasInternetPermission(applicationContext)
+                dev.kinotv.launcher.network.DynamicCoverRepository.hasInternetPermission(applicationContext) &&
+                    (!::store.isInitialized || store.state.networkConnected != false)
             },
             onCoverUpdated = {
                 if (!isDestroyed) {
-                    localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                    localStore.dispatch(
+                        Action.CoverStatusUpdated(
+                            localStore.state.coverRevision + 1L,
+                            cacheEpoch = coverRepository?.currentCacheEpoch()
+                        )
+                    )
                 }
             },
             onRepositoryUpdated = {
-                if (!isDestroyed) localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                if (!isDestroyed) {
+                    localStore.dispatch(
+                        Action.CoverStatusUpdated(
+                            localStore.state.coverRevision + 1L,
+                            cacheEpoch = coverRepository?.currentCacheEpoch()
+                        )
+                    )
+                }
+            },
+            onPoolUpdated = { snapshot ->
+                if (!isDestroyed) {
+                    localStore.dispatch(Action.CoverPoolUpdated(snapshot, appGraph.clock.elapsedMs()))
+                }
+            },
+            protectedFileNamesProvider = {
+                if (::sceneHost.isInitialized) sceneHost.heroView.activeCoverFileNames() else emptySet()
             }
         )
         coverRepository = repo
@@ -125,15 +146,31 @@ class HomeActivity : Activity() {
             iconLoader = appGraph.iconLoader,
             coverRepository = repo,
             aerialSummaryProvider = { cachedAerialSummary },
-            aerialClipsProvider = { cachedAerialClips }
+            aerialClipsProvider = { cachedAerialClips },
+            clock = appGraph.clock,
+            onCoverPoolSync = { snapshot ->
+                mainHandler.post {
+                    if (!isDestroyed) {
+                        localStore.dispatch(Action.CoverPoolUpdated(snapshot, appGraph.clock.elapsedMs()))
+                    }
+                }
+            }
         )
+        sceneHost.heroView.onCoverFrameVisible = { gen, entryId, ver, nowMs ->
+            mainHandler.post {
+                if (!isDestroyed) {
+                    localStore.dispatch(Action.CoverFrameVisible(gen, entryId, ver, nowMs))
+                }
+            }
+        }
         uiBinder = UiBinder(
             sceneHost = sceneHost,
             reducer = reducer,
             timeProvider = appGraph.timeStringProvider,
             dateProvider = appGraph.dateStringProvider,
             blurDisabledProvider = { appGraph.imageCache.blurDisabledDueToMemory },
-            coverLookup = repo::peekResolvedCover
+            coverLookup = repo::peekResolvedCover,
+            coverEntryLookup = repo::peekResolvedCoverForEntry
         )
 
         effectRunner = EffectRunner(
@@ -163,7 +200,12 @@ class HomeActivity : Activity() {
             onResetCustomFont = ::resetCustomFont,
             onToggleCoverSource = { source ->
                 repo.toggleSource(source)
-                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                localStore.dispatch(
+                    Action.CoverStatusUpdated(
+                        localStore.state.coverRevision + 1L,
+                        cacheEpoch = repo.currentCacheEpoch()
+                    )
+                )
             },
             onImportCoverConfig = {
                 repo.importDropInConfig { res ->
@@ -175,7 +217,12 @@ class HomeActivity : Activity() {
                             showTransientCoverToast(if (res == null || res.invalidOrUnreadable) "toast_covers_import_failed" else "toast_covers_not_found")
                         }
                 }
-                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                localStore.dispatch(
+                    Action.CoverStatusUpdated(
+                        localStore.state.coverRevision + 1L,
+                        cacheEpoch = repo.currentCacheEpoch()
+                    )
+                )
             },
             onRefreshDynamicCovers = {
                 repo.forceRefreshAll(localStore.state.activeLayout.activeProfile, localStore.state.activeLayout.locale) { count ->
@@ -186,13 +233,19 @@ class HomeActivity : Activity() {
                 repo.clearCache { cleared ->
                     if (!isDestroyed) showTransientCoverToast(if (cleared) "toast_covers_cleared" else "toast_covers_clear_failed")
                 }
-                localStore.dispatch(Action.CoverStatusUpdated(localStore.state.coverRevision + 1L))
+                localStore.dispatch(
+                    Action.CoverStatusUpdated(
+                        localStore.state.coverRevision + 1L,
+                        cacheEpoch = repo.currentCacheEpoch()
+                    )
+                )
             },
             onCycleAerialCategory = {
                 val nextCat = dev.kinotv.launcher.storage.AerialVideoStorage.cycleCategory(applicationContext)
                 refreshAerialCatalogAsync(ensureStructure = false, toastKey = null, categoryOverride = nextCat)
             },
-            onPickAerialVideoFile = ::startPickAerialVideoFile
+            onPickAerialVideoFile = ::startPickAerialVideoFile,
+            clock = appGraph.clock
         )
         localStore = Store(
             initialState = initialState,
@@ -271,6 +324,7 @@ class HomeActivity : Activity() {
     override fun onPause() {
         mainHandler.removeCallbacks(minuteTickRunnable)
         remoteAdapter.cancelAll()
+        coverRepository?.clearFocus()
         store.dispatch(Action.Pause(appGraph.clock.elapsedMs()))
         // Cancel work after the paused-state bind so a pending decode cannot be restarted by it.
         sceneHost.cancelAnimations()
@@ -282,6 +336,7 @@ class HomeActivity : Activity() {
 
     override fun onStop() {
         packageObserver.unregister()
+        coverRepository?.clearFocus()
         sceneHost.cancelAnimations()
         store.dispatch(Action.Visibility(false))
         super.onStop()
@@ -308,6 +363,7 @@ class HomeActivity : Activity() {
         aerialGeneration.incrementAndGet()
         aerialExecutor.shutdownNow()
         stage.onFirstFrameDrawn = null
+        sceneHost.heroView.onCoverFrameVisible = null
         mainHandler.removeCallbacks(minuteTickRunnable)
         remoteAdapter.cancelAll()
         sceneHost.cancelAnimations()
@@ -496,7 +552,13 @@ class HomeActivity : Activity() {
     }
 
     private fun showTransientCoverToast(messageKey: String) {
-        store.dispatch(Action.CoverStatusUpdated(store.state.coverRevision + 1L, messageKey))
+        store.dispatch(
+            Action.CoverStatusUpdated(
+                store.state.coverRevision + 1L,
+                messageKey,
+                cacheEpoch = coverRepository?.currentCacheEpoch()
+            )
+        )
     }
 
     private fun invalidateStageRecursive() {

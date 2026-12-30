@@ -280,7 +280,8 @@ class DynamicCoverRepository(
 
         synchronized(pendingLock) {
             if (closed) return
-            if (lastFocus != requestKey) {
+            val focusChanged = lastFocus != requestKey
+            if (focusChanged) {
                 lastFocus = requestKey
                 requestEpoch.incrementAndGet()
             }
@@ -295,7 +296,10 @@ class DynamicCoverRepository(
                     val curReady = pool.hasReadyEntry(selectedEntryId)
                     val preloadTarget = preloadEntryId ?: nextCyclicEntryId(pool.entries, selectedEntryId)
                     val preloadReady = pool.entries.size < 2 || preloadTarget == null || pool.hasReadyEntry(preloadTarget)
-                    if (curReady && (preloadReady || canSkipNetwork)) return
+                    if (curReady && (preloadReady || canSkipNetwork)) {
+                        if (focusChanged) deliverPoolSnapshot(pool.toSnapshot(), epochSnapshot)
+                        return
+                    }
                 } else if (canSkipNetwork && isHydrated && fresh != null) {
                     return
                 }

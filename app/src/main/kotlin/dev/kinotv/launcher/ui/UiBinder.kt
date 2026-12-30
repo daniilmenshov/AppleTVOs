@@ -9,7 +9,8 @@ class UiBinder(
     internal var timeProvider: () -> String,
     internal var dateProvider: () -> String,
     private val blurDisabledProvider: () -> Boolean = { false },
-    private val coverLookup: ((profileId: String, appKey: String, locale: String, region: String) -> ResolvedDiskCover?)? = null
+    private val coverLookup: ((profileId: String, appKey: String, locale: String, region: String) -> ResolvedDiskCover?)? = null,
+    private val coverEntryLookup: ((profileId: String, appKey: String, locale: String, region: String, entryId: String?) -> ResolvedDiskCover?)? = null
 ) {
     private var lastRoute: String? = null
 
@@ -20,7 +21,8 @@ class UiBinder(
             timeText = timeProvider(),
             dateText = dateProvider(),
             disableBlur = blurDisabledProvider(),
-            coverLookup = coverLookup
+            coverLookup = coverLookup,
+            coverEntryLookup = coverEntryLookup
         )
         val routeChanged = lastRoute != state.top.id
         lastRoute = state.top.id
