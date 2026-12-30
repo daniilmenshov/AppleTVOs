@@ -192,7 +192,9 @@ class Preferences(
         scale: Float,
         @Suppress("UNUSED_PARAMETER") heroBitmap: Bitmap?
     ) {
-        setVisible(true)
+        matteBackdrop.visibility = View.VISIBLE
+        title.visibility = View.VISIBLE
+        emblem.visibility = View.VISIBLE
         matteBackdrop.highContrast = appearance.highContrast
         title.stageScale = scale
         title.color = if (appearance.highContrast) 0xFF111216.toInt() else COLOR_HEADER
@@ -245,7 +247,7 @@ class Preferences(
     }
 
     private fun bindEmblemForRow(state: UiState, activeRow: Int, scale: Float, appearance: Appearance) {
-        avatarPreview.visibility = View.GONE
+        if (activeRow != 8) avatarPreview.visibility = View.GONE
         emblem.specimenText = null
         emblem.swatchColors = null
         emblem.statusDotColor = null
@@ -579,16 +581,17 @@ class Preferences(
         appearance: Appearance,
         scale: Float
     ) {
-        sectionHeaders.forEach { it.visibility = View.GONE }
-        values.forEach { it.visibility = View.GONE }
-
         val flat = ArrayList<Pair<String, ValueSpec>>()
         for ((headerTitle, specs) in sections) {
             for (spec in specs) {
                 flat.add(headerTitle to spec)
             }
         }
-        if (flat.isEmpty()) return
+        if (flat.isEmpty()) {
+            sectionHeaders.forEach { it.visibility = View.GONE }
+            values.forEach { it.visibility = View.GONE }
+            return
+        }
 
         val needsWindow = flat.size > MAX_VALUES
         val localOffset = if (needsWindow) (focusedValIdx - (MAX_VALUES - 1)).coerceIn(0, flat.size - MAX_VALUES) else 0
@@ -640,6 +643,12 @@ class Preferences(
             curY += rowStep
             valueSlot++
         }
+        for (i in headerSlot until sectionHeaders.size) {
+            sectionHeaders[i].visibility = View.GONE
+        }
+        for (i in valueSlot until values.size) {
+            values[i].visibility = View.GONE
+        }
     }
 
     private fun bindS12(appearance: Appearance, focusNode: String, scale: Float) {
@@ -667,9 +676,6 @@ class Preferences(
         val focusedIdx = FocusGraph.rowIndex(focusNode) ?: 0
         val rowH = (74 * appearance.effectiveFontScale).roundToInt().coerceIn(74, 82)
         val rowStep = rowH + 12
-
-        sectionHeaders.forEach { it.visibility = View.GONE }
-        rows.forEach { it.visibility = View.GONE }
 
         var curY = 214
         sectionHeaders[0].visibility = View.VISIBLE
@@ -705,6 +711,12 @@ class Preferences(
             r.scaleY = sc
             stage.updateNodeRect(r, RIGHT_X, curY, RIGHT_W, rowH, zOrder = if (isFocused) 5f else 4f)
             curY += rowStep
+        }
+        for (i in 2 until sectionHeaders.size) {
+            sectionHeaders[i].visibility = View.GONE
+        }
+        for (i in rowsData.size until rows.size) {
+            rows[i].visibility = View.GONE
         }
 
         sample.visibility = View.VISIBLE

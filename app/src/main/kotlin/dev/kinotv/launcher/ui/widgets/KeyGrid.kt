@@ -152,6 +152,17 @@ internal class KeyGrid(
         results.forEach { it.visibility = v }
     }
 
+    /** Shows always-present chrome while leaving keys, confirmPill, and results to bind(). */
+    fun setBaseVisible() {
+        keyboardPlate.visibility = View.VISIBLE
+        segPlate.visibility = View.VISIBLE
+        segTabs.forEach { it.visibility = View.VISIBLE }
+        queryBox.visibility = View.VISIBLE
+        funcSpace.visibility = View.VISIBLE
+        funcBackspace.visibility = View.VISIBLE
+        funcClear.visibility = View.VISIBLE
+    }
+
     fun bind(
         isPromptMode: Boolean,
         queryText: String,

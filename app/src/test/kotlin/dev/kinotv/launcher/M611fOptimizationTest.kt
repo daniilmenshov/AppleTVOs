@@ -1,16 +1,42 @@
 package dev.kinotv.launcher
 
 import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.view.View
+import dev.kinotv.core.model.Capabilities
+import dev.kinotv.core.model.ControlTab
+import dev.kinotv.core.model.FocusId
+import dev.kinotv.core.model.Folder
+import dev.kinotv.core.model.Frame
+import dev.kinotv.core.model.Item
+import dev.kinotv.core.model.ItemCategory
+import dev.kinotv.core.model.ItemId
+import dev.kinotv.core.model.Layout
+import dev.kinotv.core.model.Profile
+import dev.kinotv.core.model.ReceiverConnectionState
+import dev.kinotv.core.model.ReceiverSnapshot
+import dev.kinotv.core.model.RouteId
+import dev.kinotv.core.model.SearchMode
+import dev.kinotv.core.model.UiState
+import dev.kinotv.core.state.FocusGraph
+import dev.kinotv.core.state.KinoReducer
+import dev.kinotv.launcher.storage.AppIconLoader
 import dev.kinotv.launcher.storage.ImageCache
 import dev.kinotv.launcher.storage.MediaWorkPool
+import dev.kinotv.launcher.ui.RenderModelMapper
+import dev.kinotv.launcher.ui.SceneHost
+import dev.kinotv.launcher.ui.StageLayout
+import dev.kinotv.launcher.ui.Theme
 import dev.kinotv.launcher.ui.widgets.HeroBackdropRenderer
 import dev.kinotv.launcher.ui.widgets.HeroView
 import dev.kinotv.launcher.ui.widgets.SharedGlassBackdrop
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +46,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.nio.ShortBuffer
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -296,5 +323,330 @@ class M611fOptimizationTest {
         assertTrue(HeroBackdropRenderer.hasScratchForTest())
         cache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
         assertFalse("Expected LUT scratch pool to be cleared on RUNNING_CRITICAL", HeroBackdropRenderer.hasScratchForTest())
+    }
+
+    private fun localizedCtx(tag: String = "ru"): Context {
+        val base = RuntimeEnvironment.getApplication()
+        val cfg = Configuration(base.resources.configuration)
+        cfg.setLocale(if (tag == "de") Locale.GERMAN else Locale("ru"))
+        return base.createConfigurationContext(cfg)
+    }
+
+    private fun strFor(ctx: Context): (String) -> String = { key ->
+        val id = ctx.resources.getIdentifier(key, "string", ctx.packageName)
+        if (id != 0) ctx.getString(id) else key
+    }
+
+    private fun strFmtFor(ctx: Context): (String, Array<Any>) -> String = { key, args ->
+        val id = ctx.resources.getIdentifier(key, "string", ctx.packageName)
+        if (id != 0) ctx.getString(id, *args) else key
+    }
+
+    private fun demoItems(): List<Item> = listOf(
+        Item(ItemId.app("com.netflix.ninja"), "Netflix", "com.netflix.ninja", true, "netflix", ItemCategory.APP, "red"),
+        Item(ItemId.app("com.amazon.firetv.youtube"), "YouTube", "com.amazon.firetv.youtube", true, "youtube", ItemCategory.APP, "red"),
+        Item(ItemId.app("com.amazon.cloud9"), "Silk", "com.amazon.cloud9", true, "silk", ItemCategory.APP, "blue"),
+        Item(ItemId.LOCAL_RECEIVER, "AirPlay", null, true, "local:receiver", ItemCategory.LOCAL, "amber"),
+        Item(ItemId.app("com.amazon.venezia"), "App Store", "com.amazon.venezia", true, "store", ItemCategory.APP, "blue"),
+        Item(ItemId.LOCAL_SETTINGS, "Настройки", null, true, "local:settings", ItemCategory.LOCAL, "slate"),
+        Item(ItemId.LOCAL_YT_MUSIC, "YouTube Music", null, true, "music", ItemCategory.LOCAL, "red"),
+        Item(ItemId.app("com.amazon.avod"), "Prime Video", "com.amazon.avod", true, "primevideo", ItemCategory.APP, "blue"),
+        Item(ItemId.app("com.spotify.tv.android"), "Spotify", "com.spotify.tv.android", true, "spotify", ItemCategory.APP, "green"),
+        Item(ItemId.app("org.videolan.vlc"), "VLC", "org.videolan.vlc", true, "vlc", ItemCategory.APP, "amber"),
+        Item(ItemId.LOCAL_SEARCH, "Поиск", null, true, "local:search", ItemCategory.LOCAL, "slate")
+    )
+
+    private fun baseSceneState(stack: List<Frame>, fontScale: Float = 1.0f): UiState {
+        val folder = Folder(
+            id = "f1",
+            title = "Media",
+            items = listOf(ItemId.app("com.netflix.ninja"), ItemId.app("com.amazon.firetv.youtube"))
+        )
+        val p1 = Profile(id = "home", title = "Daniil", pins = Layout.defaultPins(), avatar = "memoji:0", folders = listOf(folder))
+        val p2 = Profile(id = "guest", title = "Guest", pins = Layout.defaultPins(), avatar = "memoji:1")
+        val layout = Layout.safeDefault("ru", onboarded = true).copy(
+            profiles = listOf(p1, p2),
+            activeProfile = "home"
+        )
+        val st = UiState.initial(
+            layout,
+            Capabilities(isDebugBuild = true, systemAnimatorScale = 0f)
+        ).copy(
+            stack = stack,
+            items = demoItems(),
+            isResumed = true,
+            isVisible = true,
+            catalogLoaded = true,
+            networkConnected = true,
+            networkTransport = "wifi",
+            receiverStatus = ReceiverSnapshot(state = ReceiverConnectionState.ADVERTISED, registered = true, installed = true)
+        )
+        return st.copy(
+            layout = st.layout.copy(
+                appearance = st.layout.appearance.copy(fontScale = fontScale)
+            )
+        )
+    }
+
+    private fun makeHost(ctx: Context): Pair<SceneHost, StageLayout> {
+        Theme.init(ctx)
+        val stage = StageLayout(ctx)
+        val cache = ImageCache()
+        val loader = AppIconLoader(ctx, cache, queryPackageManager = false)
+        val host = SceneHost(
+            context = ctx,
+            stage = stage,
+            str = strFor(ctx),
+            strFmt = strFmtFor(ctx),
+            resolveDrawable = { null to false },
+            imageCache = cache,
+            iconLoader = loader
+        )
+        return host to stage
+    }
+
+    private fun layoutStage(stage: StageLayout) {
+        val spec = { n: Int -> View.MeasureSpec.makeMeasureSpec(n, View.MeasureSpec.EXACTLY) }
+        stage.measure(spec(1920), spec(1080))
+        stage.layout(0, 0, 1920, 1080)
+    }
+
+    private fun renderFrame(scene: SceneHost, reducer: KinoReducer, state: UiState, routeChanged: Boolean) {
+        val model = RenderModelMapper.map(state, reducer, "21:41", "Среда")
+        scene.render(model, routeChanged = routeChanged, snapAnimations = routeChanged)
+    }
+
+    private fun findVisibleNodeWidth(stage: StageLayout, nodeId: String): Int {
+        for (i in 0 until stage.childCount) {
+            val child = stage.getChildAt(i)
+            val lp = child.layoutParams as? StageLayout.LayoutParams ?: continue
+            if (lp.nodeId == nodeId && child.visibility == View.VISIBLE) return lp.virtualRect.w
+        }
+        return -1
+    }
+
+    private fun findVisibleNodeHeight(stage: StageLayout, nodeId: String): Int {
+        for (i in 0 until stage.childCount) {
+            val child = stage.getChildAt(i)
+            val lp = child.layoutParams as? StageLayout.LayoutParams ?: continue
+            if (lp.nodeId == nodeId && child.visibility == View.VISIBLE) return lp.virtualRect.h
+        }
+        return -1
+    }
+
+    private fun countVisibleNodesWithPrefix(stage: StageLayout, prefix: String): Int {
+        var count = 0
+        for (i in 0 until stage.childCount) {
+            val child = stage.getChildAt(i)
+            val lp = child.layoutParams as? StageLayout.LayoutParams ?: continue
+            if (lp.nodeId.startsWith(prefix) && child.visibility == View.VISIBLE) count++
+        }
+        return count
+    }
+
+    private fun frame(route: String, node: String, firstRow: Int = 0, argument: String? = null): Frame =
+        Frame(route, FocusId(route, node), firstRow = firstRow, argument = argument)
+
+    @Test
+    fun perf7_intraScreenFocusMovesAvoidRequestLayout() {
+        val ctx = localizedCtx("ru")
+        val reducer = KinoReducer()
+        val prevSync = MediaWorkPool.runSynchronously
+        try {
+            MediaWorkPool.runSynchronously = true
+            val (scene, stage) = makeHost(ctx)
+
+            fun assertNoLayoutOnFocusMove(label: String, first: UiState, second: UiState) {
+                renderFrame(scene, reducer, first, routeChanged = true)
+                layoutStage(stage)
+                assertFalse("$label: stage should be clean after layout()", stage.isLayoutRequested)
+                renderFrame(scene, reducer, second, routeChanged = false)
+                assertFalse("$label: intra-screen focus move must not requestLayout()", stage.isLayoutRequested)
+            }
+
+            // S05 TileMenu row0 -> row1
+            val s05Base = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S05, "row0", argument = "app:com.netflix.ninja|0")
+            ))
+            assertNoLayoutOnFocusMove(
+                "S05 row0->row1",
+                s05Base,
+                s05Base.copy(stack = listOf(s05Base.stack[0], frame(RouteId.S05, "row1", argument = "app:com.netflix.ninja|0")))
+            )
+
+            // S08 Search key0 -> key1
+            val s08Base = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S08, FocusGraph.keyNode(0))
+            )).copy(searchMode = SearchMode.SEARCH, searchQuery = "")
+            assertNoLayoutOnFocusMove(
+                "S08 key0->key1",
+                s08Base,
+                s08Base.copy(stack = listOf(s08Base.stack[0], frame(RouteId.S08, FocusGraph.keyNode(1))))
+            )
+
+            // S09 Control Center controls tab & profiles tab
+            val s09Ctrl = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S09, FocusGraph.S09_RECEIVER)
+            )).copy(s09Tab = ControlTab.CONTROLS)
+            assertNoLayoutOnFocusMove(
+                "S09 controls",
+                s09Ctrl,
+                s09Ctrl.copy(stack = listOf(s09Ctrl.stack[0], frame(RouteId.S09, FocusGraph.S09_WIFI)))
+            )
+
+            val s09Prof = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S09, FocusGraph.profileNode(0))
+            )).copy(s09Tab = ControlTab.PROFILES)
+            assertNoLayoutOnFocusMove(
+                "S09 profiles",
+                s09Prof,
+                s09Prof.copy(stack = listOf(s09Prof.stack[0], frame(RouteId.S09, FocusGraph.profileNode(1))))
+            )
+
+            // S11 root row0 -> row1
+            val s11Root = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S11, "row0")
+            ))
+            assertNoLayoutOnFocusMove(
+                "S11 root row0->row1",
+                s11Root,
+                s11Root.copy(stack = listOf(s11Root.stack[0], frame(RouteId.S11, "row1")))
+            )
+
+            // S11 subpage value0 -> value1 (row0 language subpage)
+            val s11Sub = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S11, "value0", argument = "0")
+            ))
+            assertNoLayoutOnFocusMove(
+                "S11 subpage value0->value1",
+                s11Sub,
+                s11Sub.copy(stack = listOf(s11Sub.stack[0], frame(RouteId.S11, "value1", argument = "0")))
+            )
+
+            // S11 row8 profile subpage value0 -> value1
+            val s11Row8 = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S11, "value0", argument = "8")
+            ))
+            assertNoLayoutOnFocusMove(
+                "S11 row8 subpage value0->value1",
+                s11Row8,
+                s11Row8.copy(stack = listOf(s11Row8.stack[0], frame(RouteId.S11, "value1", argument = "8")))
+            )
+
+            // S12 Accessibility row0 -> row1
+            val s12Base = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S12, "row0")
+            ))
+            assertNoLayoutOnFocusMove(
+                "S12 row0->row1",
+                s12Base,
+                s12Base.copy(stack = listOf(s12Base.stack[0], frame(RouteId.S12, "row1")))
+            )
+        } finally {
+            MediaWorkPool.runSynchronously = prevSync
+        }
+    }
+
+    @Test
+    fun perf7_layoutStillUpdatesWhenGeometryVisibilityOrFontScaleChanges() {
+        val ctx = localizedCtx("ru")
+        val reducer = KinoReducer()
+        val prevSync = MediaWorkPool.runSynchronously
+        try {
+            MediaWorkPool.runSynchronously = true
+            val (scene, stage) = makeHost(ctx)
+
+            // S06b folder focus label reveal/hide + dynamic actions pill width
+            val s06bShort = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S06b, "tile0", argument = "f1")
+            ))
+            renderFrame(scene, reducer, s06bShort, routeChanged = true)
+            layoutStage(stage)
+            val shortPillW = findVisibleNodeWidth(stage, "actions")
+            assertEquals("Expected focused folder label visible", 1, countVisibleNodesWithPrefix(stage, "tileLabel"))
+
+            val s06bLong = s06bShort.copy(
+                layout = s06bShort.layout.copy(
+                    profiles = s06bShort.layout.profiles.map { p ->
+                        if (p.id == "home") p.copy(folders = listOf(Folder("f1", "Very Long Folder Title Here", p.folders.first().items))) else p
+                    }
+                ),
+                stack = listOf(s06bShort.stack[0], frame(RouteId.S06b, "actions", argument = "f1"))
+            )
+            renderFrame(scene, reducer, s06bLong, routeChanged = false)
+            assertTrue("Expected dynamic pill resize to requestLayout()", stage.isLayoutRequested)
+            layoutStage(stage)
+            val longPillW = findVisibleNodeWidth(stage, "actions")
+            assertTrue("Expected longer folder title to widen pill ($longPillW <= $shortPillW)", longPillW > shortPillW)
+            assertEquals("Expected folder tile labels hidden when pill focused", 0, countVisibleNodesWithPrefix(stage, "tileLabel"))
+
+            // S08 typing changes visible result count
+            val s08Empty = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S08, FocusGraph.keyNode(0))
+            )).copy(searchMode = SearchMode.SEARCH, searchQuery = "")
+            renderFrame(scene, reducer, s08Empty, routeChanged = true)
+            layoutStage(stage)
+            val countAll = countVisibleNodesWithPrefix(stage, "result")
+
+            val s08Filtered = s08Empty.copy(searchQuery = "netflix")
+            renderFrame(scene, reducer, s08Filtered, routeChanged = false)
+            assertTrue("Expected result count change to requestLayout()", stage.isLayoutRequested)
+            layoutStage(stage)
+            val countFiltered = countVisibleNodesWithPrefix(stage, "result")
+            assertTrue("Expected fewer results for 'netflix' ($countFiltered >= $countAll)", countFiltered < countAll)
+
+            // S10b AvatarPicker scrolling row updates visible row headings/layout
+            val s10bRow0 = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S10b, FocusGraph.cellNode(0), firstRow = 0, argument = "home")
+            ))
+            renderFrame(scene, reducer, s10bRow0, routeChanged = true)
+            layoutStage(stage)
+            val s10bRow1 = s10bRow0.copy(
+                stack = listOf(s10bRow0.stack[0], frame(RouteId.S10b, FocusGraph.cellNode(8), firstRow = 1, argument = "home"))
+            )
+            renderFrame(scene, reducer, s10bRow1, routeChanged = false)
+            assertTrue("Expected AvatarPicker scroll to requestLayout()", stage.isLayoutRequested)
+            layoutStage(stage)
+
+            // S11 switching root <-> subpage and fontScale 1.0 -> 1.25
+            val s11Normal = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S11, "row0")
+            ), fontScale = 1.0f)
+            renderFrame(scene, reducer, s11Normal, routeChanged = true)
+            layoutStage(stage)
+            val normalH = findVisibleNodeHeight(stage, "row0")
+
+            val s11Large = baseSceneState(listOf(
+                frame(RouteId.S02, "tile0"),
+                frame(RouteId.S11, "row0")
+            ), fontScale = 1.25f)
+            renderFrame(scene, reducer, s11Large, routeChanged = false)
+            assertTrue("Expected fontScale change to requestLayout()", stage.isLayoutRequested)
+            layoutStage(stage)
+            val largeH = findVisibleNodeHeight(stage, "row0")
+            assertNotEquals("Expected S11 row height to scale with fontScale", normalH, largeH)
+
+            val s11ToSub = s11Large.copy(
+                stack = listOf(s11Large.stack[0], frame(RouteId.S11, "value0", argument = "0"))
+            )
+            renderFrame(scene, reducer, s11ToSub, routeChanged = false)
+            assertTrue("Expected S11 root->subpage switch to requestLayout()", stage.isLayoutRequested)
+            layoutStage(stage)
+            assertTrue("Expected subpage value rows visible", countVisibleNodesWithPrefix(stage, "value") > 0)
+        } finally {
+            MediaWorkPool.runSynchronously = prevSync
+        }
     }
 }

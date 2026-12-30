@@ -112,7 +112,9 @@ class TileMenu(
         heroBitmap: Bitmap?,
         parentFrame: Frame? = null
     ) {
-        setVisible(true)
+        scrim.visibility = View.VISIBLE
+        targetTile.visibility = View.VISIBLE
+        plate.visibility = View.VISIBLE
         scrim.setBackgroundColor(if (appearance.highContrast) Theme.MODAL_SCRIM else POPOVER_SCRIM)
         val arg = state.top.argument.orEmpty()
         val rawItem = arg.substringBefore('|')
@@ -256,7 +258,9 @@ class TileMenu(
         scale: Float,
         heroBitmap: Bitmap?
     ) {
-        setVisible(true)
+        scrim.visibility = View.VISIBLE
+        plate.visibility = View.VISIBLE
+        title.visibility = View.VISIBLE
         scrim.setBackgroundColor(if (appearance.highContrast) Theme.MODAL_SCRIM else POPOVER_SCRIM)
         targetTile.visibility = View.GONE
 
@@ -337,7 +341,9 @@ class TileMenu(
         scale: Float,
         heroBitmap: Bitmap?
     ) {
-        setVisible(true)
+        scrim.visibility = View.VISIBLE
+        plate.visibility = View.VISIBLE
+        title.visibility = View.VISIBLE
         scrim.setBackgroundColor(if (appearance.highContrast) Theme.MODAL_SCRIM else POPOVER_SCRIM)
         targetTile.visibility = View.GONE
 

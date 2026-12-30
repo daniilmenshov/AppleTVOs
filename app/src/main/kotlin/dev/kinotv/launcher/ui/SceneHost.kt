@@ -610,8 +610,10 @@ class SceneHost(
             stage.announceForAccessibility(AccessibilityLabels.activeDescription(state, str))
         }
 
-        if (routeChanged || (activeRoute != RouteId.S02 && activeRoute != RouteId.S04) || snapAnimations) {
+        if (routeChanged || snapAnimations) {
             stage.requestLayout()
+        }
+        if (routeChanged || (activeRoute != RouteId.S02 && activeRoute != RouteId.S04) || snapAnimations) {
             stage.invalidate()
         }
     }

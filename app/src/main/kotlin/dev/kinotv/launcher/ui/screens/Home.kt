@@ -114,7 +114,7 @@ class Home(
         val avatarFocused = !suppressVisualFocus && focusNode == FocusGraph.CAPSULE_AVATAR
         val focusedSlot = FocusGraph.dockIndex(focusNode) ?: state.top.preferredCol.coerceIn(0, 5)
 
-        dock.setVisible(true)
+        dock.setBaseVisible(isReorder)
         dock.bind(
             state = state,
             pins = profile.pins,

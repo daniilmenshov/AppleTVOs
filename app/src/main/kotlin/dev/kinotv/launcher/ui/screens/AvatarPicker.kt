@@ -115,7 +115,9 @@ internal class AvatarPicker(
         scale: Float,
         @Suppress("UNUSED_PARAMETER") heroBitmap: Bitmap?
     ) {
-        setVisible(true)
+        scrim.visibility = View.VISIBLE
+        title.visibility = View.VISIBLE
+        subtitle.visibility = View.VISIBLE
         scrim.setBackgroundColor(if (appearance.highContrast) 0xF00A0F16.toInt() else PICKER_SCRIM)
 
         val isNewProfile = state.pendingProfileName != null && state.top.argument?.startsWith("new:") == true
@@ -253,7 +255,6 @@ internal class AvatarPicker(
                 }
             }
         }
-        stage.invalidateDrawingOrder()
     }
 
     companion object {

@@ -122,7 +122,9 @@ internal class Folder(
         heroBitmap: Bitmap?,
         suppressVisualFocus: Boolean = false
     ) {
-        setVisible(true)
+        scrim.visibility = View.VISIBLE
+        namePill.visibility = View.VISIBLE
+        plate.visibility = View.VISIBLE
         scrim.setBackgroundColor(if (appearance.highContrast) Theme.MODAL_SCRIM else FOLDER_SCRIM)
 
         plate.stageScale = scale

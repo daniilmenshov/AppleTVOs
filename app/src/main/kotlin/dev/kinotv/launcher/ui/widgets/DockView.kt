@@ -201,6 +201,8 @@ class DockView(
         }
     }
 
+    private val peekActive = BooleanArray(6)
+
     fun setVisible(visible: Boolean, showPeeks: Boolean = visible) {
         val v = if (visible) View.VISIBLE else View.GONE
         plate.visibility = v
@@ -208,6 +210,17 @@ class DockView(
         tiles.forEach { it.visibility = v }
         val peekVis = if (visible && showPeeks && !libraryMode) View.VISIBLE else View.GONE
         peeks.forEach { it.visibility = peekVis }
+    }
+
+    /** Restores base dock and active peeks without flickering chevron or empty peek slots. */
+    fun setBaseVisible(reorderMode: Boolean = false) {
+        plate.visibility = View.VISIBLE
+        tiles.forEach { it.visibility = View.VISIBLE }
+        for (i in peeks.indices) {
+            val want = !libraryMode && !reorderMode && peekActive[i]
+            val target = if (want) View.VISIBLE else View.GONE
+            if (peeks[i].visibility != target) peeks[i].visibility = target
+        }
     }
 
     fun allViews(): List<View> = buildList {
@@ -282,11 +295,13 @@ class DockView(
             peeks.forEachIndexed { i, peek ->
                 val libItem = peekItems.getOrNull(i)
                 if (libraryMode || reorderMode || libItem == null) {
+                    peekActive[i] = false
                     peek.iconBindTag = bindSeq.incrementAndGet()
                     peek.visibility = View.GONE
                     peek.iconBitmap = null
                     peek.iconDrawable = null
                 } else {
+                    peekActive[i] = true
                     peek.visibility = View.VISIBLE
                     peek.stageScale = scale
                     peek.cornerRadiusVirtual = 30f

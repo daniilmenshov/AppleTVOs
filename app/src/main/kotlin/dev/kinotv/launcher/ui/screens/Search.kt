@@ -54,7 +54,9 @@ internal class Search(
         scale: Float,
         heroBitmap: Bitmap? = null
     ) {
-        setVisible(true)
+        scrim.visibility = View.VISIBLE
+        title.visibility = View.VISIBLE
+        keyGrid.setBaseVisible()
         scrim.setBackgroundColor(if (appearance.highContrast) 0xF00A0F16.toInt() else SEARCH_SCRIM)
 
         val isSearch = state.searchMode == SearchMode.SEARCH

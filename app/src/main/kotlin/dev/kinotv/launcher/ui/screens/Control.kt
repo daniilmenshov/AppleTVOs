@@ -399,9 +399,13 @@ internal class Control(
 
             avatar.visibility = View.VISIBLE
             label.visibility = View.VISIBLE
-            (avatar.layoutParams as StageLayout.LayoutParams).nodeId = nodeId
-            (avatar.layoutParams as StageLayout.LayoutParams).zOrder = if (isFocused) Z_FOCUSED else Z_ITEM
-            stage.invalidateDrawingOrder()
+            val lp = avatar.layoutParams as StageLayout.LayoutParams
+            lp.nodeId = nodeId
+            val nextZ = if (isFocused) Z_FOCUSED else Z_ITEM
+            if (lp.zOrder != nextZ) {
+                lp.zOrder = nextZ
+                stage.invalidateDrawingOrder()
+            }
 
             avatar.stageScale = scale
             avatar.highContrast = appearance.highContrast
