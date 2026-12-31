@@ -170,33 +170,74 @@ class M611bDynamicCoversTest {
     }
 
     @Test
-    fun youtubeProviderFetchesConfiguredChannelsAndRejectsTinyThumbnails() {
+    fun youtubeProviderUsesUulfLongFormFiltersShortsAndSupportsKeylessRss() {
+        assertEquals(7, CoverConfig.DEFAULT_YOUTUBE_CHANNELS.size)
+        assertTrue(CoverConfig.DEFAULT_YOUTUBE_CHANNELS.all { CoverConfig.isUcChannelId(it) })
+
         val channelJson = """
-            {"items":[{"contentDetails":{"relatedPlaylists":{"uploads":"UUhandleUploads"}}}]}
+            {"items":[{"contentDetails":{"relatedPlaylists":{"uploads":"UUhandleUploads00000000"}}}]}
         """.trimIndent()
-        val playlistJson = """
+        val uulfPlaylistJson = """
             {"items":[
-              {"snippet":{"resourceId":{"videoId":"vidMax"},"thumbnails":{
+              {"snippet":{"title":"Full review 4K","resourceId":{"videoId":"vidMax"},"thumbnails":{
                 "default":{"url":"https://i.ytimg.com/vi/vidMax/default.jpg","width":120,"height":90},
                 "maxres":{"url":"https://i.ytimg.com/vi/vidMax/maxresdefault.jpg","width":1280,"height":720}
               }}},
-              {"snippet":{"resourceId":{"videoId":"vidTinyOnly"},"thumbnails":{
-                "default":{"url":"https://i.ytimg.com/vi/vidTinyOnly/default.jpg","width":120,"height":90},
-                "medium":{"url":"https://i.ytimg.com/vi/vidTinyOnly/mqdefault.jpg","width":320,"height":180}
+              {"snippet":{"title":"Clip #shorts","resourceId":{"videoId":"vidTaggedShort"},"thumbnails":{
+                "maxres":{"url":"https://i.ytimg.com/vi/vidTaggedShort/maxresdefault.jpg","width":1280,"height":720}
+              }}},
+              {"snippet":{"title":"Old 4:3 video","resourceId":{"videoId":"vid43Only"},"thumbnails":{
+                "standard":{"url":"https://i.ytimg.com/vi/vid43Only/sddefault.jpg","width":640,"height":480},
+                "high":{"url":"https://i.ytimg.com/vi/vid43Only/hqdefault.jpg","width":480,"height":360}
               }}}
+            ]}
+        """.trimIndent()
+        val fallbackUuJson = """
+            {"items":[
+              {"snippet":{"title":"Short clip","resourceId":{"videoId":"fbShort"}}},
+              {"snippet":{"title":"Long doc","resourceId":{"videoId":"fbLong"}}}
+            ]}
+        """.trimIndent()
+        val fallbackVideosJson = """
+            {"items":[
+              {"id":"fbShort","snippet":{"title":"Short clip","thumbnails":{"maxres":{"url":"https://i.ytimg.com/vi/fbShort/maxresdefault.jpg","width":1280,"height":720}}},"contentDetails":{"duration":"PT2M59S"}},
+              {"id":"fbLong","snippet":{"title":"Long doc","thumbnails":{"maxres":{"url":"https://i.ytimg.com/vi/fbLong/maxresdefault.jpg","width":1280,"height":720}}},"contentDetails":{"duration":"PT18M12S"}}
             ]}
         """.trimIndent()
         val popularJson = """
             {"items":[
-              {"id":"pop1","snippet":{"thumbnails":{"standard":{"url":"https://i.ytimg.com/vi/pop1/sddefault.jpg","width":640,"height":480}}}}
+              {"id":"popShort","snippet":{"title":"Quick #short","thumbnails":{"maxres":{"url":"https://i.ytimg.com/vi/popShort/maxresdefault.jpg","width":1280,"height":720}}},"contentDetails":{"duration":"PT55S"}},
+              {"id":"pop3Min","snippet":{"title":"Exactly 3 min","thumbnails":{"maxres":{"url":"https://i.ytimg.com/vi/pop3Min/maxresdefault.jpg","width":1280,"height":720}}},"contentDetails":{"duration":"PT3M"}},
+              {"id":"pop43","snippet":{"title":"Long but 4:3","thumbnails":{"standard":{"url":"https://i.ytimg.com/vi/pop43/sddefault.jpg","width":640,"height":480}}},"contentDetails":{"duration":"PT10M"}},
+              {"id":"popOk","snippet":{"title":"Long 16:9 video","thumbnails":{"maxres":{"url":"https://i.ytimg.com/vi/popOk/maxresdefault.jpg","width":1280,"height":720}}},"contentDetails":{"duration":"PT14M20S"}}
             ]}
+        """.trimIndent()
+        val atomXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <entry>
+                <yt:videoId>rssShort1</yt:videoId>
+                <title>Vertical clip #Shorts</title>
+                <link rel="alternate" href="https://www.youtube.com/shorts/rssShort1"/>
+              </entry>
+              <entry>
+                <yt:videoId>rssLong01</yt:videoId>
+                <title>Deep dive documentary</title>
+                <link rel="alternate" href="https://www.youtube.com/watch?v=rssLong01"/>
+                <media:description>Full length episode</media:description>
+              </entry>
+            </feed>
         """.trimIndent()
 
         val transport = FakeTransport({ url, _ ->
             when {
                 "/youtube/v3/channels" in url -> HttpResult.Ok(channelJson)
-                "/youtube/v3/playlistItems" in url -> HttpResult.Ok(playlistJson)
-                "/youtube/v3/videos" in url -> HttpResult.Ok(popularJson)
+                "playlistId=UULFfallbackChan00000000" in url -> HttpResult.HttpError(404)
+                "playlistId=UUfallbackChan00000000" in url -> HttpResult.Ok(fallbackUuJson)
+                "/youtube/v3/playlistItems" in url -> HttpResult.Ok(uulfPlaylistJson)
+                "/youtube/v3/videos" in url && "id=" in url -> HttpResult.Ok(fallbackVideosJson)
+                "/youtube/v3/videos" in url && "chart=mostPopular" in url -> HttpResult.Ok(popularJson)
+                "www.youtube.com/feeds/videos.xml" in url -> HttpResult.Ok(atomXml)
                 else -> HttpResult.HttpError(404)
             }
         })
@@ -205,14 +246,23 @@ class M611bDynamicCoversTest {
         val byHandle = provider.fetch(CoverConfig(youtubeApiKey = "yt-key", youtubeChannels = listOf("@mkbhd"))) as ProviderFetchResult.Ok
         assertEquals(1, byHandle.candidates.size)
         assertEquals("https://i.ytimg.com/vi/vidMax/maxresdefault.jpg", byHandle.candidates[0].imageUrl)
+        assertTrue(transport.requestedUrls.any { "playlistId=UULFhandleUploads00000000" in it })
 
         val byId = provider.fetch(CoverConfig(youtubeApiKey = "yt-key", youtubeChannels = listOf("UCBJycsmduvYEL83R_U4JriQ"))) as ProviderFetchResult.Ok
         assertEquals(1, byId.candidates.size)
-        assertTrue(transport.requestedUrls.any { "playlistId=UUBJycsmduvYEL83R_U4JriQ" in it })
+        assertTrue(transport.requestedUrls.any { "playlistId=UULFBJycsmduvYEL83R_U4JriQ" in it })
+
+        val uuFallback = provider.fetch(CoverConfig(youtubeApiKey = "yt-key", youtubeChannels = listOf("UCfallbackChan00000000"))) as ProviderFetchResult.Ok
+        assertEquals(listOf("yt:fbLong"), uuFallback.candidates.map { it.id })
 
         val popularFallback = provider.fetch(CoverConfig(youtubeApiKey = "yt-key", youtubeChannels = emptyList())) as ProviderFetchResult.Ok
-        assertEquals("yt:pop1", popularFallback.candidates[0].id)
-        assertEquals("https://i.ytimg.com/vi/pop1/sddefault.jpg", popularFallback.candidates[0].imageUrl)
+        assertEquals(listOf("yt:popOk"), popularFallback.candidates.map { it.id })
+        assertTrue(transport.requestedUrls.any { "part=snippet,contentDetails" in it && "chart=mostPopular" in it })
+
+        val keylessRss = provider.fetch(CoverConfig(youtubeApiKey = "", youtubeChannels = listOf("UCBJycsmduvYEL83R_U4JriQ"))) as ProviderFetchResult.Ok
+        assertEquals(listOf("yt:rssLong01"), keylessRss.candidates.map { it.id })
+        assertEquals("https://i.ytimg.com/vi/rssLong01/maxresdefault.jpg", keylessRss.candidates[0].imageUrl)
+        assertTrue(transport.requestedUrls.any { it.contains("www.youtube.com/feeds/videos.xml?playlist_id=UULFBJycsmduvYEL83R_U4JriQ") })
     }
 
     @Test
@@ -537,14 +587,14 @@ class M611bDynamicCoversTest {
         assertEquals("TMDB must stay at 2 requests (movie + tv page 1)", 2, tmdbTransport.requestedUrls.size)
 
         val ytPopular = (1..15).joinToString(",") {
-            """{"id":"v$it","snippet":{"thumbnails":{"high":{"url":"https://i.ytimg.com/vi/v$it/hq.jpg","width":480,"height":360}}}}"""
+            """{"id":"v$it","snippet":{"title":"Video $it","thumbnails":{"maxres":{"url":"https://i.ytimg.com/vi/v$it/maxresdefault.jpg","width":1280,"height":720}}},"contentDetails":{"duration":"PT10M"}}"""
         }
         val ytTransport = FakeTransport({ _, _ -> HttpResult.Ok("""{"items":[$ytPopular]}""") })
         val ytRes = YouTubeCoversProvider(ytTransport)
             .fetch(CoverConfig(youtubeApiKey = "k", youtubeChannels = emptyList())) as ProviderFetchResult.Ok
         assertEquals(12, ytRes.candidates.size)
         assertEquals("YouTube popular must stay at 1 request", 1, ytTransport.requestedUrls.size)
-        assertTrue(ytTransport.requestedUrls.single().contains("maxResults=12"))
+        assertTrue(ytTransport.requestedUrls.single().contains("part=snippet,contentDetails"))
 
         var musicQueryCount = 0
         val musicTransport = FakeTransport({ _, _ ->
@@ -560,6 +610,99 @@ class M611bDynamicCoversTest {
         assertEquals(12, musicRes.candidates.size)
         assertTrue("Music must stay at <= 6 queries, got ${musicTransport.requestedUrls.size}", musicTransport.requestedUrls.size <= 6)
         assertEquals("4 queries x 3 results should stop early at 12 items", 4, musicTransport.requestedUrls.size)
+    }
+
+    @Test
+    fun widescreen16x9ValidationRejectsShortsPillarboxLetterboxAndSkipsToNext() {
+        val dir = Files.createTempDirectory("yt-16x9-check").toFile()
+        val cfgDir = Files.createTempDirectory("yt-16x9-cfg").toFile()
+        try {
+            val cache = CoverDiskCache(dir)
+
+            // 1. Vertical 9:16 rejected
+            val vert = cache.newTempFile("vert").also {
+                writeSampleJpeg(it, 720, 1280, 0xFF204080.toInt(), 0xFFD06040.toInt())
+            }
+            assertNull(cache.commitDownloadedImageDetailed(vert, "img_vert.img", 640, 360, requireWidescreen16x9 = true))
+
+            // 2. 4:3 rejected
+            val fourThree = cache.newTempFile("43").also {
+                writeSampleJpeg(it, 640, 480, 0xFF204080.toInt(), 0xFFD06040.toInt())
+            }
+            assertNull(cache.commitDownloadedImageDetailed(fourThree, "img_43.img", 640, 360, requireWidescreen16x9 = true))
+
+            // 3. 16:9 with black vertical pillarboxes (Short embedded in 1280x720) rejected
+            val pillar = cache.newTempFile("pillar").also { f ->
+                val bmp = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+                val c = Canvas(bmp)
+                c.drawColor(Color.BLACK)
+                val p = Paint().apply { color = 0xFFE07040.toInt() }
+                c.drawRect(440f, 0f, 840f, 720f, p)
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                bmp.recycle()
+            }
+            assertNull(cache.commitDownloadedImageDetailed(pillar, "img_pillar.img", 640, 360, requireWidescreen16x9 = true))
+
+            // 4. 16:9 with black top/bottom letterbox bars rejected
+            val letter = cache.newTempFile("letter").also { f ->
+                val bmp = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+                val c = Canvas(bmp)
+                c.drawColor(Color.BLACK)
+                val p = Paint().apply { color = 0xFF40A0E0.toInt() }
+                c.drawRect(0f, 100f, 1280f, 620f, p)
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                bmp.recycle()
+            }
+            assertNull(cache.commitDownloadedImageDetailed(letter, "img_letter.img", 640, 360, requireWidescreen16x9 = true))
+
+            // 5. Clean 16:9 accepted
+            val clean = cache.newTempFile("clean").also {
+                writeSampleJpeg(it, 1280, 720, 0xFF1A2240.toInt(), 0xFFD94A5A.toInt())
+            }
+            assertNotNull(cache.commitDownloadedImageDetailed(clean, "img_clean.img", 640, 360, requireWidescreen16x9 = true))
+
+            // 6. Keyless repository automatically skips pillarboxed 1st entry to clean 2nd entry
+            val atomXml = """
+                <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+                  <entry><yt:videoId>badPillar1</yt:videoId><title>First</title><link rel="alternate" href="https://www.youtube.com/watch?v=badPillar1"/></entry>
+                  <entry><yt:videoId>goodClean2</yt:videoId><title>Second</title><link rel="alternate" href="https://www.youtube.com/watch?v=goodClean2"/></entry>
+                </feed>
+            """.trimIndent()
+            val transport = FakeTransport(
+                textHandler = { _, _ -> HttpResult.Ok(atomXml) },
+                downloadHandler = { url, dest ->
+                    if ("badPillar1" in url) {
+                        val bmp = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+                        val c = Canvas(bmp)
+                        c.drawColor(Color.BLACK)
+                        c.drawRect(440f, 0f, 840f, 720f, Paint().apply { color = 0xFF33BB77.toInt() })
+                        dest.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                        bmp.recycle()
+                    } else {
+                        writeSampleJpeg(dest, 1280, 720, 0xFF1A3050.toInt(), 0xFFE08040.toInt())
+                    }
+                    HttpResult.Ok(dest.length())
+                }
+            )
+            val storage = CoverConfigStorage(cfgDir)
+            storage.save(CoverConfig(youtubeApiKey = "", youtubeChannels = listOf("UCBJycsmduvYEL83R_U4JriQ")))
+            val repoCache = CoverDiskCache(File(dir, "repo"))
+            val repo = DynamicCoverRepository(storage, repoCache, transport, mainHandler = null)
+            try {
+                assertTrue(repo.awaitIdleForTest())
+                assertTrue(repo.summary().hasKeylessYoutube)
+                repo.requestForFocus(HeroRequestKey("home", "app:com.amazon.firetv.youtube", "ru", "DE", 1))
+                assertTrue(repo.awaitIdleForTest())
+                val resolved = repo.peekResolvedCover("home", "app:com.amazon.firetv.youtube", "ru", "DE")
+                assertNotNull(resolved)
+                assertEquals("yt:goodClean2", resolved?.entryId)
+            } finally {
+                repo.shutdown()
+            }
+        } finally {
+            dir.deleteRecursively()
+            cfgDir.deleteRecursively()
+        }
     }
 
     @Test

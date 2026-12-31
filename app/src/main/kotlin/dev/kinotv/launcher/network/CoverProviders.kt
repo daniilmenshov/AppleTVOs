@@ -122,40 +122,38 @@ class TmdbNetflixProvider(
 }
 
 /**
- * YouTube Data API v3 provider:
- * - Fetches latest uploads from configured YouTubers (`youtubeChannels`: UC... IDs or @handles).
- * - Falls back to regional `mostPopular` videos when no channels are configured or resolve.
- * - Strictly selects maxres -> standard (>=640w) -> high (>=480w); skips tiny previews.
+ * YouTube covers provider (API v3 + direct keyless Atom RSS for UC... channels):
+ * - Uses long-form `UULF...` playlists for channels (excludes Shorts & livestreams at source).
+ * - On fallback to `UU...` or `chart=mostPopular`, requests `contentDetails` and rejects Shorts (`<= 180s` or `#shorts`).
+ * - Strictly prefers clean 16:9 `maxresdefault.jpg` (1280×720) and rejects 4:3/vertical thumbnails.
+ * - Interleaves candidates round-robin across configured channels up to 12 items.
  */
 class YouTubeCoversProvider(
     private val transport: CoverHttpTransport
 ) {
     fun fetch(config: CoverConfig): ProviderFetchResult {
         val key = config.youtubeApiKey.trim()
-        if (key.isEmpty()) return ProviderFetchResult.Unavailable
+        if (key.isEmpty()) {
+            return fetchKeylessRss(config)
+        }
         val encodedKey = urlEncode(key)
 
-        val seenIds = HashSet<String>()
-        val candidates = ArrayList<RemoteCoverCandidate>(MAX_ITEMS)
-
+        val perChannelLists = ArrayList<List<RemoteCoverCandidate>>()
         if (config.youtubeChannels.isNotEmpty()) {
             for (rawChannel in config.youtubeChannels.take(MAX_CHANNELS_PER_FETCH)) {
                 val uploadsId = resolveUploadsPlaylistId(rawChannel, encodedKey)
                 when (uploadsId) {
                     is HttpResult.RateLimited -> return ProviderFetchResult.RateLimited(uploadsId.retryAfterSec)
                     is HttpResult.Ok -> {
-                        val playlistUrl = "https://www.googleapis.com/youtube/v3/playlistItems" +
-                            "?part=snippet&maxResults=4&playlistId=${urlEncode(uploadsId.value)}&key=$encodedKey"
-                        when (val res = transport.getText(playlistUrl)) {
-                            is HttpResult.RateLimited -> return ProviderFetchResult.RateLimited(res.retryAfterSec)
-                            is HttpResult.Ok -> {
-                                parsePlaylistItems(res.value).forEach { c ->
-                                    if (seenIds.add(c.id) && candidates.size < MAX_ITEMS) {
-                                        candidates.add(c)
-                                    }
+                        val channelItems = fetchApiChannelLongForm(uploadsId.value, encodedKey)
+                        when (channelItems) {
+                            is ProviderFetchResult.RateLimited -> return channelItems
+                            is ProviderFetchResult.Ok -> {
+                                if (channelItems.candidates.isNotEmpty()) {
+                                    perChannelLists.add(channelItems.candidates)
                                 }
                             }
-                            else -> Unit
+                            is ProviderFetchResult.Unavailable -> Unit
                         }
                     }
                     else -> Unit
@@ -163,27 +161,94 @@ class YouTubeCoversProvider(
             }
         }
 
-        if (candidates.isEmpty()) {
-            val region = CoverConfig.sanitizeRegion(config.region)
-            val popularUrl = "https://www.googleapis.com/youtube/v3/videos" +
-                "?part=snippet&chart=mostPopular&maxResults=12&regionCode=$region&key=$encodedKey"
-            return when (val res = transport.getText(popularUrl)) {
-                is HttpResult.RateLimited -> ProviderFetchResult.RateLimited(res.retryAfterSec)
+        val interleaved = interleaveCandidates(perChannelLists, MAX_ITEMS)
+        if (interleaved.isNotEmpty()) {
+            return ProviderFetchResult.Ok(interleaved)
+        }
+
+        val region = CoverConfig.sanitizeRegion(config.region)
+        val popularUrl = "https://www.googleapis.com/youtube/v3/videos" +
+            "?part=snippet,contentDetails&chart=mostPopular&maxResults=25&regionCode=$region&key=$encodedKey"
+        return when (val res = transport.getText(popularUrl)) {
+            is HttpResult.RateLimited -> ProviderFetchResult.RateLimited(res.retryAfterSec)
+            is HttpResult.Ok -> {
+                val seenIds = HashSet<String>()
+                val items = parseDetailedVideos(res.value).filter { seenIds.add(it.id) }.take(MAX_ITEMS)
+                if (items.isEmpty()) ProviderFetchResult.Unavailable else ProviderFetchResult.Ok(items)
+            }
+            else -> ProviderFetchResult.Unavailable
+        }
+    }
+
+    private fun fetchKeylessRss(config: CoverConfig): ProviderFetchResult {
+        val ucChannels = config.youtubeChannels
+            .map { it.trim() }
+            .filter { CoverConfig.isUcChannelId(it) }
+            .take(MAX_CHANNELS_PER_FETCH)
+        if (ucChannels.isEmpty()) return ProviderFetchResult.Unavailable
+
+        val perChannelLists = ArrayList<List<RemoteCoverCandidate>>(ucChannels.size)
+        for (ucId in ucChannels) {
+            val longFormId = toLongFormPlaylistId(ucId) ?: continue
+            val feedUrl = "https://www.youtube.com/feeds/videos.xml?playlist_id=${urlEncode(longFormId)}"
+            when (val res = transport.getText(feedUrl)) {
+                is HttpResult.RateLimited -> return ProviderFetchResult.RateLimited(res.retryAfterSec)
                 is HttpResult.Ok -> {
-                    val items = parsePopularVideos(res.value).filter { seenIds.add(it.id) }.take(MAX_ITEMS)
-                    if (items.isEmpty()) ProviderFetchResult.Unavailable else ProviderFetchResult.Ok(items)
+                    val parsed = parseAtomFeed(res.value).take(PER_CHANNEL_LIMIT)
+                    if (parsed.isNotEmpty()) perChannelLists.add(parsed)
                 }
-                else -> ProviderFetchResult.Unavailable
+                else -> Unit
+            }
+        }
+        val interleaved = interleaveCandidates(perChannelLists, MAX_ITEMS)
+        return if (interleaved.isEmpty()) ProviderFetchResult.Unavailable else ProviderFetchResult.Ok(interleaved)
+    }
+
+    private fun fetchApiChannelLongForm(uploadsId: String, encodedKey: String): ProviderFetchResult {
+        val longFormId = toLongFormPlaylistId(uploadsId)
+        if (longFormId != null) {
+            val uulfUrl = "https://www.googleapis.com/youtube/v3/playlistItems" +
+                "?part=snippet&maxResults=$PER_CHANNEL_LIMIT&playlistId=${urlEncode(longFormId)}&key=$encodedKey"
+            when (val res = transport.getText(uulfUrl)) {
+                is HttpResult.RateLimited -> return ProviderFetchResult.RateLimited(res.retryAfterSec)
+                is HttpResult.Ok -> {
+                    val items = parsePlaylistItems(res.value)
+                    if (items.isNotEmpty()) return ProviderFetchResult.Ok(items)
+                }
+                else -> Unit
             }
         }
 
-        return ProviderFetchResult.Ok(candidates)
+        // Fallback to UU... uploads playlist with batch contentDetails verification (rejects Shorts <= 180s).
+        if (uploadsId == longFormId) return ProviderFetchResult.Unavailable
+        val uuUrl = "https://www.googleapis.com/youtube/v3/playlistItems" +
+            "?part=snippet&maxResults=$FALLBACK_PLAYLIST_LIMIT&playlistId=${urlEncode(uploadsId)}&key=$encodedKey"
+        val rawIds = when (val res = transport.getText(uuUrl)) {
+            is HttpResult.RateLimited -> return ProviderFetchResult.RateLimited(res.retryAfterSec)
+            is HttpResult.Ok -> extractPlaylistVideoIds(res.value)
+            else -> return ProviderFetchResult.Unavailable
+        }
+        if (rawIds.isEmpty()) return ProviderFetchResult.Unavailable
+
+        val detailsUrl = "https://www.googleapis.com/youtube/v3/videos" +
+            "?part=snippet,contentDetails&id=${urlEncode(rawIds.joinToString(","))}&key=$encodedKey"
+        return when (val res = transport.getText(detailsUrl)) {
+            is HttpResult.RateLimited -> ProviderFetchResult.RateLimited(res.retryAfterSec)
+            is HttpResult.Ok -> {
+                val filtered = parseDetailedVideos(res.value).take(PER_CHANNEL_LIMIT)
+                if (filtered.isEmpty()) ProviderFetchResult.Unavailable else ProviderFetchResult.Ok(filtered)
+            }
+            else -> ProviderFetchResult.Unavailable
+        }
     }
 
     private fun resolveUploadsPlaylistId(rawChannel: String, encodedKey: String): HttpResult<String> {
         val clean = rawChannel.trim()
-        if (clean.startsWith("UC") && clean.length >= 20) {
+        if (CoverConfig.isUcChannelId(clean)) {
             return HttpResult.Ok("UU" + clean.drop(2))
+        }
+        if (clean.startsWith("UULF") && clean.length >= 22) {
+            return HttpResult.Ok(clean)
         }
         val handle = if (clean.startsWith("@")) clean else "@$clean"
         val url = "https://www.googleapis.com/youtube/v3/channels" +
@@ -212,6 +277,24 @@ class YouTubeCoversProvider(
         }
     }
 
+    private fun extractPlaylistVideoIds(json: String): List<String> {
+        return try {
+            val root = JsonCodec.parse(json) as? Map<*, *> ?: return emptyList()
+            val items = root["items"] as? List<*> ?: return emptyList()
+            items.mapNotNull { entry ->
+                val map = entry as? Map<*, *> ?: return@mapNotNull null
+                val snippet = map["snippet"] as? Map<*, *> ?: return@mapNotNull null
+                val title = snippet["title"] as? String
+                val description = snippet["description"] as? String
+                if (isShortMetadata(title, description)) return@mapNotNull null
+                val resourceId = snippet["resourceId"] as? Map<*, *> ?: return@mapNotNull null
+                (resourceId["videoId"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            }.distinct()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     private fun parsePlaylistItems(json: String): List<RemoteCoverCandidate> {
         return try {
             val root = JsonCodec.parse(json) as? Map<*, *> ?: return emptyList()
@@ -219,6 +302,9 @@ class YouTubeCoversProvider(
             items.mapNotNull { entry ->
                 val map = entry as? Map<*, *> ?: return@mapNotNull null
                 val snippet = map["snippet"] as? Map<*, *> ?: return@mapNotNull null
+                val title = snippet["title"] as? String
+                val description = snippet["description"] as? String
+                if (isShortMetadata(title, description)) return@mapNotNull null
                 val resourceId = snippet["resourceId"] as? Map<*, *> ?: return@mapNotNull null
                 val videoId = (resourceId["videoId"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val thumbs = snippet["thumbnails"] as? Map<*, *> ?: return@mapNotNull null
@@ -237,7 +323,7 @@ class YouTubeCoversProvider(
         }
     }
 
-    private fun parsePopularVideos(json: String): List<RemoteCoverCandidate> {
+    private fun parseDetailedVideos(json: String): List<RemoteCoverCandidate> {
         return try {
             val root = JsonCodec.parse(json) as? Map<*, *> ?: return emptyList()
             val items = root["items"] as? List<*> ?: return emptyList()
@@ -245,6 +331,12 @@ class YouTubeCoversProvider(
                 val map = entry as? Map<*, *> ?: return@mapNotNull null
                 val videoId = (map["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val snippet = map["snippet"] as? Map<*, *> ?: return@mapNotNull null
+                val title = snippet["title"] as? String
+                val description = snippet["description"] as? String
+                if (isShortMetadata(title, description)) return@mapNotNull null
+                val contentDetails = map["contentDetails"] as? Map<*, *>
+                val durationSec = parseIso8601DurationSeconds(contentDetails?.get("duration") as? String)
+                if (durationSec == null || durationSec < MIN_LONG_FORM_SECONDS) return@mapNotNull null
                 val thumbs = snippet["thumbnails"] as? Map<*, *> ?: return@mapNotNull null
                 val picked = pickYouTubeThumbnail(thumbs) ?: return@mapNotNull null
                 RemoteCoverCandidate(
@@ -261,27 +353,116 @@ class YouTubeCoversProvider(
         }
     }
 
+    private fun parseAtomFeed(xml: String): List<RemoteCoverCandidate> {
+        if (xml.isBlank()) return emptyList()
+        val out = ArrayList<RemoteCoverCandidate>()
+        for (match in ATOM_ENTRY_REGEX.findAll(xml)) {
+            val block = match.groupValues[1]
+            val videoId = ATOM_VIDEO_ID_REGEX.find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (videoId.isEmpty() || !VIDEO_ID_REGEX.matches(videoId)) continue
+            val linkHref = ATOM_LINK_HREF_REGEX.find(block)?.groupValues?.getOrNull(1).orEmpty()
+            if (linkHref.contains("/shorts/", ignoreCase = true)) continue
+            val title = ATOM_TITLE_REGEX.find(block)?.groupValues?.getOrNull(1)
+            val description = ATOM_DESCRIPTION_REGEX.find(block)?.groupValues?.getOrNull(1)
+            if (isShortMetadata(title, description)) continue
+            out.add(
+                RemoteCoverCandidate(
+                    id = "yt:$videoId",
+                    imageUrl = "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
+                    aspect = CoverAspect.WIDESCREEN_16_9,
+                    attribution = ATTRIBUTION,
+                    width = 1280,
+                    height = 720
+                )
+            )
+        }
+        return out
+    }
+
+    private fun interleaveCandidates(
+        perChannel: List<List<RemoteCoverCandidate>>,
+        limit: Int
+    ): List<RemoteCoverCandidate> {
+        if (perChannel.isEmpty()) return emptyList()
+        val seenIds = HashSet<String>()
+        val out = ArrayList<RemoteCoverCandidate>(limit)
+        val maxDepth = perChannel.maxOf { it.size }
+        for (depth in 0 until maxDepth) {
+            for (list in perChannel) {
+                val c = list.getOrNull(depth) ?: continue
+                if (seenIds.add(c.id)) {
+                    out.add(c)
+                    if (out.size >= limit) return out
+                }
+            }
+        }
+        return out
+    }
+
     companion object {
         const val ATTRIBUTION = "YouTube"
         private const val MAX_ITEMS = 12
-        private const val MAX_CHANNELS_PER_FETCH = 4
+        private const val MAX_CHANNELS_PER_FETCH = 12
+        private const val PER_CHANNEL_LIMIT = 4
+        private const val FALLBACK_PLAYLIST_LIMIT = 8
+        internal const val MIN_LONG_FORM_SECONDS = 181
+        private const val MIN_WIDESCREEN_WIDTH = 640
+        private const val MIN_WIDESCREEN_HEIGHT = 360
+        private const val MIN_WIDESCREEN_RATIO = 1.60f
+
+        private val ISO_DURATION_REGEX = Regex("""^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$""")
+        private val SHORT_HASHTAG_REGEX = Regex("""(?i)(?:^|\s)#shorts?(?:\b|$)""")
+        private val ATOM_ENTRY_REGEX = Regex("""<entry\b[^>]*>(.*?)</entry>""", RegexOption.DOT_MATCHES_ALL)
+        private val ATOM_VIDEO_ID_REGEX = Regex("""<yt:videoId>([^<]+)</yt:videoId>""")
+        private val ATOM_TITLE_REGEX = Regex("""<title[^>]*>(.*?)</title>""", RegexOption.DOT_MATCHES_ALL)
+        private val ATOM_DESCRIPTION_REGEX = Regex("""<media:description[^>]*>(.*?)</media:description>""", RegexOption.DOT_MATCHES_ALL)
+        private val ATOM_LINK_HREF_REGEX = Regex("""<link\b[^>]*\bhref="([^"]+)"""")
+        private val VIDEO_ID_REGEX = Regex("""^[A-Za-z0-9_-]{6,32}$""")
+
+        internal fun toLongFormPlaylistId(channelOrUploadsId: String): String? {
+            val clean = channelOrUploadsId.trim()
+            return when {
+                clean.startsWith("UULF") && clean.length >= 22 -> clean
+                (clean.startsWith("UC") || clean.startsWith("UU")) && clean.length >= 20 ->
+                    "UULF" + clean.drop(2)
+                else -> null
+            }
+        }
+
+        internal fun parseIso8601DurationSeconds(raw: String?): Int? {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isEmpty() || clean == "P" || clean == "PT") return null
+            val m = ISO_DURATION_REGEX.matchEntire(clean) ?: return null
+            val days = m.groupValues[1].toIntOrNull() ?: 0
+            val hours = m.groupValues[2].toIntOrNull() ?: 0
+            val minutes = m.groupValues[3].toIntOrNull() ?: 0
+            val seconds = m.groupValues[4].toIntOrNull() ?: 0
+            return days * 86_400 + hours * 3_600 + minutes * 60 + seconds
+        }
+
+        internal fun isShortMetadata(title: String?, description: String? = null): Boolean {
+            val t = title.orEmpty()
+            val d = description.orEmpty()
+            return SHORT_HASHTAG_REGEX.containsMatchIn(t) ||
+                SHORT_HASHTAG_REGEX.containsMatchIn(d) ||
+                t.contains("/shorts/", ignoreCase = true) ||
+                d.contains("/shorts/", ignoreCase = true)
+        }
 
         /**
-         * Picks strictly maxres -> standard (>=640w) -> high (>=480w); never stretches default/medium thumbnails.
+         * Strictly prefers clean 16:9 `maxres` (1280×720) and rejects 4:3 (`standard`/`high`) or vertical frames.
          */
         internal fun pickYouTubeThumbnail(thumbnails: Map<*, *>): Triple<String, Int, Int>? {
-            val tiers = listOf(
-                "maxres" to 640,
-                "standard" to 640,
-                "high" to 480
-            )
-            for ((tier, minWidth) in tiers) {
+            val tiers = listOf("maxres", "standard", "high")
+            for (tier in tiers) {
                 val obj = thumbnails[tier] as? Map<*, *> ?: continue
                 val url = (obj["url"] as? String)?.trim().orEmpty()
                 if (!HttpsCoverTransport.isHttpsUrl(url)) continue
                 val w = (obj["width"] as? Number)?.toInt() ?: 0
                 val h = (obj["height"] as? Number)?.toInt() ?: 0
-                if (w > 0 && w < minWidth) continue
+                if (w < MIN_WIDESCREEN_WIDTH || h < MIN_WIDESCREEN_HEIGHT) continue
+                val ratio = w.toFloat() / h.toFloat()
+                if (ratio < MIN_WIDESCREEN_RATIO) continue
                 return Triple(url, w, h)
             }
             return null

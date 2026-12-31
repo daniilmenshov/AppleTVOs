@@ -1,6 +1,7 @@
 package dev.kinotv.launcher.storage
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import dev.kinotv.core.model.JsonCodec
 import java.io.File
@@ -146,7 +147,8 @@ class CoverDiskCache private constructor(
         targetFileName: String,
         minWidth: Int = 320,
         minHeight: Int = 180,
-        protectedFileNames: Set<String> = emptySet()
+        protectedFileNames: Set<String> = emptySet(),
+        requireWidescreen16x9: Boolean = false
     ): ValidatedCoverFile? = synchronized(lock) {
         val safeName = sanitizeFileName(targetFileName) ?: run {
             tmpFile.delete()
@@ -161,6 +163,10 @@ class CoverDiskCache private constructor(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(tmpFile.absolutePath, bounds)
             if (bounds.outWidth < minWidth || bounds.outHeight < minHeight) {
+                tmpFile.delete()
+                return null
+            }
+            if (requireWidescreen16x9 && !isCleanWidescreen16x9(tmpFile, bounds.outWidth, bounds.outHeight)) {
                 tmpFile.delete()
                 return null
             }
@@ -370,5 +376,131 @@ class CoverDiskCache private constructor(
         }
 
         private val HEX = "0123456789abcdef".toCharArray()
+
+        private const val MIN_WIDESCREEN_RATIO = 1.58f
+        private const val MAX_WIDESCREEN_RATIO = 1.95f
+
+        /**
+         * Validates that a downloaded WIDESCREEN_16_9 cover has true landscape 16:9 geometry
+         * and does not contain vertical Shorts black pillarboxes or 4:3 black letterbox bars.
+         * Decodes a tiny downsampled RGB_565 bitmap (~160×90) off-UI and recycles immediately.
+         */
+        internal fun isCleanWidescreen16x9(file: File, outWidth: Int, outHeight: Int): Boolean {
+            if (outWidth <= 0 || outHeight <= 0) return false
+            val ratio = outWidth.toFloat() / outHeight.toFloat()
+            if (ratio < MIN_WIDESCREEN_RATIO || ratio > MAX_WIDESCREEN_RATIO) return false
+
+            var sample = 1
+            while (outWidth / (sample * 2) >= 160 && outHeight / (sample * 2) >= 90) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = try {
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+            } catch (_: Throwable) {
+                null
+            } ?: return false
+            return try {
+                !hasBlackPillarboxOrLetterbox(bmp)
+            } finally {
+                bmp.recycle()
+            }
+        }
+
+        private data class StripStats(
+            val nearBlackFrac: Float,
+            val brightFrac: Float,
+            val meanLuma: Float,
+            val mad: Float
+        )
+
+        private fun measureStrip(bmp: Bitmap, x0: Int, y0: Int, x1: Int, y1: Int): StripStats {
+            val sx0 = x0.coerceIn(0, bmp.width - 1)
+            val sy0 = y0.coerceIn(0, bmp.height - 1)
+            val sx1 = x1.coerceIn(sx0 + 1, bmp.width)
+            val sy1 = y1.coerceIn(sy0 + 1, bmp.height)
+            val stepX = ((sx1 - sx0) / 24).coerceAtLeast(1)
+            val stepY = ((sy1 - sy0) / 24).coerceAtLeast(1)
+
+            var count = 0
+            var nearBlack = 0
+            var bright = 0
+            var sumLuma = 0L
+            val lumas = IntArray((((sx1 - sx0 + stepX - 1) / stepX) * ((sy1 - sy0 + stepY - 1) / stepY)).coerceAtLeast(1))
+
+            var y = sy0
+            while (y < sy1) {
+                var x = sx0
+                while (x < sx1) {
+                    val c = bmp.getPixel(x, y)
+                    val r = (c ushr 16) and 0xFF
+                    val g = (c ushr 8) and 0xFF
+                    val b = c and 0xFF
+                    val maxC = maxOf(r, maxOf(g, b))
+                    val luma = (r * 77 + g * 150 + b * 29) ushr 8
+                    if (maxC <= 18) nearBlack++
+                    if (luma >= 40) bright++
+                    sumLuma += luma
+                    if (count < lumas.size) lumas[count] = luma
+                    count++
+                    x += stepX
+                }
+                y += stepY
+            }
+            if (count == 0) return StripStats(0f, 0f, 0f, 0f)
+            val mean = sumLuma.toFloat() / count.toFloat()
+            val sampleCount = minOf(count, lumas.size)
+            var madSum = 0f
+            for (i in 0 until sampleCount) {
+                madSum += kotlin.math.abs(lumas[i] - mean)
+            }
+            return StripStats(
+                nearBlackFrac = nearBlack.toFloat() / count.toFloat(),
+                brightFrac = bright.toFloat() / count.toFloat(),
+                meanLuma = mean,
+                mad = madSum / sampleCount.toFloat()
+            )
+        }
+
+        internal fun hasBlackPillarboxOrLetterbox(bmp: Bitmap): Boolean {
+            val w = bmp.width
+            val h = bmp.height
+            if (w < 64 || h < 36) return false
+
+            val marginX = 2.coerceAtMost(w / 20)
+            val marginY = 2.coerceAtMost(h / 20)
+            val yTop = (h * 0.10f).toInt().coerceAtLeast(marginY)
+            val yBot = (h * 0.90f).toInt().coerceAtMost(h - marginY)
+
+            // 1. Vertical black pillarbox bars on left & right (e.g., 9:16 YouTube Short inside 16:9 frame).
+            val leftW = (w * 0.16f).toInt().coerceAtLeast(marginX + 2)
+            val rightStart = (w * 0.84f).toInt().coerceAtMost(w - marginX - 2)
+            val left = measureStrip(bmp, marginX, yTop, leftW, yBot)
+            val right = measureStrip(bmp, rightStart, yTop, w - marginX, yBot)
+            if (left.nearBlackFrac >= 0.95f && right.nearBlackFrac >= 0.95f && left.mad <= 5.0f && right.mad <= 5.0f) {
+                val center = measureStrip(bmp, (w * 0.34f).toInt(), yTop, (w * 0.66f).toInt(), yBot)
+                if (center.meanLuma >= 24f || center.brightFrac >= 0.12f) {
+                    return true
+                }
+            }
+
+            // 2. Horizontal black letterbox bars on top & bottom (e.g., 4:3 thumbnail with baked black bars).
+            val xLeft = (w * 0.10f).toInt().coerceAtLeast(marginX)
+            val xRight = (w * 0.90f).toInt().coerceAtMost(w - marginX)
+            val topH = (h * 0.11f).toInt().coerceAtLeast(marginY + 2)
+            val botStart = (h * 0.89f).toInt().coerceAtMost(h - marginY - 2)
+            val top = measureStrip(bmp, xLeft, marginY, xRight, topH)
+            val bottom = measureStrip(bmp, xLeft, botStart, xRight, h - marginY)
+            if (top.nearBlackFrac >= 0.95f && bottom.nearBlackFrac >= 0.95f && top.mad <= 5.0f && bottom.mad <= 5.0f) {
+                val middle = measureStrip(bmp, xLeft, (h * 0.22f).toInt(), xRight, (h * 0.78f).toInt())
+                if (middle.meanLuma >= 24f || middle.brightFrac >= 0.12f) {
+                    return true
+                }
+            }
+            return false
+        }
     }
 }

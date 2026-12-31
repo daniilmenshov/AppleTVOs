@@ -28,13 +28,14 @@ data class CoverSettingsSummary(
     val musicEnabled: Boolean = true,
     val hasTmdbKey: Boolean = false,
     val hasYoutubeKey: Boolean = false,
+    val hasKeylessYoutube: Boolean = false,
     val youtubeChannelCount: Int = 0,
     val cacheBytes: Long = 0L
 ) {
     val activeSourceCount: Int
         get() = listOf(
             tmdbEnabled && hasTmdbKey,
-            youtubeEnabled && hasYoutubeKey,
+            youtubeEnabled && (hasYoutubeKey || hasKeylessYoutube),
             musicEnabled
         ).count { it }
 }
@@ -172,6 +173,7 @@ class DynamicCoverRepository(
             musicEnabled = cfg.musicEnabled,
             hasTmdbKey = cfg.tmdbApiKey.isNotBlank(),
             hasYoutubeKey = cfg.youtubeApiKey.isNotBlank(),
+            hasKeylessYoutube = cfg.hasKeylessYouTubeChannels(),
             youtubeChannelCount = cfg.youtubeChannels.size,
             cacheBytes = diskCache.totalImageBytes()
         )
@@ -620,8 +622,8 @@ class DynamicCoverRepository(
             return
         }
 
-        val minW = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 480
-        val minH = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 270
+        val minW = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 640
+        val minH = if (req.provider == CoverProviderKind.YOUTUBE_MUSIC) 300 else 360
         var workingItems = currentFeed.items.toMutableList()
 
         fun saveFeedAndPublish(touchId: String?): IndexedPool? {
@@ -648,7 +650,14 @@ class DynamicCoverRepository(
                     false to true
                 }
                 is HttpResult.Ok -> {
-                    val committed = diskCache.commitDownloadedImageDetailed(tmp, entry.fileName, minW, minH, protectedNames)
+                    val committed = diskCache.commitDownloadedImageDetailed(
+                        tmpFile = tmp,
+                        targetFileName = entry.fileName,
+                        minWidth = minW,
+                        minHeight = minH,
+                        protectedFileNames = protectedNames,
+                        requireWidescreen16x9 = (entry.aspect == CoverAspect.WIDESCREEN_16_9)
+                    )
                     resyncEvictedOtherPools()
                     if (isCurrent(req)) notifyRepositoryUpdated()
                     if (committed != null && isCurrent(req)) {
@@ -782,7 +791,7 @@ class DynamicCoverRepository(
 
     private fun hasRequiredCredentials(cfg: CoverConfig, provider: CoverProviderKind): Boolean = when (provider) {
         CoverProviderKind.NETFLIX_TMDB -> cfg.tmdbApiKey.isNotBlank()
-        CoverProviderKind.YOUTUBE -> cfg.youtubeApiKey.isNotBlank()
+        CoverProviderKind.YOUTUBE -> cfg.youtubeApiKey.isNotBlank() || cfg.hasKeylessYouTubeChannels()
         CoverProviderKind.YOUTUBE_MUSIC -> true // Global iTunes Search needs zero API key
     }
 

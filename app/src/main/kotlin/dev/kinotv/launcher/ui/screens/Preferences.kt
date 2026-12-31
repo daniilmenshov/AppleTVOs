@@ -547,7 +547,7 @@ class Preferences(
                 }
                 val ytBadge = when {
                     !coverSummary.youtubeEnabled -> off
-                    !coverSummary.hasYoutubeKey -> noKey
+                    !coverSummary.hasYoutubeKey && !coverSummary.hasKeylessYoutube -> noKey
                     coverSummary.youtubeChannelCount > 0 -> "$on · ${coverSummary.youtubeChannelCount}"
                     else -> on
                 }

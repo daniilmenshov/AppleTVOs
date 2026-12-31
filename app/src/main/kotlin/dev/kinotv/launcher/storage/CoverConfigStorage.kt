@@ -17,7 +17,7 @@ data class CoverConfig(
     val musicEnabled: Boolean = true,
     val tmdbApiKey: String = "",
     val youtubeApiKey: String = "",
-    val youtubeChannels: List<String> = emptyList(),
+    val youtubeChannels: List<String> = DEFAULT_YOUTUBE_CHANNELS,
     val musicQueries: List<String> = DEFAULT_MUSIC_QUERIES,
     val region: String = DEFAULT_REGION,
     val refreshHours: Int = DEFAULT_REFRESH_HOURS
@@ -33,6 +33,8 @@ data class CoverConfig(
             refreshHours = refreshHours.coerceIn(MIN_REFRESH_HOURS, MAX_REFRESH_HOURS)
         )
 
+    fun hasKeylessYouTubeChannels(): Boolean = youtubeChannels.any { isUcChannelId(it) }
+
     companion object {
         const val DEFAULT_REGION = "DE"
         const val DEFAULT_REFRESH_HOURS = 8
@@ -41,6 +43,16 @@ data class CoverConfig(
         const val MAX_CHANNELS = 12
         const val MAX_MUSIC_QUERIES = 20
         private const val MAX_KEY_LEN = 512
+
+        val DEFAULT_YOUTUBE_CHANNELS = listOf(
+            "UCUGfDbfRIx51kJGGHIFo8Rw", // Максим Кац (@Max_Katz)
+            "UC101o-vQ2iOj9vr00JUlyKw", // Илья Варламов (@varlamov)
+            "UCMCgOm8GZkHp8zJ6l7_hIuA", // вДудь (@vdud)
+            "UCHnyfMqiRRG1u-2MsSQLbXA", // Veritasium (@veritasium)
+            "UCDF_NIAEkcAUvzxe1DUzaQA", // Rozetked (@rozetked)
+            "UCY03gpyR__MuJtBpoSyIGnw", // Droider (@DroiderMedia)
+            "UCBJycsmduvYEL83R_U4JriQ"  // Marques Brownlee (@mkbhd)
+        )
 
         val DEFAULT_MUSIC_QUERIES = listOf(
             "The Weeknd",
@@ -54,6 +66,12 @@ data class CoverConfig(
             "SZA",
             "Tame Impala"
         )
+
+        fun isUcChannelId(raw: String?): Boolean {
+            val clean = raw?.trim().orEmpty()
+            return clean.startsWith("UC") && clean.length >= 20 &&
+                clean.all { it.isLetterOrDigit() || it == '_' || it == '-' }
+        }
 
         fun sanitizeRegion(raw: String?): String {
             val clean = raw?.trim()?.uppercase().orEmpty()
@@ -168,7 +186,7 @@ class CoverConfigStorage private constructor(
                 "musicEnabled" to true,
                 "tmdbApiKey" to "",
                 "youtubeApiKey" to "",
-                "youtubeChannels" to listOf("@mkbhd", "@Veritasium"),
+                "youtubeChannels" to CoverConfig.DEFAULT_YOUTUBE_CHANNELS,
                 "musicQueries" to CoverConfig.DEFAULT_MUSIC_QUERIES,
                 "region" to CoverConfig.DEFAULT_REGION,
                 "refreshHours" to CoverConfig.DEFAULT_REFRESH_HOURS
@@ -206,6 +224,7 @@ class CoverConfigStorage private constructor(
             ?.mapNotNull { it as? String }
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() }
             ?: base.youtubeChannels
         val musicQueries = (obj["musicQueries"] as? List<Any?>)
             ?.mapNotNull { it as? String }
